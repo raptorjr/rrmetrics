@@ -77,7 +77,27 @@ function ChangedTrades({review,choice,onChoice,disabled}){
   <label className="flex items-start gap-2"><input type="radio" name="generic-changed-trades" className="accent-accent mt-1" checked={choice==='keep'} onChange={()=>onChoice('keep')}/> <span>Keep the current journal values.</span></label>
  </fieldset>;
 }
-function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=true}){
+// Shared by every completed-trade import, whatever provider it is shown under.
+function JournalConfirmation({review,request,saving,changeChoice,onChangeChoice,identical,onIdentical,overlap,onOverlap}){
+ return <section className="space-y-3" aria-label="Journal import confirmation">
+    <h3 className="font-semibold">Import into {review.account.name}</h3>
+    {review.account.sourceAccountName&&review.account.sourceAccountName!==review.account.name&&<p className="text-xs text-text-secondary">CSV source account: {review.account.sourceAccountName}</p>}
+    <p>{review.sourceRows} source rows · {review.distinctTrades} distinct trades · <strong>{review.newTrades} new</strong> · {review.alreadySaved} already saved</p>
+    {request?.rememberFixedValues&&<p className="text-xs text-text-secondary">The confirmed fixed values will also be saved for this account's future imports.</p>}
+    {request?.rememberMarketRates&&<p className="text-xs text-text-secondary">The confirmed market rates will also be saved for this account's future imports.</p>}
+    {review.replacesRemovedFile&&<p className="text-xs text-text-secondary">You removed this file earlier. Importing replaces its old saved values with the ones shown here.</p>}
+    {review.deletedTrades>0&&<p className="text-xs text-text-secondary">{review.deletedTrades} {review.deletedTrades===1?'trade':'trades'} you deleted in the journal will stay deleted.</p>}
+    {review.changedTrades>0&&<ChangedTrades review={review} choice={changeChoice} onChoice={onChangeChoice} disabled={saving}/>}
+    {review.identicalTrades>0&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" className="accent-accent mt-1" checked={identical} onChange={e=>onIdentical(e.target.checked)} disabled={saving}/> <span>{review.identicalTrades} {review.identicalTrades===1?'row is':'rows are'} identical to another trade and {review.identicalTrades===1?'has':'have'} no trade ID. Import them as separate trades.</span></label>}
+    {review.revisionOverlapReview&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" className="accent-accent mt-1" checked={overlap} onChange={e=>onOverlap(e.target.checked)} disabled={saving}/> <span>The format revision reads trade details differently from earlier imports, so RR may not recognize trades that are already saved. I have checked for overlapping trades.</span></label>}
+    {review.fileStatus==='already-saved'&&<p className="text-text-secondary">This exact file is already saved. No duplicate trades will be created.</p>}
+    <div className="overflow-auto rounded-lg border border-border max-h-72"><table aria-label="Server-checked trades" className="w-full text-xs whitespace-nowrap text-left"><thead><tr>{['Instrument','Entry','Exit','Gross P/L','Fees','Commissions','Net P/L'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody className="divide-y divide-border">{review.results.map(t=><tr key={t.row}><td className="p-2">{t.instrument}</td><td className="p-2">{formatDateTimeEST(t.entryTime)}</td><td className="p-2">{formatDateTimeEST(t.exitTime)}</td>{['gross','fees','commissions','net'].map(key=><td key={key} className="p-2">{amount(t[key],review.account.currency)}</td>)}</tr>)}</tbody></table></div>
+    <p className="text-xs text-text-secondary">The server checked every row. {review.distinctTrades>review.results.length&&'Showing the first '+review.results.length+' trades. '}Confirm to save file evidence and new journal trades together.</p>
+   </section>;
+}
+const decisionsComplete=(review,{changeChoice,identical,overlap})=>!!review&&(!review.revisionOverlapReview||overlap)&&(!review.changedTrades||!!changeChoice)&&(!review.identicalTrades||identical);
+const importDecisions=(review,changeChoice)=>({...(review.changedTrades?{changedTrades:changeChoice}:{}),...(review.identicalTrades?{confirmIdentical:true}:{})});
+function GenericCsvWizard({files,account=null,onCancel,onSaved,onReport,topstepAvailable=true}){
  const [selected,setSelected]=useState(files),[table,setTable]=useState(null),[step,setStep]=useState('account'),[mapping,setMapping]=useState({});
  const [settings,setSettings]=useState({account:'',currency:'',zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto'});
  const [error,setError]=useState(''),[report,setReport]=useState(null),picker=useRef(null);
@@ -104,7 +124,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
   setChosen(format);setFormatChoice(choice);setSavedNotice('');setError('');setReport(null);
   setMapping(format?Object.fromEntries(Object.entries(templateMapping(format.definition)).map(([key,m])=>[key,m.mode==='fixed'?{...m,value:fixedValues[key]??''}:m])):suggestedMapping(table));
   setSettings(old=>({...old,zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto',...format?.definition.conventions}));
-  setFormatName(format?.name??(table.report==='tradovate'?'Tradovate Performance':null)??String(selected[0]?.name??'CSV format').replace(/\.csv$/i,'').slice(0,100));
+  setFormatName(format?.name??String(selected[0]?.name??'CSV format').replace(/\.csv$/i,'').slice(0,100));
  };
  useEffect(()=>{
   if(!table||!store.data||store.loading||initialized.current===table||account&&!pinned)return;
@@ -123,8 +143,10 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
   if(selected.length!==1){setError('Choose one completed-trades CSV file for this preview.');return()=>{active=false;};}
   inspectGenericFile(selected[0]).then(parsed=>{
    if(!active)return;
+   // A named provider's report has its own short import, not a column mapping.
+   if(parsed.report&&!account&&onReport){onReport(selected);return;}
    const hints=columnHints(parsed);
-   setTable(parsed);setMapping(suggestedMapping(parsed));setSettings(old=>({...old,account:account?.name??hints.account,currency:account?.currency??(/^[A-Z]{3}$/.test(hints.currency)?hints.currency:parsed.report==='tradovate'?'USD':'')}));
+   setTable(parsed);setMapping(suggestedMapping(parsed));setSettings(old=>({...old,account:account?.name??hints.account,currency:account?.currency??(/^[A-Z]{3}$/.test(hints.currency)?hints.currency:'')}));
   }).catch(e=>{if(active)setError(!topstepAvailable&&e.message?.includes('recognized TopstepX export')?'This is a recognized TopstepX export. Enable CSV import for Topstep in provider settings to import it.':e.message||'Could not read this CSV file.');});
   return()=>{active=false;};
  },[selected]);
@@ -190,12 +212,12 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
   }catch(e){if(mounted.current)setError(e.message);}
   finally{working.current=false;if(mounted.current)setSaving(false);}
  };
- const decided=!!serverReview&&(!serverReview.revisionOverlapReview||ackMarketOverlap)&&(!serverReview.changedTrades||!!changeChoice)&&(!serverReview.identicalTrades||ackIdentical);
+ const decided=decisionsComplete(serverReview,{changeChoice,identical:ackIdentical,overlap:ackMarketOverlap});
  const saveJournal=async()=>{
   if(!serverReview||!requestBody||working.current||!decided)return;
   working.current=true;setSaving(true);setError('');
   try{
-   const result=await genericRequest('/import',{...requestBody,token:serverReview.token,...(serverReview.changedTrades?{changedTrades:changeChoice}:{}),...(serverReview.identicalTrades?{confirmIdentical:true}:{})});
+   const result=await genericRequest('/import',{...requestBody,token:serverReview.token,...importDecisions(serverReview,changeChoice)});
    if(result.profile!==requestBody.profile||result.account?.id!==serverReview.account.id||result.saved!==true)throw Error('Could not verify the saved import. Reload accounts before retrying.');
    if(mounted.current)onSaved?.();
   }catch(e){if(mounted.current){setError(e.message);setServerReview(null);setRequestBody(null);setStep('review');}}
@@ -217,12 +239,6 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
      <input ref={picker} type="file" accept=".csv,text/csv" aria-label="Choose different generic CSV file" hidden onChange={e=>{const next=Array.from(e.target.files);e.target.value='';if(next.length)setSelected(next);}}/>
     </section>
     {table&&<>
-     {table.report==='tradovate'&&!account&&<div role="note" className="rounded-lg border border-border p-3 text-xs text-text-secondary space-y-1">
-      <p className="font-semibold text-text-primary">Tradovate report recognized</p>
-      <p>RR works out long or short from which fill came first. Each matched pair of fills is one trade, so a position filled in parts can appear as several trades.</p>
-      <p>The report has no fees. In the next step, enter your fees and commissions per contract, round trip. Enter 0 for one of them if you only know the total.</p>
-      <p>Do not import an account that RR already syncs with Tradovate, or its trades will count twice.</p>
-     </div>}
      {account&&pinnedError&&<p role="alert" className="text-warning">{pinnedError} <button type="button" className="underline" onClick={()=>setPinRetry(n=>n+1)}>Retry</button></p>}
      {account&&!pinned&&!pinnedError&&<p role="status">Loading account format…</p>}
      {account&&pinned&&<p className="text-text-secondary">Saved format: {pinned.format.name} · revision {pinned.format.version}</p>}
@@ -306,21 +322,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
     {Object.values((account?chosen?.definition:definition)?.mapping??{}).some(m=>m.mode==='fixed')&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" className="accent-accent mt-1" checked={remember} disabled={saving||store.saving} onChange={e=>setRemember(e.target.checked)}/> <span>Remember these fixed values for future imports into this account <InfoTooltip label="About remembered fixed values" text="Values are saved only when you confirm Import to journal. They apply to future files, not previous trades or other accounts. Leave unchecked to use the values only for this file."/></span></label>}
    </>}
    {step==='review'&&report&&!report.errorCount&&definition&&marketKeys.length>0&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" className="accent-accent mt-1" checked={rememberRates} disabled={saving||store.saving} onChange={e=>setRememberRates(e.target.checked)}/> Remember these market rates for future imports into this account</label>}
-   {step==='journal'&&serverReview&&<section className="space-y-3" aria-label="Journal import confirmation">
-    <h3 className="font-semibold">Import into {serverReview.account.name}</h3>
-    {serverReview.account.sourceAccountName&&serverReview.account.sourceAccountName!==serverReview.account.name&&<p className="text-xs text-text-secondary">CSV source account: {serverReview.account.sourceAccountName}</p>}
-    <p>{serverReview.sourceRows} source rows · {serverReview.distinctTrades} distinct trades · <strong>{serverReview.newTrades} new</strong> · {serverReview.alreadySaved} already saved</p>
-    {requestBody?.rememberFixedValues&&<p className="text-xs text-text-secondary">The confirmed fixed values will also be saved for this account's future imports.</p>}
-    {requestBody?.rememberMarketRates&&<p className="text-xs text-text-secondary">The confirmed market rates will also be saved for this account's future imports.</p>}
-    {serverReview.replacesRemovedFile&&<p className="text-xs text-text-secondary">You removed this file earlier. Importing replaces its old saved values with the ones shown here.</p>}
-    {serverReview.deletedTrades>0&&<p className="text-xs text-text-secondary">{serverReview.deletedTrades} {serverReview.deletedTrades===1?'trade':'trades'} you deleted in the journal will stay deleted.</p>}
-    {serverReview.changedTrades>0&&<ChangedTrades review={serverReview} choice={changeChoice} onChoice={setChangeChoice} disabled={saving}/>}
-    {serverReview.identicalTrades>0&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" className="accent-accent mt-1" checked={ackIdentical} onChange={e=>setAckIdentical(e.target.checked)} disabled={saving}/> <span>{serverReview.identicalTrades} {serverReview.identicalTrades===1?'row is':'rows are'} identical to another trade and {serverReview.identicalTrades===1?'has':'have'} no trade ID. Import them as separate trades.</span></label>}
-    {serverReview.revisionOverlapReview&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" className="accent-accent mt-1" checked={ackMarketOverlap} onChange={e=>setAckMarketOverlap(e.target.checked)} disabled={saving}/> <span>The format revision reads trade details differently from earlier imports, so RR may not recognize trades that are already saved. I have checked for overlapping trades.</span></label>}
-    {serverReview.fileStatus==='already-saved'&&<p className="text-text-secondary">This exact file is already saved. No duplicate trades will be created.</p>}
-    <div className="overflow-auto rounded-lg border border-border max-h-72"><table aria-label="Server-checked trades" className="w-full text-xs whitespace-nowrap text-left"><thead><tr>{['Instrument','Entry','Exit','Gross P/L','Fees','Commissions','Net P/L'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody className="divide-y divide-border">{serverReview.results.map(t=><tr key={t.row}><td className="p-2">{t.instrument}</td><td className="p-2">{formatDateTimeEST(t.entryTime)}</td><td className="p-2">{formatDateTimeEST(t.exitTime)}</td>{['gross','fees','commissions','net'].map(key=><td key={key} className="p-2">{amount(t[key],serverReview.account.currency)}</td>)}</tr>)}</tbody></table></div>
-    <p className="text-xs text-text-secondary">The server checked every row. {serverReview.distinctTrades>serverReview.results.length&&'Showing the first '+serverReview.results.length+' trades. '}Confirm to save file evidence and new journal trades together.</p>
-   </section>}
+   {step==='journal'&&serverReview&&<JournalConfirmation review={serverReview} request={requestBody} saving={saving} changeChoice={changeChoice} onChangeChoice={setChangeChoice} identical={ackIdentical} onIdentical={setAckIdentical} overlap={ackMarketOverlap} onOverlap={setAckMarketOverlap}/>}
    {error&&<p role="alert" className="text-warning break-words">{error}</p>}
    <div className="sticky bottom-0 flex justify-end gap-2 bg-bg-surface pt-2">
     {step!=='account'&&<button className={button} type="button" disabled={store.saving||saving} onClick={back}>Back</button>}
@@ -332,4 +334,4 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
   </div>
  </AppModal>;
 }
-module.exports={GenericCsvAccountGroup,GenericCsvWizard};
+module.exports={GenericCsvAccountGroup,GenericCsvWizard,Review,JournalConfirmation,decisionsComplete,importDecisions};

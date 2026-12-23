@@ -22,8 +22,10 @@ trade.get('/api/getTrades', requiresLogin, async (c) => {
       FROM trades t LEFT JOIN broker_connections bc ON bc.id = t.broker_connection_id
       WHERE t.user_id = ?`).all(user.id) as Array<{ id: string; broker: string | null }>;
     const providerByTradeId = new Map(tradeProviders.map(row => [row.id, row.broker]));
+    // CSV accounts carry their provider in the account, addressed by the trade ID.
+    const csvProviders = new Map((db.prepare("SELECT id, provider_key FROM csv_generic_accounts WHERE user_id = ? AND provider_key <> 'generic'").all(user.id) as Array<{ id: string; provider_key: string }>).map(row => [row.id, row.provider_key]));
     for (const item of trades as any[]) {
-      item.provider = item.tradovateSource === 'csv-test' ? 'csv-test' : item.tradovateSource === 'tradezella' ? 'tradezella' : (providerByTradeId.get(item._id) || null);
+      item.provider = item.tradovateSource === 'csv-test' ? 'csv-test' : item.tradovateSource === 'tradezella' ? 'tradezella' : item.tradovateSource === 'generic-csv' ? (csvProviders.get(String(item._id).split(':')[1]) || null) : (providerByTradeId.get(item._id) || null);
     }
 
     // Build account → broker mapping from broker_connections

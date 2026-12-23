@@ -9,7 +9,7 @@ const field='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-s
 
 // The workspace drop has no implied destination. Read-only inspection runs
 // before touching any selected account, staging, folder or server preview.
-function TopstepDropDestination({files,prefs,busy,onCancel,onRoute,onGeneric}){
+function TopstepDropDestination({files,prefs,busy,onCancel,onRoute,onGeneric,onReport}){
  const [inspection,setInspection]=useState(null),[error,setError]=useState(''),[choice,setChoice]=useState(''),[genericCandidate,setGenericCandidate]=useState(false);
  const routed=useRef(false);
  useEffect(()=>{
@@ -22,8 +22,12 @@ function TopstepDropDestination({files,prefs,busy,onCancel,onRoute,onGeneric}){
    if(!active)return;
    // Only offer explicit mapping for one structurally valid non-Topstep CSV.
    // Never repurpose a malformed recognized Topstep export or mixed batch.
-   if(onGeneric&&files.length===1){
-    try{await inspectGenericFile(files[0]);if(active)setGenericCandidate(true);return;}catch{/* preserve Topstep routing error */}
+   if(files.length===1){
+    try{
+     const table=await inspectGenericFile(files[0]);
+     if(active&&table.report){onReport(files);return;}
+     if(onGeneric){if(active)setGenericCandidate(true);return;}
+    }catch{/* preserve Topstep routing error */}
    }
    if(active)setError(e.message||'Could not read these CSV files.');
   });

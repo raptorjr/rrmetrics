@@ -918,6 +918,7 @@ CREATE TABLE IF NOT EXISTS csv_generic_accounts (
  name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 250 AND name=trim(name)),
  source_account_name TEXT CHECK(source_account_name IS NULL OR (length(source_account_name) BETWEEN 1 AND 250 AND source_account_name=trim(source_account_name))),
  currency_code TEXT NOT NULL CHECK(length(currency_code)=3 AND currency_code NOT GLOB '*[^A-Z]*'),
+ provider_key TEXT NOT NULL DEFAULT 'generic' CHECK(length(provider_key) BETWEEN 1 AND 50),
  format_id TEXT NOT NULL,
  format_version INTEGER NOT NULL CHECK(typeof(format_version)='integer' AND format_version BETWEEN 1 AND 100),
  fixed_values_json TEXT NOT NULL DEFAULT '{}' CHECK(length(fixed_values_json)<=65536 AND json_valid(fixed_values_json) AND json_type(fixed_values_json)='object'),

@@ -16,6 +16,8 @@ const TRADOVATE_MAPPING={...Object.fromEntries(Object.entries(COLUMN).map(([key,
  net:{mode:'none'},totalCost:{mode:'none'},pointValue:{mode:'none'},notes:{mode:'none'},
  // The reports contain no costs. Ask for real rates; never assume zero.
  fees:{mode:'market'},commissions:{mode:'market'}};
+// Always the same columns, so Performance and Position History fit one account.
+const TRADOVATE_HEADERS=[...Object.values(COLUMN),'Account','Currency'];
 function resolve(headers,names){
  const matches=headers.filter(h=>names.includes(normalize(h)));
  return matches.length===1?matches[0]:null;
@@ -46,7 +48,6 @@ function convertTradovate(table){
  // Month first is the documented report format; a first part above 12 anywhere
  // proves that this file uses day first.
  const order=table.rows.some(row=>['bought','sold'].some(key=>{const d=get(row,key).match(DATE);return d&&d[1].length<=2&&Number(d[1])>12;}))?'dmy':'mdy';
- const extra=['account','currency'].filter(key=>source[key]);
  const rows=table.rows.map(row=>{
   const bought=epoch(get(row,'bought')),sold=epoch(get(row,'sold')),buyFill=get(row,'buyFill'),sellFill=get(row,'sellFill');
   let first=compare(sortKey(bought,order),sortKey(sold,order));
@@ -60,9 +61,9 @@ function convertTradovate(table){
    [COLUMN.entryTime]:long||!known?bought:sold,[COLUMN.exitTime]:long||!known?sold:bought,
    [COLUMN.entryPrice]:get(row,long||!known?'buyPrice':'sellPrice'),[COLUMN.exitPrice]:get(row,long||!known?'sellPrice':'buyPrice'),
    [COLUMN.gross]:get(row,'pnl'),[COLUMN.tradeId]:buyFill&&sellFill?buyFill+'-'+sellFill:'',
-   ...Object.fromEntries(extra.map(key=>[key==='account'?'Account':'Currency',get(row,key)])),
+   Account:get(row,'account'),Currency:get(row,'currency'),
   };
  });
- return {...table,headers:Object.keys(rows[0]),rows,report:'tradovate'};
+ return {...table,headers:[...TRADOVATE_HEADERS],rows,report:'tradovate'};
 }
-module.exports={detectTradovate,convertTradovate,TRADOVATE_MAPPING};
+module.exports={TRADOVATE_HEADERS,detectTradovate,convertTradovate,TRADOVATE_MAPPING};

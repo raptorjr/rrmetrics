@@ -39,7 +39,7 @@ const getTradeAccountEntries = (trades = [], accountBrokers = {}) => {
       let provider = 'manual';
       if (key.startsWith('csv-test::')) provider = 'csv-test';
       else if (key.startsWith('topstep-csv::') || key.startsWith('projectx::')) provider = 'projectx';
-      else if (key.startsWith('generic-csv::')) provider = 'generic-csv';
+      else if (key.startsWith('generic-csv::')) provider = trade.provider || 'generic-csv';
       else if (key.startsWith('tradezella::')) provider = 'tradezella';
       else if (trade.brokerConnectionId) provider = trade.provider || accountBrokers[name] || 'broker';
       entries.set(key, { key, name, provider });

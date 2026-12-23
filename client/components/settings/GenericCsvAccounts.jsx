@@ -8,6 +8,8 @@ const {FIELD_DEFS,marketRateKeys}=require('../../utils/genericCsvPreview');
 const {GenericCsvMarketRates,setMarketRate}=require('./GenericCsvMarketRates');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 const {authFetch}=require('../../helper');
+const TimeZoneInput=require('./CsvTimeZoneInput');
+const {REPORTS,csvProvider}=require('../../utils/csvProviders');
 const {rememberCsvFolder}=require('../../utils/csvFolderPermission');
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const primary='px-3 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
@@ -19,20 +21,20 @@ async function genericRequest(path,body){
  if(!response.ok)throw Error(data.error||'Generic CSV request failed.');
  return data;
 }
-function Tile({account,disabled,onFiles,onSettings,watch,local}){
+function Tile({provider,account,disabled,onFiles,onSettings,watch,local}){
  const input=useRef(null),[over,setOver]=useState(false);
  const offer=files=>{if(!disabled&&files.length)onFiles(Array.from(files),account??null);};
- return <div data-csv-drop-tile={account?'generic-'+account.id:'generic-new'} className={'relative rounded-xl border p-3 flex flex-col items-center justify-center gap-2 text-center min-w-0 '+(!account?'border-dashed ':'')+(over?'border-accent bg-bg-input':'border-border')}
+ return <div data-csv-drop-tile={account?'generic-'+account.id:provider.key+'-new'} className={'relative rounded-xl border p-3 flex flex-col items-center justify-center gap-2 text-center min-w-0 '+(!account?'border-dashed ':'')+(over?'border-accent bg-bg-input':'border-border')}
   onDragOver={e=>{if(!fileDrag(e))return;e.preventDefault();e.dataTransfer.dropEffect=disabled?'none':'copy';setOver(!disabled);}}
   onDragLeave={e=>{if(!(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget)))setOver(false);}}
   onDrop={e=>{if(!fileDrag(e))return;e.preventDefault();e.stopPropagation();setOver(false);offer(e.dataTransfer.files);}}>
   {account&&<button type="button" aria-label={'Settings for '+account.name} title="Account settings" className="absolute top-2 right-2 w-8 h-8 flex items-center justify-center rounded-md text-text-secondary hover:bg-bg-surface hover:text-text-primary disabled:opacity-40 focus-visible:outline focus-visible:outline-accent" disabled={disabled} onClick={()=>onSettings(account)}><SettingsIcon size={18} aria-hidden="true"/></button>}
-  <FileSpreadsheet size={48} className="text-text-secondary mx-auto" aria-hidden="true"/>
+  {provider.icon?<img src={provider.icon} alt="" className="w-12 h-12 rounded-lg object-contain mx-auto"/>:<FileSpreadsheet size={48} className="text-text-secondary mx-auto" aria-hidden="true"/>}
   <h3 className="text-sm font-semibold break-all">{account?.name??'New CSV account'}</h3>
   {account&&<p className="text-xs text-text-secondary">{account.currency}{account.lastImport?' · Last import '+formatDateTimeEST(account.lastImport):' · No active files'}</p>}
   {account&&watch?.mode==='browser'&&<p className={'text-xs '+(local?.error||watch.pending?.length?'text-warning':'text-text-secondary')}>{watch.pending?.length?watch.pending.length+' files need review':local?.error?'Folder needs attention':watch.enabled?'Automatic import active':local?.name?'Waiting for folder monitor':'Choose folder in settings'}</p>}
   <button type="button" className={primary+' w-full text-xs !py-1.5'} disabled={disabled} title="Select or drop a CSV file" onClick={()=>input.current?.click()}>Select CSV file</button>
-  <input ref={input} aria-label={account?'CSV file for '+account.name:'Generic CSV file'} type="file" accept=".csv,text/csv" hidden onChange={e=>{offer(e.target.files);e.target.value='';}}/>
+  <input ref={input} aria-label={account?'CSV file for '+account.name:provider.key==='generic'?'Generic CSV file':provider.label+' CSV file'} type="file" accept=".csv,text/csv" hidden onChange={e=>{offer(e.target.files);e.target.value='';}}/>
  </div>;
 }
 function FixedValuesSettings({account,disabled,busy,onBusy}){
@@ -193,6 +195,34 @@ function ManageAccount({account,disabled,busy,onBusy,onSaved}){
   {error&&<p role="alert" className="text-warning break-words">{error}</p>}
  </section>;
 }
+function ReportTimeZone({account,disabled,busy,onBusy,onSaved}){
+ const [saved,setSaved]=useState(null),[zone,setZone]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const alive=useRef(false),working=useRef(false),report=REPORTS[csvProvider(account.provider).report];
+ useEffect(()=>{
+  alive.current=true;
+  genericRequest('/accounts/'+encodeURIComponent(account.id)).then(r=>{
+   if(r.profile!==account.profile||r.account?.id!==account.id)throw Error('Account changed. Reopen settings.');
+   if(alive.current){setSaved(r.account.format.definition.conventions.zone);setZone(r.account.format.definition.conventions.zone);}
+  }).catch(e=>{if(alive.current)setError(e.message);});
+  return()=>{alive.current=false;};
+ },[account.id,account.profile]);
+ const save=async()=>{
+  if(working.current||disabled)return;
+  working.current=true;onBusy(true);setError('');setNotice('');
+  try{
+   const r=await genericRequest('/accounts/'+encodeURIComponent(account.id)+'/time-zone',{profile:account.profile,expectedZone:saved,zone:zone.trim()});
+   if(r.profile!==account.profile||r.account?.id!==account.id)throw Error('Could not verify the time zone. Reopen settings.');
+   if(alive.current){setSaved(r.account.format.definition.conventions.zone);setNotice('Time zone saved for the next import. To correct saved trades, remove their file below and import it again.');onSaved?.();}
+  }catch(e){if(alive.current)setError(e.message);}
+  finally{working.current=false;if(alive.current)onBusy(false);}
+ };
+ if(saved===null)return error?<p role="alert" className="text-warning">{error}</p>:null;
+ return <div className="space-y-2">
+  <TimeZoneInput value={zone} disabled={disabled||busy} onChange={v=>{setZone(v);setNotice('');setError('');}} help={'The time zone '+report.name+' used in the exported file. Saved trades keep their times until you import their file again.'}/>
+  {zone.trim()!==saved&&<div className="flex justify-end"><button className={primary} type="button" disabled={disabled||busy||!zone.trim()} onClick={()=>void save()}>{busy?'Saving…':'Save time zone'}</button></div>}
+  {notice&&<p role="status" className="text-positive">{notice}</p>}{error&&<p role="alert" className="text-warning">{error}</p>}
+ </div>;
+}
 function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevision}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0),[plan,setPlan]=useState(null);
  const active=useRef(false),working=useRef(false),confirmIgnore=useConfirm();
@@ -233,16 +263,16 @@ function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevi
   const bytes=Uint8Array.from(atob(r.file.base64),c=>c.charCodeAt(0));
   if(active.current)onReview(new File([bytes],r.file.name,{type:'text/csv'}));
  }
- return <AppModal title={'Generic CSV account · '+account.name} wide dismissOnBackdrop onCancel={onClose} busy={busy||folderBusy||fixedBusy||marketBusy||formatBusy||manageBusy} initialFocusSelector="[data-generic-settings-close]">
+ return <AppModal title={(csvProvider(account.provider)?.label??'Generic CSV')+' account · '+account.name} wide dismissOnBackdrop onCancel={onClose} busy={busy||folderBusy||fixedBusy||marketBusy||formatBusy||manageBusy} initialFocusSelector="[data-generic-settings-close]">
   <div className="space-y-3 text-sm" onDrop={e=>{e.preventDefault();e.stopPropagation();}}>
    <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
-    <div className="flex items-center gap-2"><h3 className="font-semibold">Account details</h3><InfoTooltip label="About account details" text="This account uses its pinned format revision. Trades and active or removed files are scoped to this account only."/></div>
-    <dl className="grid grid-cols-2 gap-2"><div><dt className="text-xs text-text-secondary">Currency</dt><dd className="font-semibold">{account.currency}</dd></div><div><dt className="text-xs text-text-secondary">Format revision</dt><dd className="font-semibold">{account.formatVersion}</dd></div>
+    <div className="flex items-center gap-2"><h3 className="font-semibold">Account details</h3><InfoTooltip label="About account details" text="Trades and active or removed files are scoped to this account only."/></div>
+    <dl className="grid grid-cols-2 gap-2"><div><dt className="text-xs text-text-secondary">Currency</dt><dd className="font-semibold">{account.currency}</dd></div>{!csvProvider(account.provider)&&<div><dt className="text-xs text-text-secondary">Format revision</dt><dd className="font-semibold">{account.formatVersion}</dd></div>}
     <div><dt className="text-xs text-text-secondary">CSV trades</dt><dd className="font-semibold">{account.tradeCount??'—'}</dd></div>
     <div><dt className="text-xs text-text-secondary">Active files</dt><dd className="font-semibold">{data?data.filter(b=>b.status==='active').length:'—'}</dd></div>
     {data?.some(b=>b.status==='excluded')&&<div><dt className="text-xs text-text-secondary">Removed files</dt><dd className="font-semibold">{data.filter(b=>b.status==='excluded').length}</dd></div>}</dl>
     {account.lastImport&&<p className="text-xs text-text-secondary">Last import: {formatDateTimeEST(account.lastImport)}</p>}
-    <FormatRevisionSettings account={account} disabled={busy||folderBusy||fixedBusy||marketBusy||manageBusy||!!plan} busy={formatBusy} onBusy={setFormatBusy} onUpdated={()=>{browser?.refresh();onChanged?.();}}/>
+    {csvProvider(account.provider)?<ReportTimeZone account={account} disabled={busy||folderBusy||fixedBusy||marketBusy||manageBusy||!!plan} busy={formatBusy} onBusy={setFormatBusy} onSaved={()=>onChanged?.()}/>:<FormatRevisionSettings account={account} disabled={busy||folderBusy||fixedBusy||marketBusy||manageBusy||!!plan} busy={formatBusy} onBusy={setFormatBusy} onUpdated={()=>{browser?.refresh();onChanged?.();}}/>}
    </section>
    <FixedValuesSettings key={account.formatVersion} account={account} disabled={busy||folderBusy||marketBusy||formatBusy||manageBusy||!!plan} busy={fixedBusy} onBusy={setFixedBusy}/>
    <MarketRatesSettings key={account.formatVersion} account={account} disabled={busy||folderBusy||fixedBusy||formatBusy||manageBusy||!!plan} busy={marketBusy} onBusy={setMarketBusy}/>
@@ -279,25 +309,34 @@ function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevi
   </div>
  </AppModal>;
 }
-function GenericCsvAccountGroup({disabled,onFiles,revision=0,onChanged,browser}){
+// Each provider is presented as its own importer, even when the file format and
+// everything behind it are shared.
+const GENERIC={key:'generic',label:'Generic CSV',icon:null};
+function ProviderHelp({provider}){
+ const report=REPORTS[provider.report];
+ if(!report)return <InfoTooltip label="About generic CSV import" text="Select or drop a completed-trades CSV onto a new or existing account. Review the mapping and confirmed import before saving. Formats are reusable; existing accounts retain their saved revision."/>;
+ return <InfoTooltip label={'About '+provider.label+' CSV import'} text={(provider.key===provider.report?'':provider.label+' accounts trade on '+report.name+', so the file comes from there.\n\n')+'In '+report.name+', open Reports (or the account settings), choose Performance and the dates, then download the CSV. Export one account at a time.\n\nDrop the file on New CSV account the first time, then on the account tile. RR adds only new trades. The report has no fees, so RR asks for your costs per contract.'}/>;
+}
+function GenericCsvAccountGroup({disabled,onFiles,revision=0,onChanged,browser,providers=[GENERIC]}){
  const [accounts,setAccounts]=useState(null),[error,setError]=useState(''),[retry,setRetry]=useState(0),[history,setHistory]=useState(null);
  useEffect(()=>{
   let active=true;setError('');setAccounts(null);
   genericRequest('/accounts').then(result=>{
-   if(typeof result.profile!=='string'||!Array.isArray(result.accounts))throw Error('Could not load Generic CSV accounts.');
-   if(active)setAccounts(result.accounts.map(a=>({...a,profile:result.profile})));
+   if(typeof result.profile!=='string'||!Array.isArray(result.accounts))throw Error('Could not load CSV accounts.');
+   if(active)setAccounts(result.accounts.map(a=>({...a,provider:a.provider??'generic',profile:result.profile})));
   }).catch(e=>{if(active)setError(e.message);});
   return()=>{active=false;};
  },[revision,retry]);
- return <section aria-label="Generic CSV imports" className="rounded-xl border border-border bg-bg-surface p-4 sm:p-5 space-y-3">
-  <div className="flex items-center gap-2"><h2 className="text-lg font-semibold">Generic CSV</h2><InfoTooltip label="About generic CSV import" text="Select or drop a completed-trades CSV onto a new or existing account. Tradovate Performance reports are recognized automatically, including from prop firms that use Tradovate. Review the mapping and confirmed import before saving. Formats are reusable; existing accounts retain their saved revision."/></div>
+ return <>{providers.map(p=><section key={p.key} aria-label={p.label+(p.key==='generic'?' imports':' CSV imports')} className="rounded-xl border border-border bg-bg-surface p-4 sm:p-5 space-y-3">
+  <div className="flex items-center gap-2">{p.icon&&<img src={p.icon} alt="" className="w-7 h-7 rounded-md object-contain"/>}<h2 className="text-lg font-semibold">{p.label}</h2><ProviderHelp provider={p}/></div>
   {error&&<p role="alert" className="text-warning text-sm">{error} <button className="underline" type="button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}
   {!accounts&&!error&&<p role="status" className="text-xs text-text-secondary">Loading saved accounts…</p>}
   <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,14rem),1fr))'}}>
-   <Tile disabled={disabled||!!history} onFiles={onFiles}/>
-   {accounts?.map(a=><Tile key={a.id} account={a} disabled={disabled||!!history} onFiles={onFiles} onSettings={setHistory} watch={browser?.watches.find(w=>w.account===a.id)} local={browser?.local[a.id]}/>)}
+   <Tile provider={p} disabled={disabled||!!history} onFiles={files=>onFiles(files,null,p.key)}/>
+   {accounts?.filter(a=>a.provider===p.key).map(a=><Tile key={a.id} provider={p} account={a} disabled={disabled||!!history} onFiles={onFiles} onSettings={setHistory} watch={browser?.watches.find(w=>w.account===a.id)} local={browser?.local[a.id]}/>)}
   </div>
-  {history&&<AccountHistory account={accounts?.find(a=>a.id===history.id)??history} browser={browser} externalRevision={revision} onClose={()=>setHistory(null)} onChanged={onChanged} onReview={file=>{setHistory(null);onFiles([file],history);}}/>}
- </section>;
+ </section>)}
+ {history&&<AccountHistory account={accounts?.find(a=>a.id===history.id)??history} browser={browser} externalRevision={revision} onClose={()=>setHistory(null)} onChanged={onChanged} onReview={file=>{setHistory(null);onFiles([file],history);}}/>}
+ </>;
 }
-module.exports={GenericCsvAccountGroup,genericRequest};
+module.exports={GENERIC,GenericCsvAccountGroup,genericRequest};

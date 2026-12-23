@@ -1,11 +1,13 @@
 import {createHash} from 'node:crypto';
 import type {Db} from '../db/connection';
-import {genericAvailability} from './CsvImportAvailability';
+import {csvProviderEnabled} from './CsvImportAvailability';
 import {genericMappingDigest} from './GenericCsvSource';
 import {getGenericAccount,readAccount,importGenericFile} from './GenericCsvImport';
 
 const {MAX_BYTES,MAX_STAGED_BYTES,MAX_STAGED_FILES}=require('../../../client/utils/csvImportSandbox.js') as {MAX_BYTES:number;MAX_STAGED_BYTES:number;MAX_STAGED_FILES:number};
 const {parseGenericCsv,columnHints,discoverMarkets}=require('../../../client/utils/genericCsvPreview.js');
+const {csvProvider,contractRates}=require('../../../client/utils/csvProviders.js');
+const accountEnabled=(db:Db,user:string,id:string)=>{const a=readAccount(db,user,id);return !!a&&csvProviderEnabled(db,user,a.provider_key);};
 const provider='generic',where="user_id=? AND provider='generic' AND source_account_key=?";
 const digestPattern=/^[0-9a-f]{64}$/,ownerPattern=/^[0-9a-f]{32}$/;
 const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
@@ -23,7 +25,7 @@ function active(w:Watch|undefined){
  const age=Date.now()-Date.parse(w?.last_scan_at??'');
  return !!w&&w.mode==='browser'&&w.enabled===1&&validOwner(w.browser_owner)&&Number.isFinite(age)&&age>=0&&age<=30000;
 }
-const owns=(db:Db,user:string,id:string,owner:unknown)=>{const w=watchFor(db,user,id);return active(w)&&validOwner(owner)&&w!.browser_owner===owner&&genericAvailability(db,user).enabled;};
+const owns=(db:Db,user:string,id:string,owner:unknown)=>{const w=watchFor(db,user,id);return active(w)&&validOwner(owner)&&w!.browser_owner===owner&&accountEnabled(db,user,id);};
 const hasBatch=(db:Db,user:string,id:string,digest:string)=>!!db.prepare('SELECT 1 FROM csv_import_batches WHERE '+where+' AND content_sha256=?').get(user,id,digest);
 const prune=(db:Db,user:string,id:string)=>db.prepare(`DELETE FROM csv_folder_pending_files WHERE ${where} AND EXISTS(SELECT 1 FROM csv_import_batches b
  WHERE b.user_id=csv_folder_pending_files.user_id AND b.provider=csv_folder_pending_files.provider AND b.source_account_key=csv_folder_pending_files.source_account_key
@@ -34,16 +36,15 @@ function pendingFor(db:Db,user:string,id:string){
  ORDER BY first_seen_at,content_sha256`).all(user,id) as Pending[];
 }
 export function listGenericFolderWatches(db:Db,user:string){
- const enabled=genericAvailability(db,user).enabled;
  const rows=db.prepare("SELECT * FROM csv_folder_watches WHERE user_id=? AND provider='generic' ORDER BY source_account_key").all(user) as Watch[];
  return {profile:user,watches:rows.filter(w=>!!readAccount(db,user,w.source_account_key)).map(w=>({
-  account:w.source_account_key,mode:w.mode==='browser'?'browser':'manual',enabled:enabled&&active(w),lastScan:w.last_scan_at,
+  account:w.source_account_key,mode:w.mode==='browser'?'browser':'manual',enabled:active(w)&&accountEnabled(db,user,w.source_account_key),lastScan:w.last_scan_at,
   pending:pendingFor(db,user,w.source_account_key).map(p=>({digest:p.content_sha256,filename:p.filename,bytes:p.byte_count,status:p.status,message:p.message,firstSeen:p.first_seen_at,reviewable:true}))
  }))};
 }
 export function setGenericFolderMode(db:Db,user:string,body:any){
  const id=accountFor(db,user,body);
- if(!['manual','browser'].includes(body.mode)||!genericAvailability(db,user).enabled)throw Error('Choose Manual or Browser import.');
+ if(!['manual','browser'].includes(body.mode)||!accountEnabled(db,user,id))throw Error('Choose Manual or Browser import.');
  db.transaction(()=>{
   if(!watchFor(db,user,id)&&Number(db.prepare('SELECT COUNT(*) FROM csv_folder_watches').pluck().get())>=64)throw Error('Folder monitoring limit reached.');
   db.prepare(`INSERT INTO csv_folder_watches(user_id,provider,source_account_key,mode,enabled) VALUES(?,?,?,?,0)
@@ -53,7 +54,7 @@ export function setGenericFolderMode(db:Db,user:string,body:any){
 }
 export function startGenericBrowserWatch(db:Db,user:string,body:any){
  const id=accountFor(db,user,body),w=watchFor(db,user,id);
- if(!validOwner(body.browserOwner)||!genericAvailability(db,user).enabled||w?.mode!=='browser')throw Error('Enable automatic browser import first.');
+ if(!validOwner(body.browserOwner)||!accountEnabled(db,user,id)||w?.mode!=='browser')throw Error('Enable automatic browser import first.');
  if(active(w)&&w.browser_owner!==body.browserOwner)throw Error('Another browser is monitoring this account.');
  db.prepare(`UPDATE csv_folder_watches SET enabled=1,browser_owner=?,last_scan_at=? WHERE ${where} AND mode='browser'`).run(body.browserOwner,now(),user,id);
  return listGenericFolderWatches(db,user);
@@ -95,10 +96,12 @@ export function ingestGenericBrowserFiles(db:Db,user:string,body:any){
    if(hasBatch(db,user,id,digest)||db.prepare('SELECT 1 FROM csv_folder_pending_files WHERE '+where+' AND content_sha256=?').get(user,id,digest))return false;
    try{
     const detail=getGenericAccount(db,user,id).account;
+    let marketRates=detail.marketRates;
     const mapping=detail.format.definition.mapping as Record<string,{mode:string;column?:string}>;
     const fixedKeys=Object.keys(mapping).filter(k=>mapping[k].mode==='fixed');
     if(fixedKeys.some(k=>!detail.fixedValues[k]))throw Error('This format needs fixed values. Open account settings or the import wizard to provide them.');
     const table=parseGenericCsv(new TextDecoder('utf-8',{fatal:true}).decode(f.bytes));
+    if(csvProvider(detail.provider))marketRates=contractRates(marketRates,discoverMarkets(table,mapping));
     const hints=columnHints(table);
     if(hints.multipleAccounts||hints.account&&hints.account!==detail.sourceAccountName)throw Error('The source account differs from this account. Review before importing.');
     // Changed costs are found trade by trade in the preview. A fixed value that
@@ -110,7 +113,7 @@ export function ingestGenericBrowserFiles(db:Db,user:string,body:any){
      if(db.prepare('SELECT 1 FROM csv_import_batches WHERE '+where+" AND status='active' AND mapping_sha256<>? LIMIT 1").get(user,id,digest))
       throw Error('Fixed values differ from earlier imports without reliable trade IDs. Review overlap before saving this file.');
     }
-    const request={profile:user,accountId:id,format:{id:detail.format.id,version:detail.format.version},file:{name:f.name,base64:f.base64},fixedValues:detail.fixedValues,marketRates:detail.marketRates};
+    const request={profile:user,accountId:id,format:{id:detail.format.id,version:detail.format.version},file:{name:f.name,base64:f.base64},fixedValues:detail.fixedValues,marketRates};
     const preview=importGenericFile(db,user,request);
     if(preview.revisionOverlapReview)throw Error('The saved format revision differs from earlier import evidence. Review possible overlap before saving this file.');
     if(preview.changedTrades)throw Error(preview.changedTrades+(preview.changedTrades===1?' saved trade has':' saved trades have')+' different source details in this file. Review the changes before saving.');
