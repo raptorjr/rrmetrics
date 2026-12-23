@@ -1,0 +1,92 @@
+# Dynamic OCO on Position Brackets — design
+
+Status: **proposal for owner approval, 2026-12-23.** Direction approved, details not. No trading code has changed. The Auto OCO version stays until this one is proven on Practice.
+
+## Idea
+
+TopstepX's automatic Position Bracket carries the **outermost SL and TP**. RR places separate orders only for **inner split levels**. The simple case, one SL and one TP, therefore needs no coordination by RR and leaves nothing behind when RR is offline.
+
+Example, long 6:
+
+| Line on chart | Shown | Order at TopstepX |
+| --- | --- | --- |
+| TP3 +150 | 2 | Native TP, size 6 |
+| TP2 +100 | 2 | Separate limit, size 2 |
+| TP1 +50 | 2 | Separate limit, size 2 |
+| SL1 −50 | 3 | Separate stop, size 3 |
+| SL2 −100 | 3 | Native stop, size 6 |
+
+The native order always has the full position size. The chart shows what is left for it: position minus the inner orders on that side.
+
+## Evidence (ORDER-11, Practice MGC, 2026-12-23)
+
+| Behaviour | Buy | Sell |
+| --- | --- | --- |
+| Separate orders are never resized or cancelled by TopstepX | Yes | Yes |
+| Native bracket follows size on reduce, add and close | Yes | Yes |
+| A leftover order that opens a reverse position gets a native stop | Yes | Yes |
+| RR can move the native stop and TP | Yes | Yes |
+| A moved native stop stays after reducing and adding | Yes | Partly: adding only |
+| Native bracket shrinks when a separate TP fills | Yes | Yes |
+| Native TP can be cancelled, the stop stays, adding does not restore the TP | Yes | Yes |
+| Opening N at once with $500 gives 500 / N ticks (1, 2, 6, 10) | Yes | 1, 2, 10 |
+| Inner SL and native stop hit one tick apart: no reverse position | 3 of 3 | Not run |
+
+In the last test both stops were gone and exactly 6 contracts had closed by RR's next read, up to about 2 seconds later. So TopstepX reduced the native stop in time. It does not show the behaviour in a price gap or a very fast market.
+
+## Rules
+
+1. The native stop is never cancelled. It is the protection when RR is offline.
+2. Inner orders on one side never add up to more than the position.
+3. After any reduction, trim inner orders from the far end until rule 2 holds. The native order absorbs a reduction first, which gives the farthest-opposite-first behaviour already used in Virtual Trading.
+4. When the position is flat, cancel every inner order.
+5. RR changes only its own separate orders, recognised by their order tag, and the native pair. Unknown orders are shown, never touched.
+6. Trading runs only on the user's device. Babylon may store the layout and watch, never trade.
+
+## What each action does
+
+| Action | Requests |
+| --- | --- |
+| Buy or sell N | One entry. When the native bracket appears, move it to the user's default distances |
+| Drag the outermost SL or TP | One price change, any size |
+| Split n contracts inward | Place one separate order for n |
+| Drag a split part beyond the outermost line | Move the native order out first, then place a separate order at the old price for the rest |
+| Drag an inner line | One price change |
+| Merge into the outermost line | Cancel the inner order |
+| Merge two inner lines | Grow one after shrinking or cancelling the other, never the reverse |
+| Add contracts | One entry. The native bracket grows; new contracts belong to the outermost lines |
+| Take off n | Trim inner orders if rule 2 requires it, then close n at market |
+| Drag past the market | Close that quantity at market. Not a TP moved through the market: that took 4.6 to about 20 seconds to fill, and once did not fill within 20 |
+| X on the position | Close the position, then cancel inner orders immediately |
+
+Every step order above leaves too little inner coverage rather than too much if it is interrupted. The native stop covers the difference.
+
+## Opening RR again or switching device
+
+The provider's orders are the truth. RR reads position and orders, recognises the native pair and its own tagged orders, draws the lines, and applies rules 2 to 4. No saved layout is needed to be safe. The existing one-device-at-a-time lock stays.
+
+Applying the rules automatically on opening is client-side automation. Topstep allows automated strategies run from the user's own device; the owner may still want Topstep's confirmation for this combination.
+
+## Remaining risks
+
+- **RR offline with split levels.** Inner orders are not trimmed or cancelled. A leftover can open a reverse position. TopstepX gives that position its own native stop, so the loss is limited, not prevented. One SL and one TP has no such risk.
+- **Both orders filling before TopstepX shrinks the native one.** Not seen in three rounds; possible in a gap. Splits only.
+- **Just after entry** the native stop sits at Risk / N, for example 25 ticks for 20 contracts with $500 (calculated). It can be hit before RR moves it out.
+- **Partial fills** of separate orders are untested.
+- **Bracket mode cannot be read through the API.** If no native stop appears after an entry, RR must say so at once and offer Close all.
+- Live Funded accounts cannot trade through the API, so this covers Practice, Combine and XFA only.
+
+## Decisions for the owner
+
+1. **Split levels:** accept the two split-only risks above, with a clear note on the chart? Recommended: yes.
+2. **"No TP":** cancel the native TP, or move it far away and hide it? Recommended: move it far away. A cancelled native TP cannot be recreated through the API, so a later TP would be a separate order that RR must look after. The largest accepted distance must be tested.
+3. **"No SL":** recommended: not offered. RR shows the native stop as a safety line that can be moved far out.
+
+## Build order
+
+1. **Simple mode, Practice MGC.** Entry of any allowed size, one SL and one TP, drag, add, reduce, close. RR already has guarded controls for exactly one native stop and one native TP (`protectedCloseCandidate`); extend these. Test on Practice up to 20 contracts.
+2. **Split and merge.** Reuse the Virtual Trading allocation in `dynamicPositionBrackets.js`. Cover partial fills, interruption between steps and rejected changes with a fake provider first.
+3. **Restore** after reload and on another device.
+4. Other markets and account types, each with its own approval.
+
+Position & Order Monitor on Babylon is separate and useful with either version.
