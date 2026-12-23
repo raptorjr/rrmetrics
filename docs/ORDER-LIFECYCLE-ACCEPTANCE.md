@@ -208,7 +208,7 @@ ORDER-08 attempt 1 (2026-12-21, release 23af92a): step 1 passed (two-contract ma
 
 ## ORDER-11 — Independent TP/SL orders beside Position Brackets (discovery, 2026-12-23)
 
-Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 passed for Buy on 2026-12-23 (release b9644cd); test 6 is fixture-tested only. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
+Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 passed for Buy on 2026-12-23 (release b9644cd); test 6 passed for Buy on 2026-12-23 (release a641b53), Sell partly; test 7 is fixture-tested only. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
 
 Setup: Practice, MGC, flat. TopstepX in Position Brackets mode with the automatic bracket on and Risk well beyond the 100-tick test orders (suggested $500). Developer tools → Independent order tests. Entry side is selectable. RR must stay in the foreground; leaving it stops the test and closes everything.
 
@@ -234,3 +234,12 @@ Result, test 5 (Risk $500, Buy): the stop stayed at 500 ticks from the first ent
 **Direction approved by the owner (2026-12-23), pending test 6:** the native Position Bracket carries the outermost SL and TP; RR places and coordinates separate orders only for inner split levels. The current Auto OCO implementation stays until the new one is proven.
 
 6. **Native bracket as the outer SL and TP:** open 10 at once; move the native stop to 150 and TP to 200 ticks; let a separate TP take off 4; remove the native TP; add 1; close. Is the opening distance about $500 ÷ 10 = 50 ticks, can the TP be moved and removed on its own, and does the bracket follow a separate TP fill?
+
+Result, test 6 (Risk and Profit $500):
+
+- Buy, complete: opening 10 at once put the native stop and TP at 50 ticks. RR moved them to 150 and 200. When a separate TP took off 4, both shrank to 6. Removing the native TP left the stop, and adding 1 grew the stop to 7 without bringing the TP back. Nothing was left after the close.
+- Sell, partial: opening distance and both moves confirmed. The separate TP, moved 10 ticks through the market, did not fill within 20 seconds, so the later steps were not reached. Close all then reached flat in one round. The Buy fill had also been slow. Cause unknown; test 6 now waits 60 seconds and records the timing. Do not use a TP moved through the market as the fast exit; use a market close.
+
+**Open risk for the approved direction.** The native stop always has the full position size, so inner SL + native stop is more than the position. If both trigger before TopstepX shrinks the native stop, too much is sold and a reverse position opens. This conflicts with the December 10 rule never to let combined exits exceed exposure (LIVE-TRADING-ROADMAP.md) and must be decided by the owner. TPs overlap in the same way.
+
+7. **Inner SL and native stop hit together:** 6 contracts, inner SL for 3 at 8 ticks and the native stop at 9 ticks from the market; wait for a normal move to trigger them; up to three rounds. A reverse position proves the risk. Clean rounds do not disprove it.
