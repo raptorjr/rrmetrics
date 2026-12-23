@@ -1,6 +1,6 @@
 import {listGenericFolderWatches,setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,readGenericPendingFile,ignoreGenericPendingFile} from '../services/GenericCsvFolderMonitor';
 import {getGenericAccount,listGenericAccounts,importGenericFile,saveGenericFixedValues,saveGenericMarketRates,changeGenericAccountRevision} from '../services/GenericCsvImport';
-import {listGenericBatches,changeGenericBatch} from '../services/GenericCsvBatchHistory';
+import {listGenericBatches,changeGenericBatch,changeGenericAccount} from '../services/GenericCsvBatchHistory';
 import {listGenericFormats,changeGenericFormat} from '../services/GenericCsvFormats';
 import {topstepPreferences} from '../services/TopstepJournal';
 import {topstepAvailability,saveTopstepAvailability,genericAvailability,saveGenericAvailability} from '../services/CsvImportAvailability';
@@ -104,6 +104,16 @@ for(const action of ['preview','apply']){
    const raw=await c.req.text();if(raw.length>65536)return c.json({error:'Format revision request is too large.'},413);
    return c.json(changeGenericAccountRevision(c.get('db'),c.get('user').id,c.req.param('id')??'',JSON.parse(raw),action==='apply'));
   }catch(e:any){return c.json({error:e?.code?'Could not update account format.':e?.message??'Could not update account format.'},400);}
+ });
+}
+for(const action of ['preview','apply']){
+ csv.post('/api/csv/generic/accounts/:id/manage/'+action,requiresLogin,async c=>{
+  c.header('Cache-Control','no-store');
+  try{
+   if(Number(c.req.header('Content-Length')??0)>65536)return c.json({error:'Account action request is too large.'},413);
+   const raw=await c.req.text();if(raw.length>65536)return c.json({error:'Account action request is too large.'},413);
+   return c.json(changeGenericAccount(c.get('db'),c.get('user').id,c.req.param('id')??'',JSON.parse(raw),action==='apply'));
+  }catch(e:any){return c.json({error:e?.code?'Could not change Generic CSV account.':e?.message??'Could not change Generic CSV account.'},400);}
  });
 }
 for(const action of ['preview','import']){

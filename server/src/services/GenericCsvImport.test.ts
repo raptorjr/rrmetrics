@@ -5,7 +5,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import {importGenericFile,listGenericAccounts,getGenericAccount,saveGenericFixedValues,saveGenericMarketRates,changeGenericAccountRevision} from './GenericCsvImport';
 import {setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,listGenericFolderWatches,readGenericPendingFile,ignoreGenericPendingFile} from './GenericCsvFolderMonitor';
-import {changeGenericBatch} from './GenericCsvBatchHistory';
+import {changeGenericBatch,changeGenericAccount} from './GenericCsvBatchHistory';
 import {changeGenericFormat} from './GenericCsvFormats';
 import {saveGenericAvailability} from './CsvImportAvailability';
 const {initialMapping}=require('../../../client/utils/genericCsvPreview.js');
@@ -365,5 +365,106 @@ test('revision preview clears rate defaults when instrument or quantity mapping 
   const saved=getGenericAccount(db,'owner',id).account;
   assert.deepEqual(saved.marketRates,{});assert.deepEqual(saved.fixedValues,{commissions:'2'});
   assert.equal(count(db,'trades'),1);
+ }finally{db.close();}
+});
+
+
+test('rename changes only verified journal labels, preserves source account and stable UUID, and keeps auto import working',()=>{
+ const db=fixture();
+ try{
+  const h=[...headers,'Account'];
+  const named=(accountName:string,tradeId:string)=>({name:'named.csv',base64:Buffer.from(h.join(',')+'\n'+row(tradeId)+','+accountName).toString('base64')});
+  const def=validateDefinition({...definition,headers:h,mapping:initialMapping(h)});
+  apply(db,{...initial,format:{name:'Named',definition:def},file:named('Broker-123','one')});
+  apply(db,{...initial,newAccount:{...initial.newAccount,id:otherId},format:{name:'Named',definition:def},file:named('Broker-456','one')});
+  const detail=getGenericAccount(db,'owner',id).account;
+  assert.equal(detail.name,'Same');assert.equal(detail.sourceAccountName,'Broker-123');
+  const journalId=db.prepare("SELECT id FROM trades WHERE id LIKE ?").pluck().get('gcsv:'+id+':%') as string;
+  db.prepare("UPDATE trades SET comments='Owner note' WHERE id=?").run(journalId);
+  db.prepare("INSERT INTO tags(id,user_id,name,color) VALUES('fixture-tag','owner','Fixture','#123456')").run();
+  db.prepare("INSERT INTO trade_tags(trade_id,tag_id) VALUES(?, 'fixture-tag')").run(journalId);
+  const other=db.prepare("SELECT * FROM trades WHERE id LIKE ?").get('gcsv:'+otherId+':%');
+  const evidence=db.prepare("SELECT * FROM csv_import_batches ORDER BY id").all();
+  const watch={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+  setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
+  const body={profile:'owner',action:'rename',name:'My display name'};
+  const preview=changeGenericAccount(db,'owner',id,body);
+  assert.equal(preview.tradeCount,1);assert.equal(preview.sourceAccountName,'Broker-123');
+  assert.throws(()=>changeGenericAccount(db,'other',id,{...body,profile:'other'}),/existing Generic/);
+  assert.throws(()=>changeGenericAccount(db,'owner',id,{...body,token:'bad'},true),/preview changed/i);
+  assert.equal(getGenericAccount(db,'owner',id).account.name,'Same');
+  changeGenericAccount(db,'owner',id,{...body,token:preview.token},true);
+  const renamed=getGenericAccount(db,'owner',id).account;
+  assert.equal(renamed.id,id);assert.equal(renamed.name,'My display name');assert.equal(renamed.sourceAccountName,'Broker-123');
+  assert.deepEqual(db.prepare('SELECT id,account,comments FROM trades WHERE id=?').get(journalId),{id:journalId,account:'My display name',comments:'Owner note'});
+  assert.equal(count(db,'trade_tags'),1);
+  assert.deepEqual(db.prepare("SELECT * FROM trades WHERE id LIKE ?").get('gcsv:'+otherId+':%'),other);
+  assert.deepEqual(db.prepare("SELECT * FROM csv_import_batches ORDER BY id").all(),evidence);
+  assert.equal(checkGenericBrowserWatch(db,'owner',watch).allowed,true);
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watch,files:[named('Broker-123','two')]}).imported,true);
+  const wrong=ingestGenericBrowserFiles(db,'owner',{...watch,files:[named('My display name','three')]});
+  assert.equal(wrong.imported,false);assert.match(wrong.watches[0].pending[0].message??'',/source account differs/);
+  assert.equal(count(db,'trades'),3);
+  // Legacy accounts without a stored source name keep their prior match basis.
+  db.prepare("UPDATE csv_generic_accounts SET source_account_name=NULL WHERE id=?").run(otherId);
+  const legacy={profile:'owner',action:'rename',name:'Legacy renamed'};
+  const legacyPlan=changeGenericAccount(db,'owner',otherId,legacy);
+  changeGenericAccount(db,'owner',otherId,{...legacy,token:legacyPlan.token},true);
+  assert.equal(getGenericAccount(db,'owner',otherId).account.sourceAccountName,'Same');
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+ }finally{db.close();}
+});
+
+test('account removal previews complete scoped history, protects notes/tags/independent evidence, and rolls back on failure',()=>{
+ const db=fixture();
+ try{
+  const first=apply(db,{...initial,file:file([row('one'),row('two')],'one.csv')});
+  apply(db,scoped([row('two'),row('three')]));
+  apply(db,{...initial,newAccount:{...initial.newAccount,id:otherId}});
+  db.prepare("INSERT INTO trades(id,user_id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,account) VALUES('manual-fixture','owner','MES','2026-12-01T10:00:00Z','2026-12-01T10:05:00Z',10,11,1,'Same')").run();
+  const exclude={profile:'owner',accountId:id,action:'exclude'};
+  const batchId=(first as any).batchId;
+  const p=changeGenericBatch(db,'owner',batchId,exclude);
+  changeGenericBatch(db,'owner',batchId,{...exclude,token:p.token},true);
+  const watch={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+  setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
+  const bad1=file([row('bad1','20')],'bad1.csv'),bad2=file([row('bad2','20')],'bad2.csv');
+  ingestGenericBrowserFiles(db,'owner',{...watch,files:[bad1,bad2]});
+  const queued=listGenericFolderWatches(db,'owner').watches[0].pending;
+  assert.equal(queued.length,2);
+  ignoreGenericPendingFile(db,'owner',{...watch,digest:queued[0].digest});
+  const body={profile:'owner',action:'remove'};
+  const preview=changeGenericAccount(db,'owner',id,body);
+  assert.deepEqual([preview.tradeCount,preview.activeFiles,preview.removedFiles,preview.pendingFiles,preview.ignoredFiles],[2,1,1,1,1]);
+  assert.equal(count(db,'trades'),4);
+  assert.throws(()=>changeGenericAccount(db,'other',id,{...body,profile:'other'}),/existing Generic/);
+  assert.throws(()=>changeGenericAccount(db,'owner',id,{...body,token:'wrong'},true),/preview changed/i);
+  const jid=db.prepare("SELECT id FROM trades WHERE id LIKE ? ORDER BY id LIMIT 1").pluck().get('gcsv:'+id+':%') as string;
+  db.prepare("UPDATE trades SET comments='Keep this' WHERE id=?").run(jid);
+  assert.throws(()=>changeGenericAccount(db,'owner',id,{...body,token:preview.token},true),/annotations/);
+  db.prepare("UPDATE trades SET comments='' WHERE id=?").run(jid);
+  db.prepare("INSERT INTO tags(id,user_id,name,color) VALUES('fixture-tag','owner','Fixture','#123456')").run();
+  db.prepare("INSERT INTO trade_tags(trade_id,tag_id) VALUES(?, 'fixture-tag')").run(jid);
+  assert.throws(()=>changeGenericAccount(db,'owner',id,body),/annotations/);
+  db.prepare("DELETE FROM trade_tags WHERE trade_id=?").run(jid);
+  db.prepare("INSERT INTO tradezella_imported_trades(id,user_id,source_account_name,source_fingerprint,trade_id) VALUES('fixture-link','owner','Fixture','hash',?)").run(jid);
+  assert.throws(()=>changeGenericAccount(db,'owner',id,body),/independent import evidence/);
+  db.prepare("DELETE FROM tradezella_imported_trades WHERE id='fixture-link'").run();
+  const snapshot=Object.fromEntries(['trades','csv_generic_accounts','csv_generic_formats','csv_import_batches','csv_source_record_versions','csv_batch_records','csv_folder_watches','csv_folder_pending_files'].map(t=>[t,db.prepare('SELECT * FROM '+t).all()]));
+  db.exec("CREATE TRIGGER generic_remove_fail BEFORE DELETE ON csv_generic_accounts BEGIN SELECT RAISE(ABORT,'fixture rollback'); END;");
+  const fresh=changeGenericAccount(db,'owner',id,body);
+  assert.throws(()=>changeGenericAccount(db,'owner',id,{...body,token:fresh.token},true),/fixture rollback/);
+  for(const [table,rows] of Object.entries(snapshot))assert.deepEqual(db.prepare('SELECT * FROM '+table).all(),rows);
+  db.exec('DROP TRIGGER generic_remove_fail');
+  changeGenericAccount(db,'owner',id,{...body,token:fresh.token},true);
+  assert.equal(count(db,'trades'),2);assert.equal(count(db,'csv_generic_accounts'),1);
+  assert.equal(getGenericAccount(db,'owner',otherId).account.name,'Same');
+  assert.equal(count(db,'csv_generic_formats'),1);
+  assert.deepEqual(db.prepare("SELECT account FROM trades WHERE id='manual-fixture'").get(),{account:'Same'});
+  for(const t of ['csv_import_batches','csv_source_record_versions','csv_batch_records','csv_folder_watches','csv_folder_pending_files'])
+   assert.equal(db.prepare('SELECT COUNT(*) FROM '+t+" WHERE user_id='owner' AND provider='generic' AND source_account_key=?").pluck().get(id),0);
+  assert.throws(()=>getGenericAccount(db,'owner',id),/existing Generic/);
+  assert.throws(()=>ingestGenericBrowserFiles(db,'owner',{...watch,files:[initial.file]}),/existing Generic/);
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
  }finally{db.close();}
 });
