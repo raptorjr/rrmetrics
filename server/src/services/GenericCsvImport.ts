@@ -32,6 +32,7 @@ export function readAccount(db:Db,user:string,id:string){
 }
 export function listGenericAccounts(db:Db,user:string){
  const accounts=db.prepare(`SELECT a.id,a.name,a.currency_code AS currency,a.format_id AS formatId,a.format_version AS formatVersion,
+   (SELECT COUNT(*) FROM trades t WHERE t.user_id=a.user_id AND t.id LIKE 'gcsv:'||a.id||':%') AS tradeCount,
    (SELECT MAX(b.imported_at) FROM csv_import_batches b WHERE b.user_id=a.user_id AND b.provider='generic'
      AND b.source_account_key=a.id AND b.status='active') AS lastImport
    FROM csv_generic_accounts a WHERE a.user_id=? ORDER BY a.name COLLATE NOCASE,a.id`).all(user);
@@ -184,6 +185,7 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
    insertTrade.run(p.id,user,p.ticker,p.enter_time,p.exit_time,p.enter_price,p.exit_price,p.quantity,p.manual_pl,p.gross_pl,
     p.fees,p.commissions,p.currency_code,p.account,p.tradovate_source,t.notes??'');
   }
+  db.prepare("DELETE FROM csv_folder_pending_files WHERE user_id=? AND provider='generic' AND source_account_key=? AND content_sha256=?").run(user,id,source.contentSha256);
   return {...summary,saved:true,batchId};
  }).immediate();
 }

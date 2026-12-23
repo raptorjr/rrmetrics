@@ -1,3 +1,4 @@
+import {listGenericFolderWatches,setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,readGenericPendingFile,ignoreGenericPendingFile} from '../services/GenericCsvFolderMonitor';
 import {getGenericAccount,listGenericAccounts,importGenericFile} from '../services/GenericCsvImport';
 import {listGenericBatches,changeGenericBatch} from '../services/GenericCsvBatchHistory';
 import {listGenericFormats,changeGenericFormat} from '../services/GenericCsvFormats';
@@ -100,6 +101,27 @@ for(const action of ['preview','apply']){
    const raw=await c.req.text();if(raw.length>65536)return c.json({error:'File history request exceeds the limit.'},413);
    return c.json(changeGenericBatch(c.get('db'),c.get('user').id,c.req.param('id')??'',JSON.parse(raw),action==='apply'));
   }catch(e:any){return c.json({error:e?.code?'Could not change file history.':e?.message??'Could not change file history.'},400);}
+ });
+}
+csv.get('/api/csv/generic/folders',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ return c.json(listGenericFolderWatches(c.get('db'),c.get('user').id));
+});
+for(const action of ['pending','ignore','browser-start','browser-check','browser-ingest','mode']){
+ csv.post('/api/csv/generic/folders/'+action,requiresLogin,async c=>{
+  c.header('Cache-Control','no-store');
+  try{
+   const limit=action==='browser-ingest'?32*1024*1024:64*1024;
+   if(Number(c.req.header('Content-Length')??0)>limit)return c.json({error:'Folder request too large.'},413);
+   const raw=await c.req.text();if(raw.length>limit)return c.json({error:'Folder request too large.'},413);
+   const body=JSON.parse(raw),db=c.get('db'),user=c.get('user').id;
+   if(action==='pending')return c.json(readGenericPendingFile(db,user,body));
+   if(action==='ignore')return c.json(ignoreGenericPendingFile(db,user,body));
+   if(action==='browser-start')return c.json(startGenericBrowserWatch(db,user,body));
+   if(action==='browser-check')return c.json(checkGenericBrowserWatch(db,user,body));
+   if(action==='browser-ingest')return c.json(ingestGenericBrowserFiles(db,user,body));
+   return c.json(setGenericFolderMode(db,user,body));
+  }catch(e:any){return c.json({error:e?.code?'Could not process Generic CSV folder.':e?.message??'Folder request failed.'},400);}
  });
 }
 csv.get('/api/csv/topstep',requiresLogin,c=>{

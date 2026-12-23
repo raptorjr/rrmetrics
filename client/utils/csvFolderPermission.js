@@ -17,8 +17,8 @@ function folderStore(mode,operation){
 }
 // The old unscoped profile key is deliberately not reused: a directory
 // picked for one account must never silently become another's Trades source.
-const folderKey=(profile,account)=>'topstep-account:'+JSON.stringify([profile,account]);
-const restoreCsvFolder=(profile,account)=>folderStore('readonly',store=>store.get(folderKey(profile,account)));
-const rememberCsvFolder=(handle,profile,account)=>folderStore('readwrite',store=>store.put(handle,folderKey(profile,account)));
+const folderKey=(profile,account,provider='topstep')=>provider+'-account:'+JSON.stringify([profile,account]);
+const restoreCsvFolder=(profile,account,provider)=>folderStore('readonly',store=>store.get(folderKey(profile,account,provider)));
+const rememberCsvFolder=(handle,profile,account,provider)=>folderStore('readwrite',store=>store.put(handle,folderKey(profile,account,provider)));
 const forgetCsvFolder=(profile,account)=>folderStore('readwrite',store=>store.delete(folderKey(profile,account)));
 module.exports={restoreCsvFolder,rememberCsvFolder,forgetCsvFolder};
