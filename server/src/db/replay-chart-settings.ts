@@ -258,7 +258,14 @@ function validatePracticeScenarioPreference(v:unknown):PracticeScenarioPreferenc
  const steps=validScenarioPlan(parsed);if(!steps)return null;
  return {source:v.source,result:raw===null?null:validScenarioResult(parsed as Record<string,unknown>,steps,raw)};
 }
-export interface OrderTicketPreferences { practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number}}> }
+// Dynamic OCO on Position Brackets: null means none.
+type BracketEntryPreference={enabled:boolean;stopTicks:number|null;targetTicks:number|null};
+const bracketTicks=(v:unknown):v is number|null=>v===null||typeof v==='number'&&Number.isSafeInteger(v)&&v>=1&&v<=3000;
+function bracketEntryPreference(v:unknown):BracketEntryPreference|null{
+ if(!object(v)||Object.keys(v).length!==3||typeof v.enabled!=='boolean'||!bracketTicks(v.stopTicks)||!bracketTicks(v.targetTicks))return null;
+ return {enabled:v.enabled,stopTicks:v.stopTicks,targetTicks:v.targetTicks};
+}
+export interface OrderTicketPreferences { practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number};bracketEntry?:BracketEntryPreference}> }
 const nativeTicks=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=6;
 function nativeEntryPreference(v:unknown):{enabled:boolean;stopTicks:number;targetTicks:number}|null{
  if(!object(v)||Object.keys(v).length!==3||typeof v.enabled!=='boolean'||!nativeTicks(v.stopTicks)||!nativeTicks(v.targetTicks))return null;
@@ -268,10 +275,11 @@ const ticketQuantity=(v:unknown):v is number=>typeof v==='number'&&Number.isSafe
 const ticketType=(v:unknown):v is 'market'|'limit'|'stop_market'=>v==='market'||v==='limit'||v==='stop_market';
 const ticketPresets=(v:unknown):v is number[]=>Array.isArray(v)&&v.length===5&&v.every(ticketQuantity);
 function validateTicketDraft(v:unknown):NonNullable<OrderTicketPreferences['live']>[string]|null{
- if(!object(v)||Object.keys(v).length===0||Object.keys(v).some(k=>k!=='quantity'&&k!=='orderType'&&k!=='nativeEntry'))return null;
+ if(!object(v)||Object.keys(v).length===0||Object.keys(v).some(k=>k!=='quantity'&&k!=='orderType'&&k!=='nativeEntry'&&k!=='bracketEntry'))return null;
  if(v.quantity!==undefined&&!ticketQuantity(v.quantity)||v.orderType!==undefined&&!ticketType(v.orderType))return null;
  const native=v.nativeEntry===undefined?undefined:nativeEntryPreference(v.nativeEntry);if(native===null)return null;
- return {...(ticketQuantity(v.quantity)?{quantity:v.quantity}:{}),...(ticketType(v.orderType)?{orderType:v.orderType}:{}),...(native?{nativeEntry:native}:{})};
+ const bracket=v.bracketEntry===undefined?undefined:bracketEntryPreference(v.bracketEntry);if(bracket===null)return null;
+ return {...(ticketQuantity(v.quantity)?{quantity:v.quantity}:{}),...(ticketType(v.orderType)?{orderType:v.orderType}:{}),...(native?{nativeEntry:native}:{}),...(bracket?{bracketEntry:bracket}:{})};
 }
 function validateOrderTicketPreferences(v:unknown):OrderTicketPreferences|null{
  if(!object(v)||Object.keys(v).some(k=>k!=='presets'&&k!=='live'&&k!=='practiceScenario'))return null;

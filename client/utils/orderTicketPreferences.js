@@ -5,6 +5,8 @@ const orderType=v=>['market','limit','stop_market'].includes(v)?v:'market';
 const defaults=()=>[1,2,3,5,10];
 const {validNativeEntryPreference}=require('./practiceNormalNativeEntry');
 function restoredNativeEntry(settings,instrument){const v=settings?.live?.[instrument]?.nativeEntry;return validNativeEntryPreference(v)?{...v}:null;}
+const {validBracketEntryPreference}=require('./practiceBracketTrading');
+function restoredBracketEntry(settings,instrument){const v=settings?.live?.[instrument]?.bracketEntry;return validBracketEntryPreference(v)?{...v}:null;}
 function restoredLiveTicket(settings,instrument,maxQuantity){
  const draft=settings?.live?.[instrument],q=draft?.quantity;
  return {quantity:Number.isSafeInteger(q)&&q>=1&&q<=maxQuantity?q:1,orderType:orderType(draft?.orderType),presets:validPresets(settings?.presets)?[...settings.presets]:defaults()};
@@ -42,4 +44,4 @@ function createOrderTicketPreferencesClient(){
  };
 }
 const client=createOrderTicketPreferencesClient();
-module.exports={restoredPracticeScenario,restoredNativeEntry,PRESET_MAX,validPresets,restoredLiveTicket,choosePresets,createOrderTicketPreferencesClient,loadTicketPreferences:client.load,saveTicketPreferences:client.save};
+module.exports={restoredBracketEntry,restoredPracticeScenario,restoredNativeEntry,PRESET_MAX,validPresets,restoredLiveTicket,choosePresets,createOrderTicketPreferencesClient,loadTicketPreferences:client.load,saveTicketPreferences:client.save};

@@ -80,7 +80,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
    const side=ctx.side==='buy'?'Long':'Short';
    if(!book?.fresh||!finite(mark)||!finite(spec.pointValue))return side+' · last known';
    const amount=formatAmount({...ctx,currentPrice:mark},spec,labelUnits);
-   return side+(amount?' '+amount:'');
+   return side+(book.noStop?' · No SL':'')+(amount?' '+amount:'');
   },
   protectiveAmountLabel:ctx=>book?.fresh&&finite(mark)?formatAmount(ctx,spec,labelUnits):'',
   orderDetailLabel:(order,price)=>{

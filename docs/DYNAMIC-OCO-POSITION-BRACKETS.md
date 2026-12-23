@@ -1,6 +1,6 @@
 # Dynamic OCO on Position Brackets — design
 
-Status: **design decided with the owner, 2026-12-23.** Not built. No trading code has changed. The Auto OCO version stays until this one is proven on Practice.
+Status: **design decided with the owner, 2026-12-23.** Step 1 (simple mode) is built for Practice Micro Gold and not yet tried against TopstepX. The Auto OCO version stays until this one is proven on Practice.
 
 ## Idea
 
@@ -95,3 +95,17 @@ Still to test: how far away TopstepX accepts a moved native stop and TP.
 5. Other markets and account types, each with its own approval.
 
 The monitor is also useful for ordinary trading and with the current Auto OCO version.
+
+## Step 1 as built
+
+Code: `client/utils/practiceBracketTrading.js` (trading), `PracticeBracketTradingPanel.jsx` (ticket section), `PracticeEntryTicket.jsx` (routing).
+
+- Switch in the Practice order ticket, Micro Gold only, and only changeable when flat. Off by default. The switch and the SL and TP fields are saved per market.
+- At most 20 contracts. The SL and TP fields apply on opening; adding contracts never moves the existing lines.
+- Every action reads the account first, sends once, and reads until the result is visible. An unclear answer is reported and never sent again. If the position differs from what was on screen, an entry is not sent. A close still is, because it cannot open the other side.
+- "None" is `FAR_TICKS` (5,000) from the average price. Lines at least 4,000 ticks away are hidden on the chart, marked "hidden" in the order list, and the position label says "No SL". **5,000 is a placeholder until ORDER-11 test 8 has a result.**
+- Dragging a line past the market closes the position at market.
+- Selling more than the open quantity is refused; there are no flips.
+- An entry is refused while other working orders exist in the market.
+
+Limits: limit and stop entries use the older path and keep TopstepX's own Risk and Profit distances. If RR closes between the entry and the line moves, TopstepX's distances also stay. The JSON scenario runner is unavailable while the mode is on.
