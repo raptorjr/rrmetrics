@@ -204,13 +204,14 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
      {account&&pinnedError&&<p role="alert" className="text-warning">{pinnedError} <button type="button" className="underline" onClick={()=>setPinRetry(n=>n+1)}>Retry</button></p>}
      {account&&!pinned&&!pinnedError&&<p role="status">Loading account format…</p>}
      {account&&pinned&&<p className="text-text-secondary">Saved format: {pinned.format.name} · revision {pinned.format.version}</p>}
-     {account&&hints.account&&hints.account!==account.name&&<p className="text-warning">Source account: {hints.account}. Confirm this file belongs to {account.name} before continuing.</p>}
+     {account&&hints.account&&hints.account!==(pinned?.sourceAccountName??account.sourceAccountName??account.name)&&<p className="text-warning">Source account: {hints.account}. Confirm this file belongs to {account.name} before continuing.</p>}
      {store.loading?<p role="status" className="text-xs text-text-secondary">Checking saved formats…</p>:store.error&&!store.data?<p role="alert" className="text-warning">{store.error} <button type="button" className="underline" onClick={store.retry}>Retry</button></p>:!account&&matches.length>0&&<label className="block">CSV format<select aria-label="CSV format" className={field} value={formatChoice} onChange={e=>{const choice=e.target.value;chooseFormat(matches.find(t=>t.id===choice)??null,choice);}}>
       {matches.length>1&&<option value="">Choose matching format</option>}
       {matches.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
       <option value="new">Map a new format</option>
      </select></label>}
      <label className="block">Account name<input className={field} value={settings.account} disabled={!!account} maxLength={250} placeholder="Enter account name" onChange={e=>update('account',e.target.value)}/></label>
+     {!account&&hints.account&&<p className="text-xs text-text-secondary">CSV source account: {hints.account}</p>}
      <label className="block">P/L and cost currency (if known)<input className={field} value={settings.currency} disabled={!!account} maxLength={3} placeholder="e.g. USD" onChange={e=>update('currency',e.target.value.toUpperCase())}/></label>
      {hints.multipleAccounts&&<p className="text-warning" role="alert">This file contains multiple source accounts. Export one account at a time.</p>}
      {hints.multipleCurrencies&&<p className="text-warning" role="alert">This file contains multiple currencies. Export a single currency at a time.</p>}
@@ -285,6 +286,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
    {step==='review'&&report&&!report.errorCount&&definition&&marketKeys.length>0&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" className="accent-accent mt-1" checked={rememberRates} disabled={saving||store.saving} onChange={e=>setRememberRates(e.target.checked)}/> Remember these market rates for future imports into this account</label>}
    {step==='journal'&&serverReview&&<section className="space-y-3" aria-label="Journal import confirmation">
     <h3 className="font-semibold">Import into {serverReview.account.name}</h3>
+    {serverReview.account.sourceAccountName&&serverReview.account.sourceAccountName!==serverReview.account.name&&<p className="text-xs text-text-secondary">CSV source account: {serverReview.account.sourceAccountName}</p>}
     <p>{serverReview.sourceRows} source rows · {serverReview.distinctTrades} distinct trades · <strong>{serverReview.newTrades} new</strong> · {serverReview.alreadySaved} already saved</p>
     {requestBody?.rememberFixedValues&&<p className="text-xs text-text-secondary">The confirmed fixed values will also be saved for this account's future imports.</p>}
     {requestBody?.rememberMarketRates&&<p className="text-xs text-text-secondary">The confirmed market rates will also be saved for this account's future imports.</p>}
