@@ -53,11 +53,11 @@ function FormatDetails({format,store,onClose}){
   <div className="space-y-3 text-sm">
    <label className="block">Format name<input className={field} maxLength={100} value={name} disabled={current.archived||store.saving} onChange={e=>setName(e.target.value)}/></label>
    <section className="rounded-lg border border-border p-3 space-y-2">
-    <div className="flex items-center gap-2"><h3 className="font-semibold">Column mapping</h3><InfoTooltip label="About saved mapping" text="To change mappings, select a CSV using this format, adjust the mapping and save a new version after review. Existing imported trades will never be changed by a format update."/></div>
+    <div className="flex items-center gap-2"><h3 className="font-semibold">Column mapping</h3><InfoTooltip label="About saved mapping" text="To change mappings, select a CSV using this format, adjust the mapping and save a new version after review. Existing imported trades will never be changed by a format update. Accounts can adopt a new saved revision through their gear."/></div>
     <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 text-xs">
      {FIELD_DEFS.filter(f=>current.definition.mapping[f.key]?.mode!=='none').map(f=>{
       const m=current.definition.mapping[f.key];
-      return <React.Fragment key={f.key}><dt className="text-text-secondary">{f.label}</dt><dd className="break-words">{m.mode==='column'?m.column:m.mode==='fixed'?'Ask for value':f.calculate}</dd></React.Fragment>;
+      return <React.Fragment key={f.key}><dt className="text-text-secondary">{f.label}</dt><dd className="break-words">{m.mode==='column'?m.column:m.mode==='fixed'?'Ask for value':m.mode==='market'?'Market rate':f.calculate}</dd></React.Fragment>;
      })}
     </dl>
    </section>

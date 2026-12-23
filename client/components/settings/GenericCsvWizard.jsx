@@ -176,7 +176,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
   finally{working.current=false;if(mounted.current)setSaving(false);}
  };
  const saveJournal=async()=>{
-  if(!serverReview||!requestBody||working.current||serverReview.marketOverlapReview&&!ackMarketOverlap)return;
+  if(!serverReview||!requestBody||working.current||(serverReview.marketOverlapReview||serverReview.revisionOverlapReview)&&!ackMarketOverlap)return;
   working.current=true;setSaving(true);setError('');
   try{
    const result=await genericRequest('/import',{...requestBody,token:serverReview.token});
@@ -274,7 +274,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
      {savedNotice&&<p role="status" className="text-positive">{savedNotice}</p>}
      {changed&&<button type="button" className={primary} disabled={store.saving||!formatName.trim()} onClick={()=>void saveFormat()}>{store.saving?'Saving…':chosen?'Save new format version':'Save format'}</button>}
     </section>}
-    {account&&<p className="text-xs text-text-secondary">This account uses its pinned format revision. To use different source conventions, create a separate account or wait for format revision support.</p>}
+    {account&&<p className="text-xs text-text-secondary">This account uses its pinned format revision. To adopt a newer saved revision, use the account gear.</p>}
     {!definition&&!report.errorCount&&<p className="text-xs text-warning">This file's format cannot be saved. Check the column headers.</p>}
    </>}
    {step==='review'&&report&&!report.errorCount&&definition&&<>
@@ -288,7 +288,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
     <p>{serverReview.sourceRows} source rows · {serverReview.distinctTrades} distinct trades · <strong>{serverReview.newTrades} new</strong> · {serverReview.alreadySaved} already saved</p>
     {requestBody?.rememberFixedValues&&<p className="text-xs text-text-secondary">The confirmed fixed values will also be saved for this account's future imports.</p>}
     {requestBody?.rememberMarketRates&&<p className="text-xs text-text-secondary">The confirmed market rates will also be saved for this account's future imports.</p>}
-    {serverReview.marketOverlapReview&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" checked={ackMarketOverlap} onChange={e=>setAckMarketOverlap(e.target.checked)} disabled={saving}/> Rates differ from prior trades in a market without exported trade IDs. I have checked that this file does not duplicate an earlier trade with different costs.</label>}
+    {(serverReview.marketOverlapReview||serverReview.revisionOverlapReview)&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" checked={ackMarketOverlap} onChange={e=>setAckMarketOverlap(e.target.checked)} disabled={saving}/> {serverReview.revisionOverlapReview?'The format revision differs from earlier import evidence and the trade identities may not be comparable.':'Rates differ from prior trades in a market without exported trade IDs.'} I have checked for overlapping trades before importing.</label>}
     {serverReview.fileStatus==='already-saved'&&<p className="text-text-secondary">This exact file is already saved. No duplicate trades will be created.</p>}
     <div className="overflow-auto rounded-lg border border-border max-h-72"><table aria-label="Server-checked trades" className="w-full text-xs whitespace-nowrap text-left"><thead><tr>{['Instrument','Entry','Exit','Gross P/L','Fees','Commissions','Net P/L'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody className="divide-y divide-border">{serverReview.results.map(t=><tr key={t.row}><td className="p-2">{t.instrument}</td><td className="p-2">{formatDateTimeEST(t.entryTime)}</td><td className="p-2">{formatDateTimeEST(t.exitTime)}</td>{['gross','fees','commissions','net'].map(key=><td key={key} className="p-2">{amount(t[key],serverReview.account.currency)}</td>)}</tr>)}</tbody></table></div>
     <p className="text-xs text-text-secondary">The server checked every row. {serverReview.distinctTrades>serverReview.results.length&&'Showing the first '+serverReview.results.length+' trades. '}Confirm to save file evidence and new journal trades together.</p>
@@ -298,7 +298,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
     {step!=='account'&&<button className={button} type="button" disabled={store.saving||saving} onClick={back}>Back</button>}
     <button className={button} type="button" disabled={store.saving||saving} onClick={onCancel}>{step==='review'?'Close':'Cancel'}</button>
     {step==='review'&&<button className={primary} type="button" disabled={!canReviewJournal||saving||store.saving} onClick={()=>void reviewJournal()}>{saving?'Checking…':'Review journal import'}</button>}
-    {step==='journal'&&<button className={primary} type="button" disabled={saving||serverReview?.marketOverlapReview&&!ackMarketOverlap} onClick={()=>void saveJournal()}>{saving?'Saving…':'Import to journal'}</button>}
+    {step==='journal'&&<button className={primary} type="button" disabled={saving||(serverReview?.marketOverlapReview||serverReview?.revisionOverlapReview)&&!ackMarketOverlap} onClick={()=>void saveJournal()}>{saving?'Saving…':'Import to journal'}</button>}
     {!['review','journal'].includes(step)&&<button className={primary} type="button" disabled={saving||!table||(step==='account'&&(!accountValid||store.loading||!store.data||!formatChoice))} onClick={advance}>{step==='account'?'Continue':'Review'}</button>}
    </div>
   </div>
