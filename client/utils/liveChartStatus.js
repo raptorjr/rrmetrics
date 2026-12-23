@@ -8,7 +8,7 @@ function countdown(at,next){
 function marketStatusText(schedule,at){
  if(!schedule)return undefined;
  const exchange=countdown(at,schedule.exchangeNextAt),trading=countdown(at,schedule.tradingNextAt);
- if(!schedule.marketOpen)return {state:'closed',text:(schedule.label==='Weekend closure'?'Weekend closure':'Market closed')+' · scheduled open in '+exchange,short:'Closed'};
+ if(!schedule.marketOpen)return {state:'closed',text:(schedule.label==='Market closed · scheduled break'?'Market closed':schedule.label)+' · scheduled open in '+exchange,short:'Closed'};
  if(!schedule.tradingOpen)return {state:'open',text:'Topstep trading closed · market open · trading resumes in '+trading,short:'Trading closed'};
  if(schedule.label==='Topstep flattening window')return {state:'open',text:'Topstep flattening · cutoff in '+trading+' · market open',short:'Flattening'};
  return {state:'open',text:'Market open · closes in '+exchange+' · Topstep cutoff in '+trading,short:'Open'};
