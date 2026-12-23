@@ -6,7 +6,7 @@ const {createIndependentOrderTests}=require('./practiceIndependentOrders');
 const accountId=77,contractId='CON.F.US.MGC.G27',tick=.1,mark=3642.4;
 const round=v=>Number(v.toPrecision(14));
 // net: automatic position bracket. linked: provider also manages separate orders.
-function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=null,moveStop='yes',target=false,moveTarget=true,cancelTarget='yes',shrink=true,targetReturns=false,resetOnAdd=false,failFirstClose=false,stuckOrder=false,limitReads=0,orders=[],positions=[]}={}){
+function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=null,moveStop='yes',target=false,moveTarget=true,cancelTarget='yes',shrink=true,targetReturns=false,hits=null,resetOnAdd=false,failFirstClose=false,stuckOrder=false,limitReads=0,orders=[],positions=[]}={}){
  let next=100,closeFailures=failFirstClose?1:0,reads=limitReads,at=0;const calls=[];
  const mine=new Set();
  const native=o=>!mine.has(o.id);
@@ -23,6 +23,13 @@ function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=nul
  };
  const fetcher=async(url,opts)=>{
   const route=url.split('/api/')[1],b=JSON.parse(opts.body);calls.push({route,b});
+  // Stops one tick apart: 'clean' fills them one after another, 'both' at once.
+  if(route==='Order/v2/query'&&hits&&positions[0]){
+   const near=orders.filter(o=>o.type===4&&Math.abs(o.stopPrice-mark)<10*tick),inner=near.find(o=>!native(o)),outer=near.find(native);
+   if(outer){const fire=o=>{orders=orders.filter(x=>x!==o);trade(o.side,o.size,mark);};
+    if(hits==='both'&&inner){orders=orders.filter(o=>o!==inner&&o!==outer);trade(inner.side,inner.size+outer.size,mark);}
+    else if(hits==='clean')fire(inner??outer);}
+  }
   let payload={},ok=true;
   if(route==='Account/search')payload={accounts:[{id:accountId,name:practice?'PRAC-V2-1':'50KTC-1',simulated:true,canTrade:true,isVisible:true}]};
   else if(route==='Order/v2/query'){if(reads-->0)return {ok:false,status:429,json:async()=>({})};payload={orders,totalCount:orders.length};}
@@ -143,4 +150,22 @@ test('outer-bracket negatives are clear answers and still end flat',async()=>{
  }
  const g=gateway({risk:500}),r=await run(g,{tests:['outer']}).run();
  assert.match(r.tests[0].reason,/set Profit/);assert.deepEqual(g.sent(),['Order/place','Position/closeContract','Order/cancel']);
+});
+test('overlapping stops: a reverse position is a clear yes and ends the test',async()=>{
+ for(const side of ['buy','sell']){
+  const g=gateway({risk:500,target:true,hits:'both'}),r=await run(g,{side,tests:['overlap']}).run(),t=r.tests[0];
+  assert.equal(r.status,'passed',JSON.stringify(r));assert.equal(t.answer.rounds.length,1);assert.equal(t.answer.rounds[0].endSize,-3);
+  assert.match(t.conclusion,/^Yes: .* reverse position of 3/);assert.deepEqual(g.state(),{orders:[],positions:[]});
+ }
+});
+test('overlapping stops: clean rounds are not reported as proof, and an untouched market asks for a rerun',async()=>{
+ const g=gateway({risk:500,target:true,hits:'clean'}),r=await run(g,{tests:['overlap']}).run(),t=r.tests[0];
+ assert.equal(r.status,'passed',JSON.stringify(r));assert.deepEqual(t.answer.rounds.map(x=>[x.result,x.partialSeen]),Array(3).fill(['closed cleanly',true]));
+ assert.match(t.conclusion,/3 of 3 .*does not prove/);assert.deepEqual(g.state(),{orders:[],positions:[]});
+ const h=gateway({risk:500,target:true}),u=await run(h,{tests:['overlap']}).run();
+ assert.equal(u.status,'finished');assert.match(u.tests[0].reason,/Run this test again/);assert.deepEqual(h.state(),{orders:[],positions:[]});
+});
+test('stopping while waiting for the stops closes everything',async()=>{
+ const g=gateway({risk:500,target:true}),t=run(g,{tests:['overlap'],delay:async ms=>{await g.delay(ms);if(g.clock()>30000)t.stop();}});
+ const r=await t.run();assert.notEqual(r.status,'passed');assert.match(r.tests[0].reason,/Stopped/);assert.equal(r.tests[0].answer.rounds.length,1);assert.deepEqual(g.state(),{orders:[],positions:[]});
 });
