@@ -1890,3 +1890,4 @@ Owner-approved additive account-only JSON column and idempotent migration. The i
 - ORDER-11 test 7 (2026-12-23): whether an inner SL and the whole-position native stop can both fill and open a reverse position. Selected by default. Test 6 now waits up to 60 seconds for the separate TP and records fill timing.
 - Live P/L (2026-12-23): when account data is outdated, unrealized P/L is shown for at most 30 seconds after the last account read instead of 120. The chart already hid positions and orders immediately, so a closed position could keep showing a moving P/L. ORDER-11 test 7 reads less often, follows the market and uses nearer stops.
 - Design for Dynamic OCO on Position Brackets, decided with the owner (2026-12-23): [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md). Documentation only.
+- ORDER-11 test 8 (2026-12-23): the largest distance TopstepX accepts for the native SL and TP. Selected by default in the panel.

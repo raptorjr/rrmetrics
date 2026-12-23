@@ -6,7 +6,7 @@ const {createIndependentOrderTests}=require('./practiceIndependentOrders');
 const accountId=77,contractId='CON.F.US.MGC.G27',tick=.1,mark=3642.4;
 const round=v=>Number(v.toPrecision(14));
 // net: automatic position bracket. linked: provider also manages separate orders.
-function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=null,moveStop='yes',target=false,moveTarget=true,cancelTarget='yes',shrink=true,targetReturns=false,hits=null,resetOnAdd=false,failFirstClose=false,stuckOrder=false,limitReads=0,orders=[],positions=[]}={}){
+function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=null,moveStop='yes',target=false,moveTarget=true,cancelTarget='yes',shrink=true,targetReturns=false,hits=null,farLimit=Infinity,farTargetLimit=Infinity,resetOnAdd=false,failFirstClose=false,stuckOrder=false,limitReads=0,orders=[],positions=[]}={}){
  let next=100,closeFailures=failFirstClose?1:0,reads=limitReads,at=0;const calls=[];
  const mine=new Set();
  const native=o=>!mine.has(o.id);
@@ -35,7 +35,7 @@ function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=nul
   else if(route==='Order/v2/query'){if(reads-->0)return {ok:false,status:429,json:async()=>({})};payload={orders,totalCount:orders.length};}
   else if(route==='Position/searchOpen')payload={positions};
   else if(route==='Order/place'){const id=next++;payload={orderId:id};if(b.type===2)trade(b.side,b.size,mark);else{mine.add(id);orders.push({id,accountId,contractId,type:b.type,side:b.side,size:b.size,status:1,limitPrice:b.limitPrice,stopPrice:b.stopPrice});}if(resetOnAdd&&b.type===2){const p=positions[0];orders=orders.map(o=>native(o)&&p?{...o,stopPrice:round(p.averagePrice-(p.type===1?1:-1)*risk/p.size*tick)}:o);}}
-  else if(route==='Order/modify'){const o=orders.find(x=>x.id===b.orderId);if(b.stopPrice!=null){assert.ok(o.side===1?b.stopPrice<mark:b.stopPrice>mark);if(moveStop==='no')ok=false;else if(moveStop==='yes')o.stopPrice=b.stopPrice;return {ok:true,status:200,json:async()=>({success:ok,errorCode:ok?0:2})};}if(native(o)){assert.ok(o.side===1?b.limitPrice>mark:b.limitPrice<mark);if(moveTarget)o.limitPrice=b.limitPrice;else ok=false;return {ok:true,status:200,json:async()=>({success:ok,errorCode:ok?0:2})};}orders=orders.filter(x=>x!==o);assert.ok(o.side===1?b.limitPrice<mark:b.limitPrice>mark);trade(o.side,o.size,mark);}
+  else if(route==='Order/modify'){const o=orders.find(x=>x.id===b.orderId);if(b.stopPrice!=null){assert.ok(o.side===1?b.stopPrice<mark:b.stopPrice>mark);if(moveStop==='no'||Math.abs(b.stopPrice-mark)/tick>farLimit+.5)ok=false;else if(moveStop==='yes')o.stopPrice=b.stopPrice;return {ok:true,status:200,json:async()=>({success:ok,errorCode:ok?0:2})};}if(native(o)){assert.ok(o.side===1?b.limitPrice>mark:b.limitPrice<mark);if(moveTarget&&Math.abs(b.limitPrice-mark)/tick<=farTargetLimit+.5)o.limitPrice=b.limitPrice;else ok=false;return {ok:true,status:200,json:async()=>({success:ok,errorCode:ok?0:2})};}orders=orders.filter(x=>x!==o);assert.ok(o.side===1?b.limitPrice<mark:b.limitPrice>mark);trade(o.side,o.size,mark);}
   else if(route==='Order/cancel'){const o=orders.find(x=>x.id===b.orderId);if(positions.length&&o&&native(o)&&cancelTarget!=='yes'){if(cancelTarget==='no')ok=false;else orders=orders.filter(x=>!native(x));}else if(!stuckOrder)orders=orders.filter(o=>o.id!==b.orderId);}
   else if(route==='Position/partialCloseContract')trade(positions[0].type===1?1:0,b.size,mark);
   else if(route==='Position/closeContract'){if(closeFailures-->0)ok=false;else{positions=positions.filter(p=>p.contractId!==b.contractId);sync();}}
@@ -177,4 +177,20 @@ test('overlapping stops follow a rising market, inner SL first, without crowding
  assert.ok(tail[0].orderId!==tail[1].orderId&&tail[0].stopPrice>tail[1].stopPrice);
  const reads=g.calls.filter(c=>c.route==='Order/v2/query').length,minutes=r.durationMs/60000;
  assert.ok(reads*2/minutes<80,'requests per minute '+reads*2/minutes);
+});
+test('far distance: every step accepted, both stay when adding and come back',async()=>{
+ for(const side of ['buy','sell']){
+  const g=gateway({risk:500,target:true}),r=await run(g,{side,tests:['far']}).run(),a=r.tests[0].answer;
+  assert.equal(r.status,'passed',JSON.stringify(r));assert.deepEqual(a.largest,{stop:20000,target:20000});
+  assert.equal(a.attempts.length,5);assert.deepEqual([a.afterAdd.stop.size,a.afterAdd.target.size,a.afterClose.ordersLeft],[2,2,0]);
+  assert.match(r.tests[0].conclusion,/SL accepted 20000 ticks.*Both stayed.*moved back\.$/);assert.deepEqual(g.state(),{orders:[],positions:[]});
+ }
+});
+test('far distance: each side stops at its own limit and the refusal is an answer',async()=>{
+ const g=gateway({risk:500,target:true,farLimit:2500,farTargetLimit:5000}),r=await run(g,{tests:['far']}).run(),t=r.tests[0];
+ assert.equal(r.status,'passed',JSON.stringify(r));assert.deepEqual(t.answer.largest,{stop:2500,target:5000});
+ assert.equal(t.answer.attempts.length,4);assert.equal(t.answer.attempts[2].stop.accepted,false);assert.equal(t.answer.attempts[2].stop.errorCode,2);
+ assert.equal(t.refusal,undefined);assert.deepEqual(g.state(),{orders:[],positions:[]});
+ const none=await run(gateway({risk:500,target:true,moveStop:'no',moveTarget:false}),{tests:['far']}).run();
+ assert.match(none.tests[0].conclusion,/SL could not be moved to 1000.*TP could not be moved.*could not both be moved back/);
 });
