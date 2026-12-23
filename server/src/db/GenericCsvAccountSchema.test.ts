@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import {migrateGenericCsvSourceName} from './GenericCsvSourceNameMigration';
 import {migrateGenericCsvMarketRates} from './GenericCsvMarketRatesMigration';
 import {migrateGenericCsvFixedValues} from './GenericCsvFixedValuesMigration';
 
@@ -91,6 +92,27 @@ test('market rate migration is additive and idempotent for existing accounts',()
   migrateGenericCsvMarketRates(db);db.exec(schema);
   assert.equal(db.prepare('SELECT market_rates_json FROM csv_generic_accounts').pluck().get(),rates);
   assert.throws(()=>db.prepare("UPDATE csv_generic_accounts SET market_rates_json='[]'").run());
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+ }finally{db.close();}
+});
+
+
+test('source account name migration leaves old matching behavior and historical account settings intact',()=>{
+ const db=new Database(':memory:');
+ try{
+  const schema=fs.readFileSync(path.join(__dirname,'schema.sql'),'utf8');
+  db.exec(schema.replace(/^ source_account_name TEXT CHECK.*\n/m,''));
+  const id='20000000-0000-4000-8000-000000000001',format='10000000-0000-4000-8000-000000000001';
+  db.prepare("INSERT INTO profiles(id,email,password_hash) VALUES('owner','owner@fixture.invalid','fixture')").run();
+  db.prepare("INSERT INTO csv_generic_formats(user_id,format_id,version,name,definition_json) VALUES('owner',?,1,'Fixture','{}')").run(format);
+  db.prepare("INSERT INTO csv_generic_accounts(id,user_id,name,currency_code,format_id,format_version) VALUES(?,'owner','Existing','USD',?,1)").run(id,format);
+  const before=db.prepare('SELECT * FROM csv_generic_accounts').get() as object;
+  db.exec(schema);migrateGenericCsvSourceName(db);
+  assert.deepEqual(db.prepare('SELECT * FROM csv_generic_accounts').get(),{...before,source_account_name:null});
+  db.prepare("UPDATE csv_generic_accounts SET source_account_name='Broker account'").run();
+  migrateGenericCsvSourceName(db);db.exec(schema);
+  assert.equal(db.prepare('SELECT source_account_name FROM csv_generic_accounts').pluck().get(),'Broker account');
+  assert.throws(()=>db.prepare("UPDATE csv_generic_accounts SET source_account_name=''").run());
   assert.deepEqual(db.pragma('foreign_key_check'),[]);
  }finally{db.close();}
 });

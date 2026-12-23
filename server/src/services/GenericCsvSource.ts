@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 
 // Original-byte validation only; no account, journal or batch writes in this module.
-const {parseGenericCsv,previewGeneric,validateMarketRates,marketRateKeys,discoverMarkets}=require('../../../client/utils/genericCsvPreview.js');
+const {parseGenericCsv,previewGeneric,validateMarketRates,marketRateKeys,discoverMarkets,columnHints}=require('../../../client/utils/genericCsvPreview.js');
 const {validateDefinition,matchingFormats,templateMapping,templateDifferences}=require('../../../client/utils/genericCsvFormats.js');
 const {MAX_BYTES}=require('../../../client/utils/csvImportSandbox.js') as {MAX_BYTES:number};
 const sha=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex');
@@ -86,6 +86,6 @@ export function normalizeGenericFile(file:unknown,config:unknown){
  if(report.errorCount||records.length!==report.sourceRows)
   throw Error('Row '+(report.errors[0]?.row??'?')+': '+(report.errors[0]?.message??'Incomplete source validation.')+' No trades saved.');
  return {filename,byteCount:bytes.length,contentSha256:sha(bytes),sourceRows:records.length,
-  normalizedSha256:hash(records.map(r=>[r.sourceRow,r.payloadSha256])),
+  sourceAccountName:(columnHints(table).account as string)||null,normalizedSha256:hash(records.map(r=>[r.sourceRow,r.payloadSha256])),
   mappingSha256:genericMappingDigest(definition,fixed,currency,usedRates),records,report,definition};
 }

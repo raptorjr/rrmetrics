@@ -18,7 +18,7 @@ type MarketRates=Record<string,Partial<Record<'fees'|'commissions',string>>>;
 function storedMarketRates(definition:any,json:string):MarketRates{
  try{return validateMarketRates(definition.mapping,JSON.parse(json));}catch{throw Error('Saved market rates are invalid. Review account settings.');}
 }
-export type Account={id:string;user_id:string;name:string;currency_code:string;format_id:string;format_version:number;fixed_values_json:string;market_rates_json:string};
+export type Account={id:string;user_id:string;name:string;source_account_name:string|null;currency_code:string;format_id:string;format_version:number;fixed_values_json:string;market_rates_json:string};
 type Version={id:string;record_key:string;payload_json:string;payload_sha256:string;protected_pre_provenance:number;active:number};
 type Batch={id:string;format:string;filename:string;status:string;content_sha256:string;byte_count:number;normalized_sha256:string;mapping_sha256:string;adapter_version:string;source_row_count:number};
 export type JournalRow={id:string;ticker:string;enter_time:string;exit_time:string;enter_price:number;exit_price:number;quantity:number;manual_pl:number;gross_pl:number;fees:number;commissions:number;currency_code:string;account:string;tradovate_source:string;broker_connection_id:string|null;projectx_source:string|null;projectx_trade_id:string|null;csv_test_account_id:string|null};
@@ -34,10 +34,10 @@ export const recordKey=(t:Payload)=>t.tradeId?'id:'+hash(t.tradeId):'details:'+d
 export const sameProjection=(actual:JournalRow|undefined,expected:JournalRow)=>!!actual&&Object.entries(expected).every(([key,value])=>actual[key as keyof JournalRow]===value);
 const corrupt=()=>Error('Stored Generic CSV evidence or journal differs from its saved import. Review the account before importing. No changes saved.');
 export function readAccount(db:Db,user:string,id:string){
- return db.prepare('SELECT id,user_id,name,currency_code,format_id,format_version,fixed_values_json,market_rates_json FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
+ return db.prepare('SELECT id,user_id,name,source_account_name,currency_code,format_id,format_version,fixed_values_json,market_rates_json FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
 }
 export function listGenericAccounts(db:Db,user:string){
- const accounts=db.prepare(`SELECT a.id,a.name,a.currency_code AS currency,a.format_id AS formatId,a.format_version AS formatVersion,
+ const accounts=db.prepare(`SELECT a.id,a.name,COALESCE(a.source_account_name,a.name) AS sourceAccountName,a.currency_code AS currency,a.format_id AS formatId,a.format_version AS formatVersion,
    (SELECT COUNT(*) FROM trades t WHERE t.user_id=a.user_id AND t.id LIKE 'gcsv:'||a.id||':%') AS tradeCount,
    (SELECT MAX(b.imported_at) FROM csv_import_batches b WHERE b.user_id=a.user_id AND b.provider='generic'
      AND b.source_account_key=a.id AND b.status='active') AS lastImport
@@ -64,7 +64,7 @@ export function getGenericAccount(db:Db,user:string,id:string){
  const latestFormat={id:a.format_id,version:latest.version,name:latest.name,archived:!!latest.archived,definition:validateDefinition(JSON.parse(latest.definition_json))};
  const marketRates=storedMarketRates(definition,a.market_rates_json);
  const markets=marketRateKeys(definition.mapping).length?db.prepare("SELECT DISTINCT ticker FROM trades WHERE user_id=? AND id LIKE ? ORDER BY ticker LIMIT 500").pluck().all(user,'gcsv:'+a.id+':%') as string[]:[];
- return {profile:user,account:{id:a.id,name:a.name,currency:a.currency_code,latestFormat,marketRates,markets:[...new Set([...Object.keys(marketRates),...markets])].sort(),fixedValues:storedFixedValues(definition,a.fixed_values_json),format:{id:a.format_id,version:a.format_version,name:row.name,
+ return {profile:user,account:{id:a.id,name:a.name,currency:a.currency_code,sourceAccountName:a.source_account_name??a.name,latestFormat,marketRates,markets:[...new Set([...Object.keys(marketRates),...markets])].sort(),fixedValues:storedFixedValues(definition,a.fixed_values_json),format:{id:a.format_id,version:a.format_version,name:row.name,
   archived:!!row.archived,definition}}};
 }
 
@@ -174,6 +174,8 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
   const rememberRates=body.rememberMarketRates===true;
   const rates=validateMarketRates(definition.mapping,body.marketRates??(existing?storedMarketRates(definition,existing.market_rates_json):{}));
   const source=normalizeGenericFile(body.file,{account:name,currency,definition,fixedValues:defaults??body.fixedValues,marketRates:rates});
+  const sourceAccountName=existing?existing.source_account_name??existing.name:source.sourceAccountName??name;
+  if(!cleanName(sourceAccountName,250))throw Error('The CSV source account name exceeds the supported length or contains control characters.');
   const scope=[user,provider,id,format];
   // Bound data materialized from previously accepted imports before reading it.
   const stats=db.prepare(`SELECT COUNT(*) AS count,COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) AS bytes
@@ -254,8 +256,8 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
    source.records.some(r=>r.recordKey.startsWith('details:'))||versions.some(v=>v.record_key.startsWith('details:'))||
    changedDefinitions.some(d=>JSON.stringify(d.mapping.tradeId)!==JSON.stringify(definition.mapping.tradeId)));
   const token=hash([user,id,name,currency,formatId,formatVersion,newFormatName,definition,source.filename,source.contentSha256,source.mappingSha256,
-    source.normalizedSha256,remember,existing?.fixed_values_json??null,rememberRates,rates,existing?.market_rates_json??null,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256,v.active]),count,journalRows]);
-  const summary={profile:user,account:{id,name,currency},newAccount:!existing,fileStatus:batch?'already-saved':'new',
+    source.normalizedSha256,sourceAccountName,remember,existing?.fixed_values_json??null,rememberRates,rates,existing?.market_rates_json??null,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256,v.active]),count,journalRows]);
+  const summary={profile:user,account:{id,name,currency,sourceAccountName},newAccount:!existing,fileStatus:batch?'already-saved':'new',
    sourceRows:source.sourceRows,distinctTrades:distinct.size,newTrades:newTrades.length,alreadySaved:distinct.size-newTrades.length,
    token,marketOverlapReview,revisionOverlapReview,results:[...distinct.values()].slice(0,10).map(r=>({row:r.sourceRow,...JSON.parse(r.payloadJson)}))};
   if(!apply)return summary;
@@ -270,8 +272,8 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
     const saved=changeGenericFormat(db,user,{profile:user,action:'create',name:newFormatName,definition});
     formatId=saved.id;formatVersion=saved.version;
    }
-   db.prepare('INSERT INTO csv_generic_accounts(id,user_id,name,currency_code,format_id,format_version) VALUES(?,?,?,?,?,?)')
-    .run(id,user,name,currency,formatId,formatVersion);
+   db.prepare('INSERT INTO csv_generic_accounts(id,user_id,name,source_account_name,currency_code,format_id,format_version) VALUES(?,?,?,?,?,?,?)')
+    .run(id,user,name,sourceAccountName,currency,formatId,formatVersion);
   }
   saveDefaults();
   const batchId=randomUUID();

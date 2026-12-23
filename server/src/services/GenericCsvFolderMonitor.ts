@@ -100,7 +100,7 @@ export function ingestGenericBrowserFiles(db:Db,user:string,body:any){
     if(fixedKeys.some(k=>!detail.fixedValues[k]))throw Error('This format needs fixed values. Open account settings or the import wizard to provide them.');
     const table=parseGenericCsv(new TextDecoder('utf-8',{fatal:true}).decode(f.bytes));
     const hints=columnHints(table);
-    if(hints.multipleAccounts||hints.account&&hints.account!==detail.name)throw Error('The source account differs from this account. Review before importing.');
+    if(hints.multipleAccounts||hints.account&&hints.account!==detail.sourceAccountName)throw Error('The source account differs from this account. Review before importing.');
     // Existing ID-less identity includes economics. Changed defaults could
     // make an overlapping row look new, so require deliberate file review.
     const usesMarketRates=['fees','commissions'].some(k=>mapping[k]?.mode==='market');
