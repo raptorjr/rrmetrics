@@ -10,7 +10,7 @@ const supported=text=>{
  const header=Papa.parse(text.replace(/^\uFEFF/,''),{delimiter:',',preview:1,skipEmptyLines:'greedy'}).data[0];
  return Array.isArray(header)&&adapters.filter(a=>a.detect(header)).length===1;
 };
-function createBrowserCsvScan(){
+function createBrowserCsvScan(provider='topstep'){
  let seen=new Map(),done=new Map();
  return {async scan(directory,valid,send){
   const next=new Map(),files=[],completed=[],skipped=[];
@@ -30,7 +30,7 @@ function createBrowserCsvScan(){
     const raw=await readCsvFile(file),after=await handle.getFile();
     if(!valid())return '';
     if(after.size+':'+after.lastModified!==signature){next.delete(name);continue;}
-    if(!supported(raw.text)){skipped.push([name,signature]);continue;}
+    if(provider==='generic'?supported(raw.text):!supported(raw.text)){skipped.push([name,signature]);continue;}
     files.push({name,base64:raw.base64});completed.push([name,signature]);
    }catch{warning='A CSV file could not be read. RR will retry.';}
   }

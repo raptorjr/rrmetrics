@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import {importGenericFile,listGenericAccounts,getGenericAccount} from './GenericCsvImport';
+import {setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,listGenericFolderWatches,readGenericPendingFile,ignoreGenericPendingFile} from './GenericCsvFolderMonitor';
+import {changeGenericBatch} from './GenericCsvBatchHistory';
 import {saveGenericAvailability} from './CsvImportAvailability';
 const {initialMapping}=require('../../../client/utils/genericCsvPreview.js');
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
@@ -78,5 +80,71 @@ test('a failed journal insert rolls back new account, new format, source records
   assert.throws(()=>importGenericFile(db,'owner',{...initial,token:p.token},true),/fixture/);
   for(const table of ['csv_generic_accounts','csv_generic_formats','csv_import_batches','csv_source_record_versions','csv_batch_records','trades'])
    assert.equal(count(db,table),0);
+ }finally{db.close();}
+});
+
+test('generic browser import uses scoped lease and pinned format, deduplicates and retains problematic files for review',()=>{
+ const db=fixture();
+ try{
+  apply(db,initial);apply(db,{...initial,newAccount:{...initial.newAccount,id:otherId}});
+  const body={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+  assert.throws(()=>ingestGenericBrowserFiles(db,'owner',{...body,files:[file([row('two')])]}),/no longer active/);
+  setGenericFolderMode(db,'owner',{...body,mode:'browser'});
+  startGenericBrowserWatch(db,'owner',body);
+  assert.equal(checkGenericBrowserWatch(db,'owner',body).allowed,true);
+  assert.throws(()=>startGenericBrowserWatch(db,'owner',{...body,browserOwner:'b'.repeat(32)}),/Another browser/);
+  assert.throws(()=>startGenericBrowserWatch(db,'other',{...body,profile:'other'}),/existing Generic/);
+  const second=file([row('two')],'second.csv');
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...body,files:[initial.file,second]}).imported,true);
+  assert.equal(count(db,'trades'),3);
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...body,files:[second]}).imported,false);
+  assert.equal(count(db,'trades'),3);
+  const malformed=file([row('two','999')],'conflict.csv');
+  const result=ingestGenericBrowserFiles(db,'owner',{...body,files:[malformed]});
+  assert.equal(result.imported,false);
+  const pending=result.watches[0].pending[0];
+  assert.equal(pending.filename,'conflict.csv');
+  assert.equal(readGenericPendingFile(db,'owner',{...body,digest:pending.digest}).file.base64,malformed.base64);
+  assert.throws(()=>readGenericPendingFile(db,'owner',{...body,sourceAccount:otherId,digest:pending.digest}),/Pending file/);
+  ignoreGenericPendingFile(db,'owner',{...body,digest:pending.digest});
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...body,files:[malformed]}).watches[0].pending.length,0);
+  // Exclusion is terminal for the exact original bytes, including a browser restart.
+  const batch=db.prepare("SELECT id FROM csv_import_batches WHERE provider='generic' AND source_account_key=? AND filename='second.csv'").pluck().get(id) as string;
+  const action={profile:'owner',accountId:id,action:'exclude'};
+  const preview=changeGenericBatch(db,'owner',batch,action);
+  changeGenericBatch(db,'owner',batch,{...action,token:preview.token},true);
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...body,files:[second]}).imported,false);
+  assert.equal(count(db,'trades'),2);
+  setGenericFolderMode(db,'owner',{...body,mode:'manual'});
+  assert.equal(checkGenericBrowserWatch(db,'owner',body).allowed,false);
+  setGenericFolderMode(db,'owner',{...body,mode:'browser'});
+  startGenericBrowserWatch(db,'owner',body);
+  saveGenericAvailability(db,'owner',{profile:'owner',enabled:false});
+  saveGenericAvailability(db,'owner',{profile:'owner',enabled:true});
+  assert.equal(listGenericFolderWatches(db,'owner').watches[0].mode,'manual');
+  assert.throws(()=>ingestGenericBrowserFiles(db,'owner',{...body,files:[file([row('three')])]}),/no longer active/);
+  assert.equal(count(db,'topstep_csv_journals'),0);assert.deepEqual(db.pragma('foreign_key_check'),[]);
+ }finally{db.close();}
+});
+test('generic automation refuses a different source account and fixed values, preserving exact bytes for deliberate review',()=>{
+ const db=fixture();
+ try{
+  const h=[...headers,'Account'];
+  const f=(name:string,tradeId:string)=>({name:'named.csv',base64:Buffer.from(h.join(',')+'\n'+row(tradeId)+','+name).toString('base64')});
+  const def=validateDefinition({...definition,headers:h,mapping:initialMapping(h)});
+  apply(db,{...initial,format:{name:'Named',definition:def},file:f('Same','one')});
+  const body={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+  setGenericFolderMode(db,'owner',{...body,mode:'browser'});startGenericBrowserWatch(db,'owner',body);
+  const wrong=ingestGenericBrowserFiles(db,'owner',{...body,files:[f('Different','two')]});
+  assert.equal(wrong.imported,false);assert.match(wrong.watches[0].pending[0].message??'',/source account differs/);
+  const fixedDef=validateDefinition({...definition,mapping:{...definition.mapping,commissions:{mode:'fixed'}}});
+  // Separate account, separate immutable format.
+  apply(db,{...initial,newAccount:{...initial.newAccount,id:otherId},format:{name:'Fixed',definition:fixedDef},fixedValues:{commissions:'1'}});
+  const second={...body,sourceAccount:otherId};
+  setGenericFolderMode(db,'owner',{...second,mode:'browser'});startGenericBrowserWatch(db,'owner',second);
+  const fixed=ingestGenericBrowserFiles(db,'owner',{...second,files:[file([row('two')])]});
+  assert.equal(fixed.imported,false);
+  assert.match(fixed.watches.find(w=>w.account===otherId)!.pending[0].message??'',/fixed values/);
+  assert.equal(count(db,'trades'),2);
  }finally{db.close();}
 });

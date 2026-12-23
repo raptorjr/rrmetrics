@@ -6,7 +6,7 @@ const {createBrowserCsvScan}=require('../../utils/topstepBrowserFolderScan');
 // Mounted with the app, independent of selected account, settings popup or
 // current page. Each explicitly chosen read-only handle is device-local;
 // account methods and short-lived exclusive browser leases are server-scoped.
-function useTopstepBrowserImport(availability,journal,onImported){
+function useTopstepBrowserImport(availability,journal,onImported,provider='topstep'){
  const profile=availability?.profile,enabled=availability?.enabled===true;
  const [view,setView]=useState({profile:null,watches:[],loading:true,error:'',local:{}});
  const state=useRef({profile:null,watches:[],handles:new Map(),scans:new Map(),local:{},revision:0});
@@ -32,7 +32,7 @@ function useTopstepBrowserImport(availability,journal,onImported){
  const ensureHandle=async(account,p)=>{
   const s=state.current;
   if(!s.handles.has(account)){
-   const handle=await restoreCsvFolder(p,account).catch(()=>null);
+   const handle=await restoreCsvFolder(p,account,provider).catch(()=>null);
    if(!current(p)||s!==state.current)return null;
    if(!s.handles.has(account))s.handles.set(account,handle??null);
   }
@@ -59,9 +59,9 @@ function useTopstepBrowserImport(availability,journal,onImported){
   if(!owner.current){
    // Reloading the same tab should renew its own lease immediately. A closed
    // tab has at most a short lease grace before another browser can take over.
-   let remembered=null;try{remembered=sessionStorage.getItem('rr-topstep-browser-owner');}catch{}
+   let remembered=null;try{remembered=sessionStorage.getItem('rr-'+provider+'-browser-owner');}catch{}
    owner.current=/^[0-9a-f]{32}$/.test(remembered??'')?remembered:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-   try{sessionStorage.setItem('rr-topstep-browser-owner',owner.current);}catch{}
+   try{sessionStorage.setItem('rr-'+provider+'-browser-owner',owner.current);}catch{}
   }
   let disposed=false;
   const tick=async()=>{
@@ -84,7 +84,7 @@ function useTopstepBrowserImport(availability,journal,onImported){
        local(account,{error:'Folder access is no longer granted. Choose the folder again.'});continue;
       }
       if(await duplicate(handle,account,profile)){
-       local(account,{error:'Choose a different folder for this account. Trades exports do not identify their account.'});continue;
+       local(account,{error:provider==='generic'?'Choose a different folder for this account. Each automatic import requires its own dedicated folder.':'Choose a different folder for this account. Trades exports do not identify their account.'});continue;
       }
       if(!valid())break;
       const body={profile,sourceAccount:account,browserOwner:owner.current};
@@ -96,7 +96,7 @@ function useTopstepBrowserImport(availability,journal,onImported){
        if(!valid())break;
        adopt(started);
       }
-      const scan=s.scans.get(account)??createBrowserCsvScan();s.scans.set(account,scan);
+      const scan=s.scans.get(account)??createBrowserCsvScan(provider);s.scans.set(account,scan);
       const warning=await scan.scan(handle,valid,async files=>{
        if(!valid())throw Error('Browser import paused.');
        const result=await journal('/folders/browser-ingest',{...body,files});
@@ -131,11 +131,11 @@ function useTopstepBrowserImport(availability,journal,onImported){
   mutating.current=true;state.current.revision++;
   const s=state.current;
   try{
-   const handle=await window.showDirectoryPicker({mode:'read',id:'rr-csv-sandbox'});
+   const handle=await window.showDirectoryPicker({mode:'read',id:provider==='generic'?'rr-generic-csv':'rr-csv-sandbox'});
    if(!current()||s!==state.current||!s.watches.some(w=>w.account===account&&w.mode==='browser'))return;
-   if(await duplicate(handle,account,profile)){local(account,{error:'Choose a different folder for this account. Trades exports do not identify their account.'});return;}
+   if(await duplicate(handle,account,profile)){local(account,{error:provider==='generic'?'Choose a different folder for this account. Each automatic import requires its own dedicated folder.':'Choose a different folder for this account. Trades exports do not identify their account.'});return;}
    s.handles.set(account,handle);s.scans.delete(account);local(account,{name:handle.name,error:''});
-   try{await rememberCsvFolder(handle,profile,account);}
+   try{await rememberCsvFolder(handle,profile,account,provider);}
    catch{if(current())local(account,{error:'The folder could not be remembered. Choose it again after reopening RR.'});}
   }catch(e){if(e.name!=='AbortError'&&current())local(account,{error:'Folder access was not granted. Choose another folder, or select or drop CSV files on the account tile.'});}
   finally{mutating.current=false;void kick.current();}

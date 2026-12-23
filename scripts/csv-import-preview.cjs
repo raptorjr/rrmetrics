@@ -34,7 +34,7 @@ async function run() {
         async isSameEntry(other){return name===other.name;},
         async queryPermission(){return window.__folderPermission||'granted';},
         async *entries(){
-          const entries=name==='Other CSV folder'?otherFiles:files;
+          const entries=name==='Generic CSV folder'?{'generic-new.csv':'Symbol,OpenDate,CloseDate,OpenPrice,ClosePrice,Qty,Side,Gross P/L,Fees,Commissions,Account,Currency\nMES,2026-01-04T23:58:00Z,2026-01-05T00:02:00Z,100,102,2,Long,20,1.2,0.8,Generic Demo,USD'}:name==='Other CSV folder'?otherFiles:files;
           for(const [filename,contents] of Object.entries({...entries,...(window.__extraFolderFiles||{})})){
             yield [filename,{kind:'file',async getFile(){return new File([contents],filename,{type:'text/csv',lastModified:1});}}];
           }
@@ -67,7 +67,7 @@ async function run() {
         otherFiles:{'background-trades.csv':trades,'wrong.csv':orders(opening,partial,closing)}});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
-    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[],genericAccounts=[],genericBatches=[],genericWrites=0,genericHistoryWrites=0;
+    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[],genericAccounts=[],genericBatches=[],genericWrites=0,genericHistoryWrites=0,genericWatches=[],genericUploads=0;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,historyCostsNeeded=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
@@ -103,6 +103,25 @@ async function run() {
         if(['/assets/img/topstep.png','/assets/img/logo.svg'].includes(pathname)){
           // Use the same asset URLs as the app; the fixture has no static asset server.
           return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#7185c7"/></svg>'});
+        }
+        if(pathname==='/api/csv/generic/folders')return route.fulfill({json:{profile:'fixture',watches:genericWatches}});
+        if(pathname.startsWith('/api/csv/generic/folders/')){
+          const action=pathname.split('/').pop(),body=route.request().postDataJSON(),account=body.sourceAccount;
+          assert.equal(body.profile,'fixture');assert.ok(genericAccounts.some(a=>a.id===account));
+          let w=genericWatches.find(w=>w.account===account);
+          if(action==='mode'){
+            if(!w){w={account,mode:body.mode,enabled:false,pending:[]};genericWatches.push(w);}
+            w.mode=body.mode;w.enabled=false;
+          }else if(action==='browser-check')return route.fulfill({json:{profile:'fixture',account,allowed:w?.enabled===true}});
+          else if(action==='browser-start'){assert.equal(w.mode,'browser');w.enabled=true;}
+          else if(action==='browser-ingest'){
+            assert.equal(w.mode,'browser');assert.equal(w.enabled,true);genericUploads++;
+            const f=body.files[0];assert.equal(f.name,'generic-new.csv');assert.ok(Buffer.from(f.base64,'base64').toString().includes('2026-01-04'));
+            w.pending=[{digest:'b'.repeat(64),filename:f.name,bytes:Buffer.from(f.base64,'base64').length,message:'This format needs fixed values.',firstSeen:'2026-01-05T00:02:00Z',file:f}];
+          }else if(action==='pending'){
+            const p=w.pending.find(p=>p.digest===body.digest);return route.fulfill({json:{profile:'fixture',account,file:p.file}});
+          }else if(action==='ignore'){w.pending=w.pending.filter(p=>p.digest!==body.digest);}
+          return route.fulfill({json:{profile:'fixture',watches:genericWatches,account,imported:false}});
         }
         if(pathname==='/api/csv/generic/accounts')return route.fulfill({json:{profile:'fixture',accounts:genericAccounts}});
         if(pathname.startsWith('/api/csv/generic/accounts/')){
@@ -1609,6 +1628,23 @@ async function run() {
     await genericHistory.getByRole('button',{name:'Confirm restore'}).click();
     await genericHistory.getByRole('button',{name:'Remove',exact:true}).waitFor();
     assert.equal(genericHistoryWrites,2);
+    const genericAutomatic=genericHistory.getByRole('checkbox',{name:'Enable automatic browser import'});
+    await genericAutomatic.click();
+    await page.evaluate(()=>{window.__folderName='Generic CSV folder';});
+    await genericHistory.getByRole('button',{name:'Choose folder',exact:true}).click();
+    await genericHistory.getByText('Generic CSV folder · Read only').waitFor();
+    await genericHistory.getByText('generic-new.csv',{exact:true}).waitFor({timeout:20000});
+    assert.equal(genericUploads,1);
+    await genericHistory.getByRole('button',{name:'Review',exact:true}).click();
+    await savedWizard.getByLabel('Account name',{exact:true}).waitFor();
+    await savedWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    await savedWizard.waitFor({state:'hidden'});
+    await savedTile.getByRole('button',{name:'Settings for Generic Demo'}).click();
+    await genericHistory.getByRole('button',{name:'Ignore',exact:true}).click();
+    await page.getByRole('dialog',{name:'Ignore pending CSV file?'}).getByRole('button',{name:'Ignore',exact:true}).click();
+    await genericHistory.getByText('generic-new.csv',{exact:true}).waitFor({state:'hidden'});
+    await genericAutomatic.click();
+    await genericHistory.getByRole('button',{name:'Change folder',exact:true}).waitFor({state:'hidden'});
     await genericHistory.getByRole('button',{name:'Close',exact:true}).click();
     await providerSettings.click();
     await genericCheckbox.click();
