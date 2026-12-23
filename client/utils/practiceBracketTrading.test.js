@@ -132,13 +132,17 @@ test('ticket rules: fields, saved values and what a press means',()=>{
  assert.deepEqual(['',' ','100','0','1.5','abc','3001'].map(ticksFromField),[null,null,100,undefined,undefined,undefined,undefined]);
  assert.ok(validBracketEntryPreference({enabled:true,stopTicks:null,targetTicks:50}));assert.ok(!validBracketEntryPreference({enabled:true,stopTicks:0,targetTicks:50}));
  const state=position=>({position,maxQuantity:20,entryReady:true}),long={direction:'long',quantity:5},kind=(p,direction,quantity,type='market')=>bracketDraftKind(state(p),{direction,quantity,type});
- assert.deepEqual([kind(null,'long',20),kind(null,'long',21),kind(long,'long',15),kind(long,'long',16),kind(long,'short',4),kind(long,'short',5),kind(long,'short',6),kind(long,'long',1,'limit')],['open',null,'add',null,'reduce','close',null,null]);
+ assert.deepEqual([kind(null,'long',20),kind(null,'long',21),kind(long,'long',15),kind(long,'long',16),kind(long,'short',4),kind(long,'short',5),kind(long,'short',6),kind(long,'long',1,'limit')],['open',null,'add',null,'reduce','close','close',null]);
 });
 test('the chart hides only full-size native lines that are far away',()=>{
  const line=(id,price,more={})=>({id,side:'sell',type:'stop',price,quantity:2,meta:{parentOrderId:null},...more});
- const book={positions:[{side:'buy',entryPrice:3600,quantity:2}],orders:[line('far',3100),line('near',3590),line('part',3100,{quantity:1}),line('entry',3100,{side:'buy'}),line('child',3100,{meta:{parentOrderId:7}})]};
+ const book={positions:[{side:'buy',entryPrice:3600,quantity:2}],orders:[line('far',1600),line('near',3590),line('part',1600,{quantity:1}),line('entry',1600,{side:'buy'}),line('child',1600,{meta:{parentOrderId:7}})]};
  assert.deepEqual(hideFarBracketLines(book,tick).orders.map(o=>o.id),['near','part','entry','child']);
  assert.equal(hideFarBracketLines(book,tick).noStop,true);
- assert.equal(hideFarBracketLines({...book,orders:[line('tp',4100,{type:'limit'}),line('near',3590)]},tick).noStop,false);
+ assert.equal(hideFarBracketLines({...book,orders:[line('tp',5600,{type:'limit'}),line('near',3590)]},tick).noStop,false);
  const flat={positions:[],orders:book.orders};assert.equal(hideFarBracketLines(flat,tick),flat);assert.equal(hideFarBracketLines(book,null),book);
+});
+test('selling more than is held closes the position and never opens the other side',async()=>{
+ const t=topstep();t.trade(0,2);const o=await t.engine.reduce({quantity:5,seen:t.seen()});
+ assert.equal(o.status,'done');assert.equal(t.seen(),null);assert.deepEqual(t.routes(),['Position/closeContract']);
 });

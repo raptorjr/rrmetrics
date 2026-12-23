@@ -8,9 +8,9 @@
 // Runs only on the user's own device, never on Babylon.
 const {practiceQuantityCeiling}=require('./projectxPracticeExecution');
 // "No SL" / "No TP" is the native order moved far away, never cancelled: once
-// cancelled it cannot be recreated through the API. ORDER-11 test 8 measures
-// the largest distance TopstepX accepts; adjust FAR_TICKS to its result.
-const FAR_TICKS=5000,HIDDEN_TICKS=4000,MAX_TICKS=3000,DEFAULT_TICKS=100;
+// cancelled it cannot be recreated through the API. TopstepX accepted 20,000
+// ticks for both on MGC (ORDER-11 test 8), the largest distance tried.
+const FAR_TICKS=20000,HIDDEN_TICKS=10000,MAX_TICKS=3000,DEFAULT_TICKS=100;
 const TAG=/^rrp-[a-zA-Z0-9-]{1,80}$/;
 const READ_WAITS=Object.freeze([150,250,350,500,700,1000,1500]);
 const FILL_MS=15000,BRACKET_MS=6000,MOVE_MS=5000;
@@ -46,12 +46,12 @@ function hideFarBracketLines(book,tickSize){
  return far.length?{...book,orders:book.orders.filter(o=>!hidden(o)),noStop:far.some(o=>o.type==='stop')}:book;
 }
 // What a Buy or Sell press means for the current position. No flips: more than
-// the open quantity is refused instead of silently opening the other side.
+// the open quantity closes the position and the rest is never sent.
 function bracketDraftKind({position,maxQuantity,entryReady},draft){
  if(!entryReady||draft?.type!=='market'||!['long','short'].includes(draft.direction)||!Number.isSafeInteger(draft.quantity)||draft.quantity<1)return null;
  if(!position)return draft.quantity<=maxQuantity?'open':null;
  if(position.direction===draft.direction)return position.quantity+draft.quantity<=maxQuantity?'add':null;
- return draft.quantity<position.quantity?'reduce':draft.quantity===position.quantity?'close':null;
+ return draft.quantity<position.quantity?'reduce':'close';
 }
 function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-'+globalThis.crypto.randomUUID(),delay=wait,clock=()=>Date.now()}){
  if(!io||!positive(tickSize)||typeof mark!=='function')throw Error('Trading unavailable.');

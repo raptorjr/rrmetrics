@@ -84,7 +84,9 @@ Applying the rules automatically on opening is client-side automation. Topstep a
 3. **No SL:** the same. Show a small "No SL" label, with no popups. RR never moves a stop closer by itself. Rejected: a compulsory safety stop, and an amount or percentage that tightens as the account shrinks. The trader's freedom to choose the risk comes first; RR informs.
 4. **After entry** the SL and TP fields in the order ticket decide. Empty means none. The last used values are remembered per market. This is a trial: judge how it feels in use, then adjust.
 
-Still to test: how far away TopstepX accepts a moved native stop and TP.
+Distance for "none": 20,000 ticks. TopstepX accepted it for both orders (ORDER-11 test 8), the largest distance tried.
+
+5. **Selling more than is held** closes the position; the rest is never sent. Buying works the same way when short. No flips (2026-12-24).
 
 ## Build order
 
@@ -103,9 +105,9 @@ Code: `client/utils/practiceBracketTrading.js` (trading), `PracticeBracketTradin
 - Switch in the Practice order ticket, Micro Gold only, and only changeable when flat. Off by default. The switch and the SL and TP fields are saved per market.
 - At most 20 contracts. The SL and TP fields apply on opening; adding contracts never moves the existing lines.
 - Every action reads the account first, sends once, and reads until the result is visible. An unclear answer is reported and never sent again. If the position differs from what was on screen, an entry is not sent. A close still is, because it cannot open the other side.
-- "None" is `FAR_TICKS` (5,000) from the average price. Lines at least 4,000 ticks away are hidden on the chart, marked "hidden" in the order list, and the position label says "No SL". **5,000 is a placeholder until ORDER-11 test 8 has a result.**
+- "None" is `FAR_TICKS` (20,000) from the average price. Lines at least 10,000 ticks away are hidden on the chart, marked "hidden" in the order list, and the position label says "No SL".
 - Dragging a line past the market closes the position at market.
-- Selling more than the open quantity is refused; there are no flips.
+- Selling more than the open quantity closes the position, and the button shows "Close n"; there are no flips.
 - An entry is refused while other working orders exist in the market.
 
 Limits: limit and stop entries use the older path and keep TopstepX's own Risk and Profit distances. If RR closes between the entry and the line moves, TopstepX's distances also stay. The JSON scenario runner is unavailable while the mode is on.
