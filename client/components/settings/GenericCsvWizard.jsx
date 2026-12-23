@@ -6,7 +6,7 @@ const {readCsvFile}=require('../../utils/csvImportSandbox');
 const {AppModal}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
 const {formatDateTimeEST,formatDisplayDate}=require('../../utils/dateUtils');
-const {FIELD_DEFS,initialMapping,inspectGenericFile,columnHints,sourceFormats,previewGeneric,marketRateKeys,discoverMarkets}=require('../../utils/genericCsvPreview');
+const {FIELD_DEFS,suggestedMapping,inspectGenericFile,columnHints,sourceFormats,previewGeneric,marketRateKeys,discoverMarkets}=require('../../utils/genericCsvPreview');
 const {useGenericFormats}=require('./GenericCsvFormats');
 const {matchingFormats,createDefinition,templateMapping,templateDifferences}=require('../../utils/genericCsvFormats');
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
@@ -102,9 +102,9 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
  const chooseFormat=(format,choice,fixedValues={},rates={})=>{
   setMarketRates(rates);
   setChosen(format);setFormatChoice(choice);setSavedNotice('');setError('');setReport(null);
-  setMapping(format?Object.fromEntries(Object.entries(templateMapping(format.definition)).map(([key,m])=>[key,m.mode==='fixed'?{...m,value:fixedValues[key]??''}:m])):initialMapping(table.headers));
+  setMapping(format?Object.fromEntries(Object.entries(templateMapping(format.definition)).map(([key,m])=>[key,m.mode==='fixed'?{...m,value:fixedValues[key]??''}:m])):suggestedMapping(table));
   setSettings(old=>({...old,zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto',...format?.definition.conventions}));
-  setFormatName(format?.name??String(selected[0]?.name??'CSV format').replace(/\.csv$/i,'').slice(0,100));
+  setFormatName(format?.name??(table.report==='tradovate'?'Tradovate Performance':null)??String(selected[0]?.name??'CSV format').replace(/\.csv$/i,'').slice(0,100));
  };
  useEffect(()=>{
   if(!table||!store.data||store.loading||initialized.current===table||account&&!pinned)return;
@@ -124,7 +124,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
   inspectGenericFile(selected[0]).then(parsed=>{
    if(!active)return;
    const hints=columnHints(parsed);
-   setTable(parsed);setMapping(initialMapping(parsed.headers));setSettings(old=>({...old,account:account?.name??hints.account,currency:account?.currency??(/^[A-Z]{3}$/.test(hints.currency)?hints.currency:'')}));
+   setTable(parsed);setMapping(suggestedMapping(parsed));setSettings(old=>({...old,account:account?.name??hints.account,currency:account?.currency??(/^[A-Z]{3}$/.test(hints.currency)?hints.currency:parsed.report==='tradovate'?'USD':'')}));
   }).catch(e=>{if(active)setError(!topstepAvailable&&e.message?.includes('recognized TopstepX export')?'This is a recognized TopstepX export. Enable CSV import for Topstep in provider settings to import it.':e.message||'Could not read this CSV file.');});
   return()=>{active=false;};
  },[selected]);
@@ -217,6 +217,12 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
      <input ref={picker} type="file" accept=".csv,text/csv" aria-label="Choose different generic CSV file" hidden onChange={e=>{const next=Array.from(e.target.files);e.target.value='';if(next.length)setSelected(next);}}/>
     </section>
     {table&&<>
+     {table.report==='tradovate'&&!account&&<div role="note" className="rounded-lg border border-border p-3 text-xs text-text-secondary space-y-1">
+      <p className="font-semibold text-text-primary">Tradovate report recognized</p>
+      <p>RR works out long or short from which fill came first. Each matched pair of fills is one trade, so a position filled in parts can appear as several trades.</p>
+      <p>The report has no fees. In the next step, enter your fees and commissions per contract, round trip. Enter 0 for one of them if you only know the total.</p>
+      <p>Do not import an account that RR already syncs with Tradovate, or its trades will count twice.</p>
+     </div>}
      {account&&pinnedError&&<p role="alert" className="text-warning">{pinnedError} <button type="button" className="underline" onClick={()=>setPinRetry(n=>n+1)}>Retry</button></p>}
      {account&&!pinned&&!pinnedError&&<p role="status">Loading account format…</p>}
      {account&&pinned&&<p className="text-text-secondary">Saved format: {pinned.format.name} · revision {pinned.format.version}</p>}

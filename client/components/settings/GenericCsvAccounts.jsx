@@ -290,7 +290,7 @@ function GenericCsvAccountGroup({disabled,onFiles,revision=0,onChanged,browser})
   return()=>{active=false;};
  },[revision,retry]);
  return <section aria-label="Generic CSV imports" className="rounded-xl border border-border bg-bg-surface p-4 sm:p-5 space-y-3">
-  <div className="flex items-center gap-2"><h2 className="text-lg font-semibold">Generic CSV</h2><InfoTooltip label="About generic CSV import" text="Select or drop a completed-trades CSV onto a new or existing account. Review the mapping and confirmed import before saving. Formats are reusable; existing accounts retain their saved revision."/></div>
+  <div className="flex items-center gap-2"><h2 className="text-lg font-semibold">Generic CSV</h2><InfoTooltip label="About generic CSV import" text="Select or drop a completed-trades CSV onto a new or existing account. Tradovate Performance reports are recognized automatically, including from prop firms that use Tradovate. Review the mapping and confirmed import before saving. Formats are reusable; existing accounts retain their saved revision."/></div>
   {error&&<p role="alert" className="text-warning text-sm">{error} <button className="underline" type="button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}
   {!accounts&&!error&&<p role="status" className="text-xs text-text-secondary">Loading saved accounts…</p>}
   <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fill,minmax(min(100%,14rem),1fr))'}}>

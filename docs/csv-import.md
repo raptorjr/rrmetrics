@@ -378,3 +378,15 @@ The rules here replace the older statements in this document that a changed or d
 - **Source formats.** Times accept AM/PM and a comma before the time. Amounts accept one `$`, `€`, `£` or `¥`, and accounting parentheses or a sign for negatives. `€` and `£` must match the account currency.
 
 Shared changes outside CSV: saving a trade in the edit form keeps the stored ticker case and sub-second times when nothing else changed, keeps a zero P/L as zero, and accepts prices with more than two decimals. Deleting a CSV-first Topstep trade also deletes its API identity mapping, so the deletion succeeds and a later full sync handles the position like any other API trade.
+
+### Tradovate Performance reports (2026-12-23) — documented layout, not verified with a real export
+
+`client/utils/tradovateCsvAdapter.js` recognizes Tradovate's Performance and Position History reports by their buy/sell columns, not the file name. It converts each row to entry/exit columns inside the shared parser, so browser preview, server validation of the original bytes, file history, corrections and folder import are the ordinary Generic CSV paths. Prop firms that run on Tradovate use the same file.
+
+- Direction: the earlier fill is the entry. In the same second, the lower numeric fill ID is first. Otherwise the row is an error.
+- Trade ID: buy and sell fill ID together. One row is one matched fill pair, so a position filled in parts can be several journal trades. RR does not merge them.
+- P/L is gross. The reports have no costs, so fees and commissions default to market rates and must be entered; zero must be explicit. Cash History (which holds the real costs) is not imported.
+- The source time zone is not in the file and is always asked for. Month-first dates are the documented format; a day above 12 in first position proves day-first.
+- RR does not match these accounts with trades synced through the Tradovate API. Do not use both for one account.
+
+Evidence: public descriptions of the column layout and value formats by several independent importers. Tradovate documents the reports but not the columns. Fixtures are synthetic. Verification status: **untested** with a real export.

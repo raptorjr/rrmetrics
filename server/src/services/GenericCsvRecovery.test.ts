@@ -217,3 +217,21 @@ test('random imports, edits, deletions, corrections and file changes never lock 
   }
  });
 });
+
+test('a Tradovate Performance report imports from its original bytes, overlaps safely and continues automatically',()=>withDb(db=>{
+ const {suggestedMapping,parseGenericCsv}=require('../../../client/utils/genericCsvPreview.js');
+ const {createDefinition}=require('../../../client/utils/genericCsvFormats.js');
+ const head='symbol,_priceFormat,_priceFormatType,_tickSize,buyFillId,sellFillId,qty,buyPrice,sellPrice,pnl,boughtTimestamp,soldTimestamp,duration';
+ const long='MESZ6,-2,0,0.25,101,102,1,6000.25,6001.25,$5.00,12/18/2026 09:30:00,12/18/2026 09:31:00,1min';
+ const short='MESZ6,-2,0,0.25,104,103,1,6002.00,6000.00,$(10.00),12/18/2026 09:40:00,12/18/2026 09:35:00,5min';
+ const later='MESZ6,-2,0,0.25,105,106,1,6000.00,6000.00,$0.00,12/21/2026 09:30:00,12/21/2026 09:31:00,1min';
+ const report=(rows:string[],name='Performance.csv')=>({name,base64:Buffer.from([head,...rows].join('\n')).toString('base64')});
+ const table=parseGenericCsv([head,long,short].join('\n')),rates={MESZ6:{fees:'0.74',commissions:'0.50'}};
+ const definition=createDefinition(table,suggestedMapping(table),{decimal:'auto',dateFormat:'auto',costSign:'auto',zone:'America/New_York'});
+ save(db,{profile:'owner',newAccount:{id,name:'Apex',currency:'USD'},format:{name:'Tradovate Performance',definition},file:report([long,short]),marketRates:rates,rememberMarketRates:true});
+ assert.deepEqual(trades(db).map((t:any)=>[t.quantity,t.enter_price,t.exit_price,t.gross_pl,Math.round(t.manual_pl*100)/100]),[[1,6000.25,6001.25,5,3.76],[-1,6000,6002,-10,-11.24]]);
+ const body={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+ setGenericFolderMode(db,'owner',{...body,mode:'browser'});startGenericBrowserWatch(db,'owner',body);
+ assert.equal(ingestGenericBrowserFiles(db,'owner',{...body,files:[report([long,short,later],'Performance (1).csv')]}).imported,true);
+ assert.equal(trades(db).length,3);
+}));
