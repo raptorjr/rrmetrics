@@ -8,13 +8,16 @@ const MGC=/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/;
 const DISTANCE=100,THROUGH=10,FILL_MS=20000;
 // Test 5: sizes reached by adding, then where RR tries to move the native stop.
 const SCALE=Object.freeze([2,5,10]),MOVED=150,MOVED_ALT=200;
+// Test 6: opened at once, taken off by the separate TP, and the new outer levels.
+const OUTER=Object.freeze({size:10,inner:4,innerTicks:100,stop:150,target:200});
 const WATCH=Object.freeze([500,1000,1500,2000]);
 const TESTS=Object.freeze([
  Object.freeze({id:'tp-closes',name:'1. Separate TP closes the position',question:'Does the separate SL disappear?'}),
  Object.freeze({id:'reduce-close',name:'2. Reduce, then close the position',question:'Do the separate orders shrink or cancel?'}),
  Object.freeze({id:'native-net',name:'3. Automatic stop beside separate orders',question:'Does the native stop stay and keep the right size?'}),
  Object.freeze({id:'reverse',name:'4. Leftover order opens a reverse position',question:'Does the reverse position get a native stop?'}),
- Object.freeze({id:'scaling',name:'5. Native stop when scaling to 10',question:'Where does the native stop go, and can RR move it?'})
+ Object.freeze({id:'scaling',name:'5. Native stop when scaling to 10',question:'Where does the native stop go, and can RR move it?'}),
+ Object.freeze({id:'outer',name:'6. Native bracket as the outer SL and TP',question:'Open 10 at once: can RR move and remove the native TP, and does the bracket follow a separate TP?'})
 ]);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
@@ -59,7 +62,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   const sizeIs=n=>v=>(v.position?.size??0)===n;
   // Move a resting TP through the market so it fills now.
   const fillTarget=async orderId=>{const m=await price();await send('Filling the TP','Order/modify',{accountId:io.accountId,orderId,limitPrice:at(m/tickSize-dir*THROUGH)});};
-  const reverse=test.id==='reverse',scaling=test.id==='scaling',needsNative=reverse||scaling||test.id==='native-net',quantity=reverse||scaling?1:2;
+  const reverse=test.id==='reverse',scaling=test.id==='scaling',outer=test.id==='outer',needsNative=reverse||scaling||outer||test.id==='native-net',quantity=outer?OUTER.size:reverse||scaling?1:2;
   await price();
   await place('Market entry','entry',{size:quantity});
   let v=await until(sizeIs(quantity),'The entry did not fill in time.');
@@ -68,6 +71,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   out.automaticBracket=find(v,'native stop').length>0;
   if(needsNative&&!out.automaticBracket)stopWith('No native stop appeared after the entry. In TopstepX choose Position Brackets, set Risk and turn on the automatic bracket.');
   if(scaling)return scale(out,v,{watch,until,price,place,send,find,sizeIs,entry});
+  if(outer)return outerBracket(out,v,{watch,until,price,place,send,find,sizeIs,fillTarget,entry});
   const base=entry/tickSize;
   await place('Separate SL','separate SL',{type:4,side:exitSide,size:quantity,stopPrice:at(base-dir*DISTANCE)});
   const targetId=await place('Separate TP','separate TP',{type:1,side:exitSide,size:quantity,limitPrice:at(base+dir*DISTANCE)});
@@ -162,6 +166,64 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   const rows=[...answer.sizes,answer.move,answer.afterReduce,answer.afterAdd],matched=rows.every(r=>r.nativeStop===r.size);
   const kept=[answer.afterReduce,answer.afterAdd].every(r=>Math.abs(r.ticks-after.ticks)<=1);
   out.conclusion='Stop distance at '+answer.sizes.map(r=>r.size+': '+Math.abs(r.ticks)).join(', ')+' ticks. '+(didMove?'RR could move it'+(kept?' and it stayed there after reducing and adding.':', but TopstepX moved it again after reducing or adding.'):moved?'TopstepX accepted the move but the stop did not go there.':'TopstepX refused to let RR move it.')+' Its size '+(matched?'always matched':'did not always match')+' the position.';
+ }
+ // Test 6: the native bracket carries the outermost SL and TP; one separate TP
+ // sits inside it. The native stop is present throughout unless removing the
+ // native TP also removes it, which is recorded and ends the test.
+ async function outerBracket(out,first,{watch,until,price,place,send,find,sizeIs,fillTarget,entry}){
+  const answer={},base=entry/tickSize;out.answer=answer;
+  const record=v=>{
+   if(!v.position)stopWith('The position closed by itself, probably through the native bracket.');
+   const one=label=>{const o=find(v,label);return o.length===1?{size:o[0].size,ticks:o[0].ticks}:o.length?'several':'none';};
+   return {size:v.position.size,stop:one('native stop'),target:one('native target')};
+  };
+  const nativeId=(v,type)=>{const o=v.raw.orders.filter(x=>x.type===type);return o.length===1?o[0].id:null;};
+  const reached=(n,message)=>until(v=>{if(!v.position)stopWith('The position closed by itself, probably through the native bracket.');return sizeIs(n)(v);},message);
+  const near=(side,ticks)=>typeof side==='object'&&Math.abs(side.ticks-ticks)<=1;
+  const fits=r=>typeof r.stop==='object'&&r.stop.size===r.size;
+  const targetFits=r=>typeof r.target==='object'&&r.target.size===r.size;
+  answer.opened=record(first);
+  const stopId=nativeId(first,4),targetId=nativeId(first,1);
+  if(!stopId)stopWith('TopstepX did not show exactly one native stop.');
+  if(!targetId)stopWith('No native TP appeared. In TopstepX set Profit to $500 as well as Risk.');
+  // Never ask for a level on the wrong side of the market.
+  const m=await price(),stopPrice=at(base-dir*OUTER.stop),limitPrice=at(base+dir*OUTER.target);
+  if((m-stopPrice)*dir<20*tickSize||(limitPrice-m)*dir<20*tickSize)stopWith('The market moved too close to the new levels.');
+  const stopMoved=await send('Moving the native stop','Order/modify',{accountId:io.accountId,orderId:stopId,stopPrice},{refusable:true});
+  const targetMoved=await send('Moving the native TP','Order/modify',{accountId:io.accountId,orderId:targetId,limitPrice},{refusable:true});
+  let v=await watch('native stop and TP moved');
+  answer.moved={stopAccepted:!!stopMoved,targetAccepted:!!targetMoved,...record(v)};
+  answer.moved.stopInPlace=near(answer.moved.stop,-dir*OUTER.stop);answer.moved.targetInPlace=near(answer.moved.target,dir*OUTER.target);
+  const innerId=await place('Separate TP','separate TP',{type:1,side:exitSide,size:OUTER.inner,limitPrice:at(base+dir*OUTER.innerTicks)});
+  await fillTarget(innerId);
+  await reached(OUTER.size-OUTER.inner,'The separate TP did not fill in time.');
+  v=await watch('separate TP took off '+OUTER.inner);answer.afterInnerTp=record(v);
+  const lastTarget=nativeId(v,1);
+  if(!lastTarget)answer.removed={accepted:null};
+  else{
+   const removed=await send('Removing the native TP','Order/cancel',{accountId:io.accountId,orderId:lastTarget},{refusable:true});
+   v=await watch(removed?'native TP removed':'removing the native TP was refused');
+   answer.removed={accepted:!!removed,...record(v)};
+  }
+  const gone=answer.removed.accepted===true&&answer.removed.target==='none';
+  // Without a native stop, do not trade on: report it and let Close all run.
+  if(answer.removed.accepted===null||answer.removed.stop!=='none'){
+   await price();await place('Adding 1','entry',{size:1});
+   await reached(OUTER.size-OUTER.inner+1,'The added contract did not fill in time.');
+   answer.afterAdd=record(await watch('added 1'));
+   await send('Closing the position','Position/closeContract',{accountId:io.accountId,contractId});
+   await until(sizeIs(0),'The position did not close in time.');
+   v=await watch('position closed');answer.afterClose={ordersLeft:v.orders.length};
+  }
+  const distance=x=>typeof x==='object'?Math.abs(x.ticks)+' ticks':x;
+  out.conclusion=[
+   'Opening '+OUTER.size+' put the stop at '+distance(answer.opened.stop)+' and the TP at '+distance(answer.opened.target)+'.',
+   answer.moved.targetInPlace?'RR could move the native TP.':targetMoved?'TopstepX accepted the TP move but it did not go there.':'TopstepX refused to move the native TP.',
+   answer.moved.stopInPlace?'RR could move the native stop.':'The native stop did not go where RR asked.',
+   fits(answer.afterInnerTp)&&targetFits(answer.afterInnerTp)?'The bracket shrank to match when the separate TP filled.':'The bracket did not match after the separate TP filled.',
+   answer.removed.accepted===null?'There was no native TP left to remove.':gone?(answer.removed.stop==='none'?'Removing the native TP also removed the stop.':'RR could remove the native TP and keep the stop'+(answer.afterAdd.target==='none'?'.':', but adding a contract brought the TP back.')):'The native TP could not be removed.',
+   answer.afterAdd&&!fits(answer.afterAdd)?'The stop did not match after adding 1.':''
+  ].filter(Boolean).join(' ');
  }
  async function run(){
   if(used)throw Error('A test run can only start once.');used=true;
