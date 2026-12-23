@@ -3,7 +3,7 @@ const {validateReplayOrderDraft,snapReplayPrice,canMoveToBreakeven}=require('../
 const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const {formatMarketPrice:formatPrice}=require('../../utils/marketPriceFormat');
 // Shared ticket: execution and risk policy belong to the host, never to the chart.
-function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,closeLabel='Close position',displayBlocked,displayCloseDisabled=closeDisabled,breakevenAvailable=null,breakevenDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false,maxQuantity=100,presetMaxQuantity=maxQuantity,savingPresets=false}){
+function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,closeLabel='Close position',displayBlocked,displayCloseDisabled=closeDisabled,breakevenAvailable=null,breakevenDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false,maxQuantity=100,presetMaxQuantity=maxQuantity,savingPresets=false,reduceOnly=false}){
  const transient=stableMarketPending&&pendingOrder?.type==='market';
  // Keep actual submission locks, but don't flash disabled opacity or insert
  // a tall pending card during a short-lived live market fill.
@@ -36,13 +36,16 @@ function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quan
             {editingPresets && <div className="rounded-lg border border-border bg-bg-input p-3 space-y-2"><div className="text-xs font-semibold text-text-secondary">Contract presets</div><div className="grid grid-cols-5 gap-2">{presetDraft.map((value, index) => <input key={index} type="number" min="1" max={presetMaxQuantity} step="1" disabled={savingPresets} value={value} onChange={event => setPresetDraft(previous => previous.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} className="min-w-0 w-full rounded border border-border bg-bg-surface px-1 py-2 text-center text-sm text-text-primary" aria-label={"Preset " + (index + 1)} />)}</div><div className="flex justify-end gap-2"><button type="button" disabled={savingPresets} onClick={() => setEditingPresets(false)} className="px-3 py-1.5 text-xs text-text-secondary">Cancel</button><button type="button" disabled={savingPresets} onClick={savePresets} className="px-3 py-1.5 rounded bg-accent text-accent-text text-xs font-semibold">{savingPresets?'Saving…':'Save'}</button></div></div>}
             <div className="grid grid-cols-2 gap-2">
               {['long', 'short'].map(direction => {
-                const { error: baseError } = validateReplayOrderDraft(position, direction, quantity, orderType, orderPrice, currentPrice, spec,maxQuantity);
+                // Reduce only: an opposite market order can close the position, never flip it.
+                const closing=reduceOnly&&orderType==='market'&&!!position&&position.direction!==direction&&quantity>=position.quantity;
+                const sent=closing?position.quantity:quantity;
+                const { error: baseError } = validateReplayOrderDraft(position, direction, sent, orderType, orderPrice, currentPrice, spec,maxQuantity);
                 const draftError=baseError||additionalDraftError({direction,type:orderType,quantity,price:orderPrice});
                 const disabled = readOnly || !!pendingOrder || !!draftError || blocked(direction);
                 const visuallyDisabled=readOnly||!!draftError||(!transient&&(!!pendingOrder||(displayBlocked??blocked)(direction)));
-                const action = !position ? '' : position.direction === direction ? 'Add' : quantity === position.quantity ? 'Close' : 'Reduce';
+                const action = !position ? '' : position.direction === direction ? 'Add' : closing ? 'Close '+sent : quantity === position.quantity ? 'Close' : 'Reduce';
                 return <button key={direction} type="button" onClick={() => openPosition(direction)} title={pendingOrder ? 'Cancel the working order before submitting another.' : draftError || undefined} disabled={disabled} className={'py-2 rounded-lg text-white text-sm font-semibold '+(visuallyDisabled?'opacity-40 ':'')+(direction === 'long' ? 'bg-positive' : 'bg-negative')}>
-                  {previewOnly?'Preview ':''}{direction === 'long' ? 'BUY' : 'SELL'} {quantity} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
+                  {previewOnly?'Preview ':''}{direction === 'long' ? 'BUY' : 'SELL'} {sent} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
                   {action && <span className="block text-[10px] font-normal opacity-80">{action}</span>}
                 </button>;
               })}

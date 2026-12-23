@@ -251,3 +251,5 @@ Result, test 7 first attempt (release 6801df4, Buy): no answer. The market did n
 Result, test 7 (release 2357882, Buy): 3 of 3 rounds closed cleanly with no reverse position and no leftover inner SL. The position went from 6 to flat between two reads about 2 seconds apart, so the exact order of the fills is unknown. This does not cover a price gap. Design: DYNAMIC-OCO-POSITION-BRACKETS.md.
 
 8. **How far the native SL and TP can move:** 1 contract; move both to 1,000, 2,500, 5,000, 10,000 and 20,000 ticks, each side until its first refusal; add 1; move both back to 150 and 200; close. Decides how "no SL" and "no TP" work in the new Dynamic OCO. Fixture-tested only.
+
+Result, test 8 (2026-12-24, Buy): TopstepX accepted 1,000, 2,500, 5,000, 10,000 and 20,000 ticks for both the SL and the TP, and both were read back at the requested price. Adding 1 grew both to 2 and left them at 20,000. Both moved back to 150 and 200, and both were gone after the close. A limit above 20,000 was not looked for. Sell was not run.
