@@ -1665,4 +1665,4 @@ async function createGuardedPracticeEntry({guard,management=false,makeTag=()=>('
   canRetryVerification:()=>guard.owns()&&!recovered&&engine.canRetryVerification()
  });
 }
-module.exports={explicitModifyRejection,safeMutationDiagnostic,summarizePracticeProtection,practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,practiceQuantityCeiling,readPracticeNativeBook};
+module.exports={sendPracticeMutation,explicitModifyRejection,safeMutationDiagnostic,summarizePracticeProtection,practiceProviderName,practiceEligibility,checkPracticeDevice,preparePracticeCommand,createPracticeExecution,readPracticeSnapshot,createPracticeDeviceExecution,createPracticeDevicePreview,createGuardedPracticeEntry,validRecoveryRecord,secureOrigin,practiceQuantityCeiling,readPracticeNativeBook};

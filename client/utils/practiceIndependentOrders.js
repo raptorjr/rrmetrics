@@ -1,0 +1,146 @@
+// ORDER-11 (owner decision 2026-12-23): how do separately placed TP and SL
+// orders behave in TopstepX, and does the automatic Position Bracket work as a
+// safety net beside them? Practice MGC only, a fixed finite plan, no arbitrary
+// orders and no retry of a send. RR observes; it does not coordinate the
+// orders. Every test starts verified flat and ends with Close all.
+const RESULT_SCHEMA='rr-practice-independent-result-v1';
+const MGC=/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/;
+const DISTANCE=100,THROUGH=10,FILL_MS=20000;
+const WATCH=Object.freeze([500,1000,1500,2000]);
+const TESTS=Object.freeze([
+ Object.freeze({id:'tp-closes',name:'1. Separate TP closes the position',question:'Does the separate SL disappear?'}),
+ Object.freeze({id:'reduce-close',name:'2. Reduce, then close the position',question:'Do the separate orders shrink or cancel?'}),
+ Object.freeze({id:'native-net',name:'3. Automatic stop beside separate orders',question:'Does the native stop stay and keep the right size?'}),
+ Object.freeze({id:'reverse',name:'4. Leftover order opens a reverse position',question:'Does the reverse position get a native stop?'})
+]);
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
+const id=n=>Number.isSafeInteger(n)&&n>0;
+class Finding extends Error{}
+const stopWith=message=>{throw new Finding(message);};
+function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy',tests=TESTS.map(t=>t.id),mark,active=()=>true,makeTag=()=>'rrp-ind-'+globalThis.crypto.randomUUID(),delay=wait,clock=()=>Date.now(),onProgress=()=>{}}){
+ if(!MGC.test(contractId??'')||!positive(tickSize)||!['buy','sell'].includes(side)||!tests.length||new Set(tests).size!==tests.length||tests.some(t=>!TESTS.some(x=>x.id===t)))throw Error('Invalid independent-order test.');
+ let used=false,stopped=false;const results=[],started=clock();
+ const dir=side==='buy'?1:-1,entrySide=side==='buy'?0:1,exitSide=1-entrySide;
+ const at=ticks=>Number((Math.round(ticks)*tickSize).toPrecision(14));
+ const publish=(status,message)=>{const out={schema:RESULT_SCHEMA,name:'Independent orders',side,status,message,tests:results.map(r=>({...r,steps:[...r.steps]})),durationMs:Math.round(clock()-started)};try{onProgress(out);}catch{}return out;};
+ const ok=()=>{if(stopped||!active())stopWith('Stopped before the next step.');};
+ async function one(test,out){
+  const labels=new Map();let entry=null;
+  // Report labels and distances only, never account or order identifiers.
+  const view=book=>{
+   const p=book.positions.find(x=>x.contractId===contractId)??null;
+   if(book.positions.some(x=>x.contractId!==contractId)||book.orders.some(o=>o.contractId!==contractId))stopWith('Another market became active in this account.');
+   const orders=book.orders.map(o=>{const price=o.type===1?o.limitPrice:o.type===5?null:o.stopPrice;return {label:labels.get(o.id)??(o.type===1?'native target':[4,5].includes(o.type)?'native stop':'other'),type:o.type,side:o.side,size:o.size,status:o.status,ticks:positive(price)&&positive(entry)?Math.round((price-entry)/tickSize):null};});
+   return {position:p?{side:p.type===1?'long':'short',size:p.size}:null,orders,raw:book};
+  };
+  const note=(step,v,extra={})=>{out.steps.push({step,atMs:Math.round(clock()-started),position:v?.position??null,orders:v?.orders??[],...extra});publish('running',test.name+': '+step);};
+  const find=(v,label)=>v.orders.filter(o=>o.label===label);
+  const read=async()=>view(await io.readBook());
+  // Read for the whole window: "still there" is only an answer after waiting.
+  const watch=async step=>{let v=null;for(const ms of WATCH){await delay(ms);v=await read();}note(step,v);return v;};
+  const until=async(check,message)=>{const end=clock()+FILL_MS;for(;;){const v=await read();if(check(v))return v;if(clock()>=end)stopWith(message);await delay(700);}};
+  const price=async()=>{for(let i=0;i<20;i++){ok();const m=mark();if(positive(m))return m;await delay(500);}stopWith('No fresh market price.');};
+  async function send(what,route,body){
+   ok();if(await io.authorize()!==true)stopWith('RR trading is locked on this device.');ok();
+   let r;try{r=await io.send(route,body);}catch{stopWith(what+': no clear answer from TopstepX.');}
+   if(r?.success!==true||r.errorCode!==0){out.refusal={what,errorCode:Number.isInteger(r?.errorCode)?r.errorCode:null,messageTags:r?.providerResult?.messageTags??[]};stopWith(what+' was refused by TopstepX.');}
+   return r;
+  }
+  const place=async(what,label,values)=>{
+   const body={accountId:io.accountId,contractId,type:2,side:entrySide,size:1,limitPrice:null,stopPrice:null,trailPrice:null,customTag:makeTag(),...values};
+   const r=await send(what,'Order/place',body);
+   if(!id(r.orderId))stopWith(what+': no order number returned.');
+   labels.set(r.orderId,label);return r.orderId;
+  };
+  const sizeIs=n=>v=>(v.position?.size??0)===n;
+  // Move a resting TP through the market so it fills now.
+  const fillTarget=async orderId=>{const m=await price();await send('Filling the TP','Order/modify',{accountId:io.accountId,orderId,limitPrice:at(m/tickSize-dir*THROUGH)});};
+  const reverse=test.id==='reverse',needsNative=reverse||test.id==='native-net',quantity=reverse?1:2;
+  await price();
+  await place('Market entry','entry',{size:quantity});
+  let v=await until(sizeIs(quantity),'The entry did not fill in time.');
+  entry=v.raw.positions[0].averagePrice;
+  v=await watch('entry filled');
+  out.automaticBracket=find(v,'native stop').length>0;
+  if(needsNative&&!out.automaticBracket)stopWith('No native stop appeared after the entry. In TopstepX choose Position Brackets, set Risk and turn on the automatic bracket.');
+  const base=entry/tickSize;
+  await place('Separate SL','separate SL',{type:4,side:exitSide,size:quantity,stopPrice:at(base-dir*DISTANCE)});
+  const targetId=await place('Separate TP','separate TP',{type:1,side:exitSide,size:quantity,limitPrice:at(base+dir*DISTANCE)});
+  v=await watch('separate SL and TP placed');
+  if(find(v,'separate SL').length!==1||find(v,'separate TP').length!==1)stopWith('TopstepX did not keep both separate orders.');
+  const native=x=>{const s=find(x,'native stop');return s.length===1?s[0].size:s.length?'several':'none';};
+  const left=(x,label)=>{const o=find(x,label);return o.length?o[0].size:'cancelled';};
+  if(test.id==='tp-closes'){
+   await fillTarget(targetId);
+   await until(sizeIs(0),'The TP did not close the position in time.');
+   v=await watch('TP closed the position');
+   out.answer={separateSl:left(v,'separate SL'),nativeStop:native(v)};
+   out.conclusion=out.answer.separateSl==='cancelled'?'TopstepX cancelled the separate SL.':'The separate SL kept working after the position closed.';
+   return;
+  }
+  if(test.id==='reverse'){
+   await send('Closing the position','Position/closeContract',{accountId:io.accountId,contractId});
+   await until(sizeIs(0),'The position did not close in time.');
+   v=await watch('position closed');
+   if(!find(v,'separate TP').length){out.answer={leftover:'none'};out.conclusion='TopstepX cancelled the separate TP when the position closed, so it could not open a reverse position.';return;}
+   await fillTarget(targetId);
+   v=await until(x=>!!x.position,'The leftover order did not fill in time.');
+   entry=v.raw.positions[0].averagePrice;
+   v=await watch('leftover order opened a reverse position');
+   // A stop only protects the reverse position on its closing side.
+   const guards=find(v,'native stop').filter(o=>o.side===entrySide);
+   out.answer={leftover:'opened reverse',reverseSize:v.position?.size??0,nativeStop:guards.length===1?guards[0].size:guards.length?'several':'none'};
+   out.conclusion=v.position&&out.answer.nativeStop===v.position.size?'The reverse position got a native stop of the right size.':'The reverse position did not get a matching native stop.';
+   return;
+  }
+  const answer={afterPlacing:native(v)};
+  await send('Reducing by 1','Position/partialCloseContract',{accountId:io.accountId,contractId,size:1});
+  await until(sizeIs(1),'The reduction did not complete in time.');
+  v=await watch('reduced to 1');
+  Object.assign(answer,{afterReduce:{nativeStop:native(v),separateSl:left(v,'separate SL'),separateTp:left(v,'separate TP')}});
+  if(test.id==='native-net'){
+   await price();
+   await place('Adding 1','entry',{size:1});
+   await until(sizeIs(2),'The added contract did not fill in time.');
+   v=await watch('added back to 2');
+   answer.afterAdd={nativeStop:native(v),separateSl:left(v,'separate SL'),separateTp:left(v,'separate TP')};
+  }
+  await send('Closing the position','Position/closeContract',{accountId:io.accountId,contractId});
+  await until(sizeIs(0),'The position did not close in time.');
+  v=await watch('position closed');
+  answer.afterClose={nativeStop:native(v),separateSl:left(v,'separate SL'),separateTp:left(v,'separate TP')};
+  out.answer=answer;
+  if(test.id==='native-net')out.conclusion=answer.afterPlacing===2&&answer.afterReduce.nativeStop===1&&answer.afterAdd.nativeStop===2&&answer.afterClose.nativeStop==='none'?'The native stop stayed beside the separate orders and always matched the position.':'The native stop did not match the position at every step.';
+  else{
+   const r=answer.afterReduce,c=answer.afterClose;
+   out.conclusion=(r.separateSl===1&&r.separateTp===1?'Separate orders shrank with the position.':r.separateSl===2&&r.separateTp===2?'Separate orders did not shrink with the position.':'Separate orders changed unevenly after the reduction.')+' '+(c.separateSl==='cancelled'&&c.separateTp==='cancelled'?'Both were cancelled at the close.':'At least one kept working after the close.');
+  }
+ }
+ async function run(){
+  if(used)throw Error('A test run can only start once.');used=true;
+  try{await io.verifyPractice();}catch{return publish('stopped','Nothing was sent: this is not a verified Practice account.');}
+  let mayHaveSent=false;
+  for(const test of TESTS.filter(t=>tests.includes(t.id))){
+   if(stopped||!active())return publish('stopped','Stopped. '+(mayHaveSent?'The account was verified flat after the last test.':'Nothing was sent.'));
+   const out={id:test.id,name:test.name,question:test.question,status:'running',steps:[]};results.push(out);
+   let clean=true;
+   try{
+    const first=await io.readBook();
+    if(first.positions.length||first.orders.length){clean=false;stopWith('The account was not flat. Nothing was sent.');}
+    mayHaveSent=true;await one(test,out);out.status='answered';
+   }catch(e){out.status='stopped';out.reason=e instanceof Finding?e.message:'The account could not be read.';}
+   // Never touch positions or orders that this test did not start with.
+   if(!clean)return publish('stopped',out.reason);
+   if(mayHaveSent){
+    publish('running',test.name+': closing everything');
+    const c=await closeAll.run();out.closeAll={status:c.status,rounds:c.rounds,remainingPositions:c.remainingPositions,remainingOrders:c.remainingOrders};
+    if(c.status!=='flat')return publish('stopped','RR could not verify that the account is flat. '+c.message);
+   }
+  }
+  const unanswered=results.filter(r=>r.status!=='answered').length;
+  return publish(unanswered?'finished':'passed',unanswered?unanswered+' of '+results.length+' tests stopped early. The account is verified flat.':'All tests answered. The account is verified flat.');
+ }
+ return Object.freeze({run,stop:()=>{stopped=true;}});
+}
+module.exports={RESULT_SCHEMA,TESTS,DISTANCE,createIndependentOrderTests};
