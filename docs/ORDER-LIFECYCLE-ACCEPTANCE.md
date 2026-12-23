@@ -208,7 +208,7 @@ ORDER-08 attempt 1 (2026-12-21, release 23af92a): step 1 passed (two-contract ma
 
 ## ORDER-11 — Independent TP/SL orders beside Position Brackets (discovery, 2026-12-23)
 
-Status: implemented and fixture-tested; not yet run at the provider. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
+Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 is fixture-tested only. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
 
 Setup: Practice, MGC, flat. TopstepX in Position Brackets mode with the automatic bracket on and Risk well beyond the 100-tick test orders (suggested $500). Developer tools → Independent order tests. Entry side is selectable. RR must stay in the foreground; leaving it stops the test and closes everything.
 
@@ -218,3 +218,13 @@ Setup: Practice, MGC, flat. TopstepX in Position Brackets mode with the automati
 4. **Leftover order opens a reverse position:** the separate TP left after a close is filled. Does the reverse position get a native stop of the right size?
 
 RR only observes; it does not coordinate the orders. "Still working" is concluded after a 5-second watch, so slower provider changes would be missed. Every test starts from a verified flat account and ends with Close all; an unverified flat account stops the run.
+
+5. **Native stop when scaling to 10:** no separate orders. Open 1, add to 2, 5 and 10, recording the native stop distance; ask to move that stop to 150 ticks (200 if it is already there); reduce to 5, add 1, close. Where does the stop go, can RR move it, and does it stay?
+
+Results, tests 1–4 (Risk $500; identical for Buy and Sell):
+
+- Separate orders are never managed by TopstepX: they kept their size after a reduction and kept working after the position closed. RR must resize and cancel them itself.
+- The native bracket stayed beside them, matched 2 → 1 → 2 and was cancelled at the close.
+- A leftover TP opened a reverse position, which got its own native stop of size 1. The leftover SL was still working and could have added to that position.
+- The amount is for the whole position at opening: 250 ticks for 2 contracts, 500 for 1. It stayed at 250 ticks after reducing to 1. 20 contracts opened at once would therefore be about 25 ticks (calculated, not observed).
+- Close all reached a verified flat account in one round all eight times.

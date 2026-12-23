@@ -6,14 +6,14 @@ const {createIndependentOrderTests}=require('./practiceIndependentOrders');
 const accountId=77,contractId='CON.F.US.MGC.G27',tick=.1,mark=3642.4;
 const round=v=>Number(v.toPrecision(14));
 // net: automatic position bracket. linked: provider also manages separate orders.
-function gateway({net=true,linked=false,netOnReverse=true,practice=true,failFirstClose=false,stuckOrder=false,limitReads=0,orders=[],positions=[]}={}){
+function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=null,moveStop='yes',resetOnAdd=false,failFirstClose=false,stuckOrder=false,limitReads=0,orders=[],positions=[]}={}){
  let next=100,closeFailures=failFirstClose?1:0,reads=limitReads,at=0;const calls=[];
  const mine=new Set();
  const native=o=>!mine.has(o.id);
  const sync=(opened=false)=>{
   const p=positions[0];
   if(!p){orders=orders.filter(o=>!native(o)&&!linked);return;}
-  if(opened&&net&&(netOnReverse||p.type===1))orders.push({id:next++,accountId,contractId,type:4,side:p.type===1?1:0,size:p.size,status:1,stopPrice:round(p.averagePrice-(p.type===1?1:-1)*250*tick),limitPrice:null});
+  if(opened&&net&&(netOnReverse||p.type===1))orders.push({id:next++,accountId,contractId,type:4,side:p.type===1?1:0,size:p.size,status:1,stopPrice:round(p.averagePrice-(p.type===1?1:-1)*(risk?risk/p.size:250)*tick),limitPrice:null});
   orders=orders.map(o=>native(o)||linked?{...o,size:p.size}:o);
  };
  const trade=(side,size,price)=>{
@@ -26,8 +26,8 @@ function gateway({net=true,linked=false,netOnReverse=true,practice=true,failFirs
   if(route==='Account/search')payload={accounts:[{id:accountId,name:practice?'PRAC-V2-1':'50KTC-1',simulated:true,canTrade:true,isVisible:true}]};
   else if(route==='Order/v2/query'){if(reads-->0)return {ok:false,status:429,json:async()=>({})};payload={orders,totalCount:orders.length};}
   else if(route==='Position/searchOpen')payload={positions};
-  else if(route==='Order/place'){const id=next++;payload={orderId:id};if(b.type===2)trade(b.side,b.size,mark);else{mine.add(id);orders.push({id,accountId,contractId,type:b.type,side:b.side,size:b.size,status:1,limitPrice:b.limitPrice,stopPrice:b.stopPrice});}}
-  else if(route==='Order/modify'){const o=orders.find(x=>x.id===b.orderId);orders=orders.filter(x=>x!==o);assert.ok(o.side===1?b.limitPrice<mark:b.limitPrice>mark);trade(o.side,o.size,mark);}
+  else if(route==='Order/place'){const id=next++;payload={orderId:id};if(b.type===2)trade(b.side,b.size,mark);else{mine.add(id);orders.push({id,accountId,contractId,type:b.type,side:b.side,size:b.size,status:1,limitPrice:b.limitPrice,stopPrice:b.stopPrice});}if(resetOnAdd&&b.type===2){const p=positions[0];orders=orders.map(o=>native(o)&&p?{...o,stopPrice:round(p.averagePrice-(p.type===1?1:-1)*risk/p.size*tick)}:o);}}
+  else if(route==='Order/modify'){const o=orders.find(x=>x.id===b.orderId);if(b.stopPrice!=null){assert.ok(o.side===1?b.stopPrice<mark:b.stopPrice>mark);if(moveStop==='no')ok=false;else if(moveStop==='yes')o.stopPrice=b.stopPrice;return {ok:true,status:200,json:async()=>({success:ok,errorCode:ok?0:2})};}orders=orders.filter(x=>x!==o);assert.ok(o.side===1?b.limitPrice<mark:b.limitPrice>mark);trade(o.side,o.size,mark);}
   else if(route==='Order/cancel'){if(!stuckOrder)orders=orders.filter(o=>o.id!==b.orderId);}
   else if(route==='Position/partialCloseContract')trade(positions[0].type===1?1:0,b.size,mark);
   else if(route==='Position/closeContract'){if(closeFailures-->0)ok=false;else{positions=positions.filter(p=>p.contractId!==b.contractId);sync();}}
@@ -42,7 +42,7 @@ const run=(g,extra={})=>createIndependentOrderTests({io:g.io,closeAll:g.closeAll
 
 test('all four tests are answered, for buys and sells, and end verified flat',async()=>{
  for(const side of ['buy','sell']){
-  const g=gateway(),r=await run(g,{side}).run();
+  const g=gateway(),r=await run(g,{side,tests:['tp-closes','reduce-close','native-net','reverse']}).run();
   assert.equal(r.status,'passed',JSON.stringify(r));
   const [a,b,c,d]=r.tests;
   assert.deepEqual(a.answer,{separateSl:2,nativeStop:'none'});
@@ -100,4 +100,26 @@ test('a second Close all press joins the running one',async()=>{
  const g=gateway({positions:[{id:5,accountId,contractId,type:1,size:1,averagePrice:mark}]});
  const [a,b]=await Promise.all([g.closeAll.run(),g.closeAll.run()]);
  assert.equal(a,b);assert.deepEqual(g.sent(),['Position/closeContract']);
+});
+test('scaling reports a fixed stop distance, a successful move and matching sizes',async()=>{
+ for(const side of ['buy','sell']){
+  const g=gateway({risk:500}),r=await run(g,{side,tests:['scaling']}).run(),a=r.tests[0].answer,s=side==='buy'?-1:1;
+  assert.equal(r.status,'passed',JSON.stringify(r));
+  assert.deepEqual(a.sizes.map(x=>[x.size,x.nativeStop,x.ticks]),[[1,1,500*s],[2,2,500*s],[5,5,500*s],[10,10,500*s]]);
+  assert.equal(a.move.accepted,true);assert.equal(a.move.ticks,150*s);assert.deepEqual([a.afterReduce.size,a.afterAdd.size],[5,6]);
+  assert.match(r.tests[0].conclusion,/could move it and it stayed.*always matched/);
+  assert.deepEqual(g.state(),{orders:[],positions:[]});
+ }
+});
+test('scaling reports a stop that TopstepX recalculates on every add',async()=>{
+ const r=await run(gateway({risk:500,resetOnAdd:true}),{tests:['scaling']}).run();
+ assert.deepEqual(r.tests[0].answer.sizes.map(x=>x.ticks),[-500,-250,-100,-50]);
+ assert.match(r.tests[0].conclusion,/moved it again/);
+});
+test('a refused or ignored stop move is an answer, not a stopped test',async()=>{
+ for(const [moveStop,text] of [['no',/refused to let RR move it/],['ignored',/did not go there/]]){
+  const g=gateway({risk:500,moveStop}),r=await run(g,{tests:['scaling']}).run();
+  assert.equal(r.status,'passed',JSON.stringify(r));assert.match(r.tests[0].conclusion,text);
+  assert.equal(g.sent().filter(x=>x==='Order/modify').length,1);assert.deepEqual(g.state(),{orders:[],positions:[]});
+ }
 });

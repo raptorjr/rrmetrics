@@ -6,12 +6,15 @@
 const RESULT_SCHEMA='rr-practice-independent-result-v1';
 const MGC=/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/;
 const DISTANCE=100,THROUGH=10,FILL_MS=20000;
+// Test 5: sizes reached by adding, then where RR tries to move the native stop.
+const SCALE=Object.freeze([2,5,10]),MOVED=150,MOVED_ALT=200;
 const WATCH=Object.freeze([500,1000,1500,2000]);
 const TESTS=Object.freeze([
  Object.freeze({id:'tp-closes',name:'1. Separate TP closes the position',question:'Does the separate SL disappear?'}),
  Object.freeze({id:'reduce-close',name:'2. Reduce, then close the position',question:'Do the separate orders shrink or cancel?'}),
  Object.freeze({id:'native-net',name:'3. Automatic stop beside separate orders',question:'Does the native stop stay and keep the right size?'}),
- Object.freeze({id:'reverse',name:'4. Leftover order opens a reverse position',question:'Does the reverse position get a native stop?'})
+ Object.freeze({id:'reverse',name:'4. Leftover order opens a reverse position',question:'Does the reverse position get a native stop?'}),
+ Object.freeze({id:'scaling',name:'5. Native stop when scaling to 10',question:'Where does the native stop go, and can RR move it?'})
 ]);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
@@ -41,10 +44,10 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   const watch=async step=>{let v=null;for(const ms of WATCH){await delay(ms);v=await read();}note(step,v);return v;};
   const until=async(check,message)=>{const end=clock()+FILL_MS;for(;;){const v=await read();if(check(v))return v;if(clock()>=end)stopWith(message);await delay(700);}};
   const price=async()=>{for(let i=0;i<20;i++){ok();const m=mark();if(positive(m))return m;await delay(500);}stopWith('No fresh market price.');};
-  async function send(what,route,body){
+  async function send(what,route,body,{refusable=false}={}){
    ok();if(await io.authorize()!==true)stopWith('RR trading is locked on this device.');ok();
    let r;try{r=await io.send(route,body);}catch{stopWith(what+': no clear answer from TopstepX.');}
-   if(r?.success!==true||r.errorCode!==0){out.refusal={what,errorCode:Number.isInteger(r?.errorCode)?r.errorCode:null,messageTags:r?.providerResult?.messageTags??[]};stopWith(what+' was refused by TopstepX.');}
+   if(r?.success!==true||r.errorCode!==0){out.refusal={what,errorCode:Number.isInteger(r?.errorCode)?r.errorCode:null,messageTags:r?.providerResult?.messageTags??[]};if(refusable)return null;stopWith(what+' was refused by TopstepX.');}
    return r;
   }
   const place=async(what,label,values)=>{
@@ -56,7 +59,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   const sizeIs=n=>v=>(v.position?.size??0)===n;
   // Move a resting TP through the market so it fills now.
   const fillTarget=async orderId=>{const m=await price();await send('Filling the TP','Order/modify',{accountId:io.accountId,orderId,limitPrice:at(m/tickSize-dir*THROUGH)});};
-  const reverse=test.id==='reverse',needsNative=reverse||test.id==='native-net',quantity=reverse?1:2;
+  const reverse=test.id==='reverse',scaling=test.id==='scaling',needsNative=reverse||scaling||test.id==='native-net',quantity=reverse||scaling?1:2;
   await price();
   await place('Market entry','entry',{size:quantity});
   let v=await until(sizeIs(quantity),'The entry did not fill in time.');
@@ -64,6 +67,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   v=await watch('entry filled');
   out.automaticBracket=find(v,'native stop').length>0;
   if(needsNative&&!out.automaticBracket)stopWith('No native stop appeared after the entry. In TopstepX choose Position Brackets, set Risk and turn on the automatic bracket.');
+  if(scaling)return scale(out,v,{watch,until,price,place,send,find,sizeIs,entry});
   const base=entry/tickSize;
   await place('Separate SL','separate SL',{type:4,side:exitSide,size:quantity,stopPrice:at(base-dir*DISTANCE)});
   const targetId=await place('Separate TP','separate TP',{type:1,side:exitSide,size:quantity,limitPrice:at(base+dir*DISTANCE)});
@@ -116,6 +120,48 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
    const r=answer.afterReduce,c=answer.afterClose;
    out.conclusion=(r.separateSl===1&&r.separateTp===1?'Separate orders shrank with the position.':r.separateSl===2&&r.separateTp===2?'Separate orders did not shrink with the position.':'Separate orders changed unevenly after the reduction.')+' '+(c.separateSl==='cancelled'&&c.separateTp==='cancelled'?'Both were cancelled at the close.':'At least one kept working after the close.');
   }
+ }
+ // Test 5 places no separate orders, so only the native stop protects it. All
+ // distances are ticks from the first entry; fromAverage uses the current
+ // average price, because adding contracts moves it.
+ async function scale(out,first,{watch,until,price,place,send,find,sizeIs,entry}){
+  const answer={sizes:[]};out.answer=answer;let lastId=null;
+  const record=v=>{
+   const stops=find(v,'native stop'),raw=v.raw.orders.filter(o=>o.type===4),average=v.raw.positions[0]?.averagePrice;
+   if(!v.position)stopWith('The position closed by itself, probably through the native stop.');
+   if(stops.length!==1||raw.length!==1)stopWith(stops.length?'TopstepX showed more than one native stop.':'The native stop disappeared while the position was open.');
+   const row={size:v.position.size,nativeStop:stops[0].size,ticks:stops[0].ticks,fromAverage:positive(average)?Math.round((raw[0].stopPrice-average)/tickSize):null,sameOrder:lastId===null?null:lastId===raw[0].id};
+   lastId=raw[0].id;return row;
+  };
+  const reached=(n,message)=>until(v=>{if(!v.position)stopWith('The position closed by itself, probably through the native stop.');return sizeIs(n)(v);},message);
+  answer.sizes.push(record(first));
+  let size=1;
+  for(const target of SCALE){
+   await price();await place('Adding '+(target-size),'entry',{size:target-size});
+   await reached(target,'The added contracts did not fill in time.');size=target;
+   answer.sizes.push(record(await watch('added up to '+target)));
+  }
+  const now=answer.sizes.at(-1),distance=Math.abs(Math.abs(now.ticks)-MOVED)<10?MOVED_ALT:MOVED,wanted=-dir*distance;
+  // Never ask for a stop on the wrong side of the market.
+  const m=await price(),stopPrice=at(entry/tickSize+wanted);
+  if((m-stopPrice)*dir<20*tickSize)stopWith('The market moved too close to the new stop level.');
+  const moved=await send('Moving the native stop','Order/modify',{accountId:io.accountId,orderId:lastId,stopPrice},{refusable:true});
+  const after=record(await watch(moved?'native stop moved':'moving the native stop was refused'));
+  answer.move={accepted:!!moved,wantedTicks:wanted,...after};
+  const didMove=!!moved&&Math.abs(after.ticks-wanted)<=1;
+  await send('Reducing by 5','Position/partialCloseContract',{accountId:io.accountId,contractId,size:5});
+  await reached(5,'The reduction did not complete in time.');
+  answer.afterReduce=record(await watch('reduced to 5'));
+  await price();await place('Adding 1','entry',{size:1});
+  await reached(6,'The added contract did not fill in time.');
+  answer.afterAdd=record(await watch('added up to 6'));
+  await send('Closing the position','Position/closeContract',{accountId:io.accountId,contractId});
+  await until(sizeIs(0),'The position did not close in time.');
+  const end=await watch('position closed');
+  answer.afterClose={nativeStop:find(end,'native stop').length?'still working':'none'};
+  const rows=[...answer.sizes,answer.move,answer.afterReduce,answer.afterAdd],matched=rows.every(r=>r.nativeStop===r.size);
+  const kept=[answer.afterReduce,answer.afterAdd].every(r=>Math.abs(r.ticks-after.ticks)<=1);
+  out.conclusion='Stop distance at '+answer.sizes.map(r=>r.size+': '+Math.abs(r.ticks)).join(', ')+' ticks. '+(didMove?'RR could move it'+(kept?' and it stayed there after reducing and adding.':', but TopstepX moved it again after reducing or adding.'):moved?'TopstepX accepted the move but the stop did not go there.':'TopstepX refused to let RR move it.')+' Its size '+(matched?'always matched':'did not always match')+' the position.';
  }
  async function run(){
   if(used)throw Error('A test run can only start once.');used=true;
