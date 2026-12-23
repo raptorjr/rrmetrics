@@ -1,11 +1,12 @@
 const React=require('react');
 const {useEffect,useRef,useState,useMemo}=React;
 const {GenericCsvAccountGroup,genericRequest}=require('./GenericCsvAccounts');
+const {GenericCsvMarketRates,setMarketRate}=require('./GenericCsvMarketRates');
 const {readCsvFile}=require('../../utils/csvImportSandbox');
 const {AppModal}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
 const {formatDateTimeEST,formatDisplayDate}=require('../../utils/dateUtils');
-const {FIELD_DEFS,initialMapping,inspectGenericFile,columnHints,sourceFormats,previewGeneric}=require('../../utils/genericCsvPreview');
+const {FIELD_DEFS,initialMapping,inspectGenericFile,columnHints,sourceFormats,previewGeneric,marketRateKeys,discoverMarkets}=require('../../utils/genericCsvPreview');
 const {useGenericFormats}=require('./GenericCsvFormats');
 const {matchingFormats,createDefinition,templateMapping,templateDifferences}=require('../../utils/genericCsvFormats');
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
@@ -24,7 +25,7 @@ function MappingField({def,table,mapping,onChange,locked=false}){
    }}>
     {def.required?<option value="unset">Choose source</option>:<option value="none">Not available</option>}
     <optgroup label="CSV columns">{table.headers.map(h=><option key={h} value={'column:'+h}>{h}</option>)}</optgroup>
-    <optgroup label="Other sources"><option value="fixed">Fixed value</option>{def.calculate&&<option value="calc">{def.calculate}</option>}</optgroup>
+    <optgroup label="Other sources"><option value="fixed">Fixed value</option>{def.calculate&&<option value="calc">{def.calculate}</option>}{['fees','commissions'].includes(def.key)&&<option value="market">Market rate</option>}</optgroup>
    </select>
    {m.mode==='fixed'&&<input className={field} aria-label={def.label+' fixed value'} value={m.value??''} onChange={e=>onChange(def.key,{mode:'fixed',value:e.target.value})} placeholder="Enter value"/>}
    {sample!=null&&sample!==''&&<p className="text-xs text-text-secondary break-all max-h-10 overflow-hidden">Example: {String(sample).slice(0,150)}</p>}
@@ -69,6 +70,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
  const store=useGenericFormats(),initialized=useRef(null),newId=useRef(null),working=useRef(false),mounted=useRef(false);
  const [pinned,setPinned]=useState(null),[pinnedError,setPinnedError]=useState(''),[pinRetry,setPinRetry]=useState(0);
  const [remember,setRemember]=useState(!account);
+ const [marketRates,setMarketRates]=useState({}),[rememberRates,setRememberRates]=useState(true),[ackMarketOverlap,setAckMarketOverlap]=useState(false);
  const [saving,setSaving]=useState(false),[serverReview,setServerReview]=useState(null),[requestBody,setRequestBody]=useState(null);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  useEffect(()=>{
@@ -82,7 +84,8 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
  },[account?.id,account?.profile,pinRetry]);
  const [chosen,setChosen]=useState(null),[formatChoice,setFormatChoice]=useState(''),[formatName,setFormatName]=useState(''),[savedNotice,setSavedNotice]=useState('');
  const matches=useMemo(()=>table&&store.data?matchingFormats(table,store.data.formats):[],[table,store.data]);
- const chooseFormat=(format,choice,fixedValues={})=>{
+ const chooseFormat=(format,choice,fixedValues={},rates={})=>{
+  setMarketRates(rates);
   setChosen(format);setFormatChoice(choice);setSavedNotice('');setError('');setReport(null);
   setMapping(format?Object.fromEntries(Object.entries(templateMapping(format.definition)).map(([key,m])=>[key,m.mode==='fixed'?{...m,value:fixedValues[key]??''}:m])):initialMapping(table.headers));
   setSettings(old=>({...old,zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto',...format?.definition.conventions}));
@@ -94,13 +97,13 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
   if(account){
    if(store.data.profile!==account.profile){setError('Profile changed. Reopen the import.');return;}
    if(!matchingFormats(table,[{...pinned.format,archived:false}]).length){setError('This file does not match the account’s saved format revision. Choose a matching file.');return;}
-   chooseFormat(pinned.format,pinned.format.id,pinned.fixedValues??{});setSettings(old=>({...old,account:pinned.name,currency:pinned.currency}));return;
+   chooseFormat(pinned.format,pinned.format.id,pinned.fixedValues??{},pinned.marketRates??{});setSettings(old=>({...old,account:pinned.name,currency:pinned.currency}));return;
   }
   if(matches.length===1)chooseFormat(matches[0],matches[0].id);
   else chooseFormat(null,matches.length?'':'new');
  },[table,store.data,store.loading,matches,pinned,account]);
  useEffect(()=>{
-  let active=true;initialized.current=null;setTable(null);setStep('account');setReport(null);setError('');setChosen(null);setFormatChoice('');setSavedNotice('');setServerReview(null);setRequestBody(null);setRemember(!account);
+  let active=true;initialized.current=null;setTable(null);setStep('account');setReport(null);setError('');setChosen(null);setFormatChoice('');setSavedNotice('');setServerReview(null);setRequestBody(null);setRemember(!account);setMarketRates({});setRememberRates(true);setAckMarketOverlap(false);
   setSettings({account:'',currency:'',zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto'});
   if(selected.length!==1){setError('Choose one completed-trades CSV file for this preview.');return()=>{active=false;};}
   inspectGenericFile(selected[0]).then(parsed=>{
@@ -111,6 +114,11 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
   return()=>{active=false;};
  },[selected]);
  const hints=useMemo(()=>table&&columnHints(table),[table]);
+ const marketKeys=marketRateKeys(mapping);
+ const effectiveRates=Object.fromEntries(Object.entries(marketRates).map(([market,rates])=>[market,Object.fromEntries(Object.entries(rates).filter(([key])=>marketKeys.includes(key)))]).filter(([,rates])=>Object.keys(rates).length));
+ const markets=useMemo(()=>table?discoverMarkets(table,mapping):[],[table,mapping]);
+ const previewSettings={...settings,marketRates:effectiveRates};
+ const updateRate=(market,key,value)=>{setMarketRates(old=>setMarketRate(old,market,key,value));setError('');setReport(null);};
  const update=(key,value)=>{setSettings(old=>({...old,[key]:value}));setError('');setReport(null);};
  const changeMapping=(key,value)=>{setMapping(old=>({...old,[key]:value}));setError('');setReport(null);};
  const accountValid=!!settings.account.trim()&&(!account||!!pinned&&!!chosen)&&!hints?.multipleAccounts&&!hints?.multipleCurrencies;
@@ -139,12 +147,12 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
   if(step==='account'){
    if(!table||!accountValid||!store.data||store.loading||!formatChoice)return;
    if(chosen&&!differences.length){
-    try{const candidate=previewGeneric(table,mapping,settings);if(!candidate.errorCount&&candidate.validCount){setReport(candidate);setStep('review');return;}}catch{/* missing values stay in the mapping wizard */}
+    try{const candidate=previewGeneric(table,mapping,previewSettings);if(!candidate.errorCount&&candidate.validCount){setReport(candidate);setStep('review');return;}}catch{/* missing values stay in the mapping wizard */}
    }
    setStep('mapping');return;
   }
   if(step==='mapping'&&table){
-   try{setReport(previewGeneric(table,mapping,settings));setStep('review');}
+   try{setReport(previewGeneric(table,mapping,previewSettings));setStep('review');}
    catch(e){setError(e.message);}
   }
  };
@@ -159,16 +167,16 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
    const profile=store.data.profile;
    if(account&&profile!==account.profile)throw Error('Profile changed. Reopen the import.');
    if(!account&&!newId.current)newId.current=crypto.randomUUID();
-   const body={profile,file:{name:selected[0].name,base64},rememberFixedValues:remember&&Object.values(effective.mapping).some(m=>m.mode==='fixed'),fixedValues:Object.fromEntries(Object.entries(effective.mapping).filter(([,m])=>m.mode==='fixed').map(([key])=>[key,mapping[key]?.value??''])),
+   const body={profile,file:{name:selected[0].name,base64},marketRates:effectiveRates,rememberMarketRates:rememberRates&&marketKeys.length>0,rememberFixedValues:remember&&Object.values(effective.mapping).some(m=>m.mode==='fixed'),fixedValues:Object.fromEntries(Object.entries(effective.mapping).filter(([,m])=>m.mode==='fixed').map(([key])=>[key,mapping[key]?.value??''])),
     ...(account?{accountId:account.id,format:{id:chosen.id,version:chosen.version}}:{newAccount:{id:newId.current,name:settings.account.trim(),currency:settings.currency.trim().toUpperCase()},format:chosen?{id:chosen.id,version:chosen.version}:{name:formatName.trim(),definition}})};
    const result=await genericRequest('/preview',body);
    if(result.profile!==profile||result.account?.id!==(account?.id??newId.current)||!result.token||!Number.isInteger(result.newTrades)||!Array.isArray(result.results))throw Error('Could not verify import preview.');
-   if(mounted.current){setRequestBody(body);setServerReview(result);setStep('journal');}
+   if(mounted.current){setRequestBody(body);setServerReview(result);setAckMarketOverlap(false);setStep('journal');}
   }catch(e){if(mounted.current)setError(e.message);}
   finally{working.current=false;if(mounted.current)setSaving(false);}
  };
  const saveJournal=async()=>{
-  if(!serverReview||!requestBody||working.current)return;
+  if(!serverReview||!requestBody||working.current||serverReview.marketOverlapReview&&!ackMarketOverlap)return;
   working.current=true;setSaving(true);setError('');
   try{
    const result=await genericRequest('/import',{...requestBody,token:serverReview.token});
@@ -221,6 +229,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
      {FIELD_DEFS.filter(f=>['gross','net','fees','commissions','totalCost'].includes(f.key)).map(renderField)}
      {mapping.gross?.mode==='calc'&&renderField(FIELD_DEFS.find(f=>f.key==='pointValue'))}
     </section>
+    <GenericCsvMarketRates mapping={mapping} markets={markets} rates={effectiveRates} onChange={updateRate} currency={settings.currency}/>
     <details className="space-y-2"><summary className="cursor-pointer text-text-secondary">Optional trade details</summary>{FIELD_DEFS.filter(f=>['tradeId','notes'].includes(f.key)).map(renderField)}</details>
     {formats&&(formats.number.status!=='resolved'||formats.date.status!=='resolved'||formats.date.zoneExample||formats.costs.status==='ambiguous')&&<section className="rounded-xl border border-border p-3 space-y-3">
      <h3 className="font-semibold">Information needed</h3>
@@ -273,10 +282,13 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
     {!account&&chosen&&changed&&<p className="text-xs text-text-secondary">Save the revised format before reviewing the journal import.</p>}
     {Object.values((account?chosen?.definition:definition)?.mapping??{}).some(m=>m.mode==='fixed')&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" className="accent-accent mt-1" checked={remember} disabled={saving||store.saving} onChange={e=>setRemember(e.target.checked)}/> <span>Remember these fixed values for future imports into this account <InfoTooltip label="About remembered fixed values" text="Values are saved only when you confirm Import to journal. They apply to future files, not previous trades or other accounts. Leave unchecked to use the values only for this file."/></span></label>}
    </>}
+   {step==='review'&&report&&!report.errorCount&&definition&&marketKeys.length>0&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" className="accent-accent mt-1" checked={rememberRates} disabled={saving||store.saving} onChange={e=>setRememberRates(e.target.checked)}/> Remember these market rates for future imports into this account</label>}
    {step==='journal'&&serverReview&&<section className="space-y-3" aria-label="Journal import confirmation">
     <h3 className="font-semibold">Import into {serverReview.account.name}</h3>
     <p>{serverReview.sourceRows} source rows · {serverReview.distinctTrades} distinct trades · <strong>{serverReview.newTrades} new</strong> · {serverReview.alreadySaved} already saved</p>
     {requestBody?.rememberFixedValues&&<p className="text-xs text-text-secondary">The confirmed fixed values will also be saved for this account's future imports.</p>}
+    {requestBody?.rememberMarketRates&&<p className="text-xs text-text-secondary">The confirmed market rates will also be saved for this account's future imports.</p>}
+    {serverReview.marketOverlapReview&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" checked={ackMarketOverlap} onChange={e=>setAckMarketOverlap(e.target.checked)} disabled={saving}/> Rates differ from prior trades in a market without exported trade IDs. I have checked that this file does not duplicate an earlier trade with different costs.</label>}
     {serverReview.fileStatus==='already-saved'&&<p className="text-text-secondary">This exact file is already saved. No duplicate trades will be created.</p>}
     <div className="overflow-auto rounded-lg border border-border max-h-72"><table aria-label="Server-checked trades" className="w-full text-xs whitespace-nowrap text-left"><thead><tr>{['Instrument','Entry','Exit','Gross P/L','Fees','Commissions','Net P/L'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody className="divide-y divide-border">{serverReview.results.map(t=><tr key={t.row}><td className="p-2">{t.instrument}</td><td className="p-2">{formatDateTimeEST(t.entryTime)}</td><td className="p-2">{formatDateTimeEST(t.exitTime)}</td>{['gross','fees','commissions','net'].map(key=><td key={key} className="p-2">{amount(t[key],serverReview.account.currency)}</td>)}</tr>)}</tbody></table></div>
     <p className="text-xs text-text-secondary">The server checked every row. {serverReview.distinctTrades>serverReview.results.length&&'Showing the first '+serverReview.results.length+' trades. '}Confirm to save file evidence and new journal trades together.</p>
@@ -286,7 +298,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,topstepAvailable=
     {step!=='account'&&<button className={button} type="button" disabled={store.saving||saving} onClick={back}>Back</button>}
     <button className={button} type="button" disabled={store.saving||saving} onClick={onCancel}>{step==='review'?'Close':'Cancel'}</button>
     {step==='review'&&<button className={primary} type="button" disabled={!canReviewJournal||saving||store.saving} onClick={()=>void reviewJournal()}>{saving?'Checking…':'Review journal import'}</button>}
-    {step==='journal'&&<button className={primary} type="button" disabled={saving} onClick={()=>void saveJournal()}>{saving?'Saving…':'Import to journal'}</button>}
+    {step==='journal'&&<button className={primary} type="button" disabled={saving||serverReview?.marketOverlapReview&&!ackMarketOverlap} onClick={()=>void saveJournal()}>{saving?'Saving…':'Import to journal'}</button>}
     {!['review','journal'].includes(step)&&<button className={primary} type="button" disabled={saving||!table||(step==='account'&&(!accountValid||store.loading||!store.data||!formatChoice))} onClick={advance}>{step==='account'?'Continue':'Review'}</button>}
    </div>
   </div>
