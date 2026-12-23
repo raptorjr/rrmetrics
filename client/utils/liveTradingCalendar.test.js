@@ -49,3 +49,35 @@ test('daily session labels resolve Chicago reopen and DST without assigning clos
  assert.deepEqual(regularDailySession('MNQ',at('2026-03-08T22:30:00Z')),{label:seconds('2026-03-09T00:00:00Z'),start:seconds('2026-03-08T22:00:00Z'),end:seconds('2026-03-09T21:00:00Z')});
  assert.equal(regularDailySession('unknown',at('2026-12-08T20:00:00Z')),null);
 });
+
+test('Christmas 2026 closes Topstep trading at 12:00 Chicago and reopens Sunday',()=>{
+ const S=(t,root='MGC')=>regularSession(root,at(t)),T=(t,root='MGC')=>regularSessionTiming(root,at(t));
+ assert.equal(S('2026-12-24T17:57:00Z').label,null);
+ assert.equal(S('2026-12-24T17:58:00Z').label,'Topstep flattening window');
+ assert.deepEqual(S('2026-12-24T18:00:00Z'),{marketOpen:true,tradingOpen:false,label:'Topstep trading closed · Christmas'});
+ assert.equal(S('2026-12-24T18:15:00Z','MNQ').marketOpen,false);assert.equal(S('2026-12-24T18:15:00Z').marketOpen,true);
+ assert.equal(S('2026-12-24T18:45:00Z').label,'Market closed · Christmas');
+ for(const t of ['2026-12-24T23:30:00Z','2026-12-25T15:00:00Z','2026-12-26T15:00:00Z','2026-12-27T22:59:00Z'])assert.equal(S(t).tradingOpen,false,t);
+ assert.deepEqual(S('2026-12-27T23:00:00Z'),{marketOpen:true,tradingOpen:true,label:null});
+ const reopen=at('2026-12-27T23:00:00Z');
+ assert.equal(T('2026-12-24T15:00:00Z').tradingNextAt,at('2026-12-24T18:00:00Z'));
+ assert.equal(T('2026-12-24T15:00:00Z').exchangeNextAt,at('2026-12-24T18:45:00Z'));
+ assert.equal(T('2026-12-24T18:05:00Z').tradingNextAt,reopen);assert.equal(T('2026-12-24T18:05:00Z').exchangeNextAt,at('2026-12-24T18:45:00Z'));
+ assert.equal(T('2026-12-25T15:00:00Z').exchangeNextAt,reopen);
+ // The evening before keeps its ordinary reopen at 17:00 Chicago.
+ assert.equal(T('2026-12-23T22:30:00Z').tradingNextAt,at('2026-12-23T23:00:00Z'));
+ assert.equal(T('2026-12-23T23:30:00Z').tradingNextAt,at('2026-12-24T18:00:00Z'));
+ assert.equal(allScheduledClosed([{instrument:'MGC'},{instrument:'MNQ'}],at('2026-12-25T15:00:00Z')),true);
+});
+test("New Year's Day 2027 is closed; New Year's Eve and normal weeks are unchanged",()=>{
+ const S=t=>regularSession('MNQ',at(t));
+ assert.equal(S('2026-12-31T20:00:00Z').label,null);assert.equal(S('2026-12-31T21:08:00Z').label,'Topstep flattening window');
+ assert.equal(S('2026-12-31T21:10:00Z').tradingOpen,false);assert.equal(S('2026-12-31T21:10:00Z').marketOpen,true);
+ assert.equal(S('2026-12-31T23:30:00Z').label,"Market closed · New Year's Day");assert.equal(S('2027-01-01T15:00:00Z').marketOpen,false);
+ assert.equal(S('2027-01-03T23:00:00Z').tradingOpen,true);
+ assert.equal(regularSessionTiming('MNQ',at('2027-01-01T15:00:00Z')).tradingNextAt,at('2027-01-03T23:00:00Z'));
+ assert.equal(S('2026-12-29T15:00:00Z').label,null);assert.equal(S('2026-12-29T21:10:00Z').label,'Topstep trading closed · market open');
+});
+test('holidays never move daily candle boundaries',()=>{
+ assert.equal(regularDailySession('MGC',at('2026-12-24T15:00:00Z')).end,at('2026-12-24T22:00:00Z')/1000);
+});
