@@ -1,7 +1,6 @@
 import type {Db} from '../db/connection';
-import {readAccount,type Account} from './GenericCsvImport';
+import {readAccount,requireEnabled,type Account} from './GenericCsvImport';
 import {loadLedger,journalWriter,adapterVersion,hash,projection,journalId,detailsKey,sameProjection} from './GenericCsvLedger';
-import {genericAvailability} from './CsvImportAvailability';
 const provider='generic',format='completed-trade';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const invalid=()=>Error('Stored Generic CSV history is inconsistent. Review the account before changing history.');
@@ -43,8 +42,9 @@ function assertUnprotected(db:Db,user:string,account:Account,ledger:ReturnType<t
 export function changeGenericBatch(db:Db,user:string,batchId:string,body:any,apply=false){
  if(body?.profile!==user||!uuid.test(batchId)||!['exclude','restore'].includes(body.action))throw Error('Select a valid file action.');
  return db.transaction(()=>{
-  if(!genericAvailability(db,user).enabled)throw Error('Enable Generic CSV import in provider settings first.');
-  const account=accountFor(db,user,body.accountId),batches=batchesFor(db,user,account.id);
+  const account=accountFor(db,user,body.accountId);
+  requireEnabled(db,user,account.provider_key);
+  const batches=batchesFor(db,user,account.id);
   const selected=batches.find(b=>b.id===batchId),exclude=body.action==='exclude';
   if(!selected||selected.status!==(exclude?'active':'excluded'))throw Error('File status changed or file not found. Refresh history.');
   const ledger=loadLedger(db,user,account),{current,byId,journal}=ledger;
@@ -86,8 +86,9 @@ export function changeGenericBatch(db:Db,user:string,batchId:string,body:any,app
 export function changeGenericAccount(db:Db,user:string,id:string,body:any,apply=false){
  if(body?.profile!==user||!['rename','remove'].includes(body.action))throw Error('Select a valid Generic CSV account action.');
  return db.transaction(()=>{
-  if(!genericAvailability(db,user).enabled)throw Error('Enable Generic CSV import first.');
-  const account=accountFor(db,user,id),rename=body.action==='rename';
+  const account=accountFor(db,user,id);
+  requireEnabled(db,user,account.provider_key);
+  const rename=body.action==='rename';
   const name=rename?body.name:account.name;
   if(typeof name!=='string'||name!==name.trim()||!name.length||name.length>250||/[\x00-\x1f\x7f]/.test(name)||rename&&name===account.name)
    throw Error('Enter a different valid account name (up to 250 characters).');

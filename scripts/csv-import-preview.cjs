@@ -67,7 +67,7 @@ async function run() {
         otherFiles:{'background-trades.csv':trades,'wrong.csv':orders(opening,partial,closing)}});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
-    let genericDecisions=false,genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[],genericAccounts=[],genericBatches=[],genericWrites=0,genericHistoryWrites=0,genericWatches=[],genericUploads=0,revisionWrites=0,manageWrites=0,rateWrites=0;
+    let namedProviders={},providerFile='',genericDecisions=false,genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[],genericAccounts=[],genericBatches=[],genericWrites=0,genericHistoryWrites=0,genericWatches=[],genericUploads=0,revisionWrites=0,manageWrites=0,rateWrites=0;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,historyCostsNeeded=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
@@ -100,7 +100,7 @@ async function run() {
         if (['/preview.css', '/previewBundle.js'].includes(pathname)) {
           return route.fulfill({path: path.join(output, pathname.slice(1))});
         }
-        if(['/assets/img/topstep.png','/assets/img/logo.svg'].includes(pathname)){
+        if(['/assets/img/topstep.png','/assets/img/tradeify.png','/assets/img/tradovate.png','/assets/img/logo.svg'].includes(pathname)){
           // Use the same asset URLs as the app; the fixture has no static asset server.
           return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="#7185c7"/></svg>'});
         }
@@ -122,6 +122,25 @@ async function run() {
             const p=w.pending.find(p=>p.digest===body.digest);return route.fulfill({json:{profile:'fixture',account,file:p.file}});
           }else if(action==='ignore'){w.pending=w.pending.filter(p=>p.digest!==body.digest);}
           return route.fulfill({json:{profile:'fixture',watches:genericWatches,account,imported:false}});
+        }
+        if(pathname==='/api/csv/providers'){
+          if(route.request().method()==='POST'){const body=route.request().postDataJSON();assert.equal(body.profile,'fixture');assert.equal(typeof body.enabled,'boolean');namedProviders={...namedProviders,[body.provider]:body.enabled};}
+          return route.fulfill({json:{profile:'fixture',providers:namedProviders}});
+        }
+        if(pathname.endsWith('/time-zone')){
+          const body=route.request().postDataJSON(),account=genericAccounts.find(a=>a.id===pathname.split('/')[5]);
+          assert.equal(body.expectedZone,account.format.definition.conventions.zone);account.format.definition.conventions.zone=body.zone;
+          return route.fulfill({json:{profile:'fixture',account}});
+        }
+        if(['/api/csv/generic/preview','/api/csv/generic/import'].includes(pathname)&&route.request().postDataJSON().newAccount?.provider){
+          const body=route.request().postDataJSON(),a=body.newAccount;
+          assert.equal(a.provider,'tradeify');assert.equal(a.currency,'USD');assert.equal(body.format.name,undefined);
+          assert.equal(Buffer.from(body.file.base64,'base64').toString(),providerFile);
+          assert.deepEqual(body.marketRates,{MESZ6:{fees:'0.74',commissions:'0.50'}});assert.equal(body.format.definition.conventions.zone,'America/New_York');
+          const saved=pathname.endsWith('/import');
+          if(saved){assert.equal(body.token,'provider-token');genericAccounts=[{...a,sourceAccountName:a.name,format:{id:'provider-format',version:1,name:'Tradovate report',definition:body.format.definition},formatId:'provider-format',formatVersion:1,marketRates:body.marketRates}];}
+          return route.fulfill({json:{profile:'fixture',account:{id:a.id,name:a.name,currency:'USD'},sourceRows:1,distinctTrades:1,newTrades:1,alreadySaved:0,fileStatus:'new',token:'provider-token',saved,
+            results:[{row:2,instrument:'MESZ6',entryTime:'2026-12-18T14:35:00Z',exitTime:'2026-12-18T14:40:00Z',gross:-10,net:-11.24,fees:0.74,commissions:0.5}]}});
         }
         if(pathname==='/api/csv/generic/accounts')return route.fulfill({json:{profile:'fixture',accounts:genericAccounts}});
         if(pathname.startsWith('/api/csv/generic/accounts/')){
@@ -538,25 +557,65 @@ async function run() {
     await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
     await genericWizard.waitFor({state:'hidden'});
     await page.setViewportSize({width:1280,height:720});
-    // A Tradovate report needs no column mapping: only its time zone and costs.
-    await genericTile.locator('input[type=file]').setInputFiles(csv('Performance.csv','symbol,_priceFormat,_priceFormatType,_tickSize,buyFillId,sellFillId,qty,buyPrice,sellPrice,pnl,boughtTimestamp,soldTimestamp,duration\nMESZ6,-2,0,0.25,104,103,1,6002.00,6000.00,$(10.00),12/18/2026 09:40:00,12/18/2026 09:35:00,5min'));
-    await genericWizard.getByText('Tradovate report recognized',{exact:true}).waitFor();
-    assert.equal(await genericWizard.getByLabel('P/L and cost currency (if known)',{exact:true}).inputValue(),'USD');
-    await genericWizard.getByLabel('Account name',{exact:true}).fill('Prop fixture');
-    if(process.env.RR_CSV_SHOT)await page.screenshot({path:process.env.RR_CSV_SHOT+'-tradovate.png'});
-    await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();
-    assert.equal(await genericWizard.getByLabel('Direction (entry side)',{exact:true}).inputValue(),'column:Side (from first fill)');
-    await genericWizard.getByLabel('Source time zone',{exact:true}).fill('America/New_York');
-    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
-    await genericWizard.getByText(/Enter a round-trip fees rate for MESZ6/).waitFor();
-    await genericWizard.getByRole('button',{name:'Back',exact:true}).click();
-    await genericWizard.getByLabel(/^MESZ6.*fees/i).fill('0.74');
-    await genericWizard.getByLabel(/^MESZ6.*commissions/i).fill('0.50');
-    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
-    await mapped.getByRole('cell',{name:'Short',exact:true}).waitFor();
-    await mapped.getByRole('cell',{name:'-11.24 USD',exact:true}).waitFor();
-    await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
-    await genericWizard.waitFor({state:'hidden'});
+    // Named providers share a report format but are separate importers: own
+    // setting, row, icon and accounts. Only a name, time zone and costs are asked.
+    const performance=csv('Performance.csv','symbol,_priceFormat,_priceFormatType,_tickSize,buyFillId,sellFillId,qty,buyPrice,sellPrice,pnl,boughtTimestamp,soldTimestamp,duration\nMESZ6,-2,0,0.25,104,103,1,6002.00,6000.00,$(10.00),12/18/2026 09:40:00,12/18/2026 09:35:00,5min');
+    providerFile=performance.buffer.toString();
+    const chooser=page.getByRole('dialog',{name:'Import CSV',exact:true});
+    await genericTile.locator('input[type=file]').setInputFiles(performance);
+    await chooser.getByRole('alert').getByText(/Turn on CSV import for your provider in Settings first/).waitFor();
+    await chooser.getByRole('button',{name:'Cancel',exact:true}).click();
+    const providerToggle=label=>page.getByRole('region',{name:label+' provider settings'}).getByRole('checkbox',{name:'Enable CSV import'});
+    const tradeifyRow=page.getByRole('region',{name:'Tradeify CSV imports'}),tradovateRow=page.getByRole('region',{name:'Tradovate CSV imports'});
+    await providerSettings.click();
+    for(const label of ['Tradeify','Tradovate']){await providerToggle(label).click();await page.waitForFunction(name=>{const el=document.querySelector('[aria-label="'+name+' provider settings"] input');return el?.checked&&!el.disabled;},label);}
+    assert.deepEqual(namedProviders,{tradeify:true,tradovate:true});
+    await menuItem.click();
+    await tradeifyRow.waitFor();await tradovateRow.waitFor();await genericGroup.waitFor();
+    // A recognized file dropped on the wrong row asks which provider it is for.
+    await genericTile.locator('input[type=file]').setInputFiles(performance);
+    await chooser.getByRole('region',{name:'Choose provider'}).getByRole('button',{name:'Tradeify',exact:true}).waitFor();
+    assert.equal(await chooser.getByRole('region',{name:'Choose provider'}).getByRole('button').count(),2);
+    await chooser.getByRole('button',{name:'Cancel',exact:true}).click();
+    const providerWizard=page.getByRole('dialog',{name:'New Tradeify account',exact:true});
+    await tradeifyRow.locator('input[type=file]').setInputFiles(genericFile);
+    await providerWizard.getByRole('alert').getByText(/not a Tradovate Performance or Position History report/).waitFor();
+    await providerWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    if(process.env.RR_CSV_SHOT)await page.screenshot({path:process.env.RR_CSV_SHOT+'-rows.png'});
+    await tradeifyRow.locator('input[type=file]').setInputFiles(performance);
+    await providerWizard.getByLabel('Account name',{exact:true}).fill('Prop fixture');
+    assert.equal(await providerWizard.getByText('Map columns',{exact:true}).count(),0);
+    const providerReview=providerWizard.getByRole('button',{name:'Review import',exact:true});
+    assert.equal(await providerReview.isEnabled(),false);
+    await providerWizard.getByLabel('Time zone in the file',{exact:true}).fill('America/New_York');
+    await providerWizard.getByLabel('MESZ6 fees round-trip rate',{exact:true}).fill('0.74');
+    assert.equal(await providerReview.isEnabled(),false,'missing costs are never assumed');
+    await providerWizard.getByLabel('MESZ6 commissions round-trip rate',{exact:true}).fill('0.50');
+    if(process.env.RR_CSV_SHOT)await page.screenshot({path:process.env.RR_CSV_SHOT+'-tradeify.png'});
+    await page.setViewportSize({width:390,height:844});
+    const providerBounds=await providerWizard.boundingBox();
+    assert.ok(providerBounds&&providerBounds.x>=0&&providerBounds.x+providerBounds.width<=390,'Provider import fits mobile viewport');
+    await page.setViewportSize({width:1280,height:720});
+    await providerReview.click();
+    await providerWizard.getByText('-11.24 USD',{exact:true}).first().waitFor();
+    await providerWizard.getByRole('button',{name:'Import to journal',exact:true}).click();
+    await providerWizard.waitFor({state:'hidden'});
+    await tradeifyRow.getByRole('heading',{name:'Prop fixture',exact:true}).waitFor();
+    assert.equal(await tradovateRow.getByRole('heading',{name:'Prop fixture'}).count(),0);
+    assert.equal(await genericGroup.getByRole('heading',{name:'Prop fixture'}).count(),0);
+    await tradeifyRow.getByRole('button',{name:'Settings for Prop fixture'}).click();
+    const providerAccount=page.getByRole('dialog',{name:'Tradeify account · Prop fixture'});
+    assert.equal(await providerAccount.getByText('Format revision',{exact:true}).count(),0);
+    await providerAccount.getByLabel('Time zone in the file',{exact:true}).fill('America/Chicago');
+    await providerAccount.getByRole('button',{name:'Save time zone',exact:true}).click();
+    await providerAccount.getByRole('status').getByText(/Time zone saved/).waitFor();
+    assert.equal(genericAccounts[0].format.definition.conventions.zone,'America/Chicago');
+    await providerAccount.getByRole('button',{name:'Close',exact:true}).last().click();
+    genericAccounts=[];
+    await providerSettings.click();
+    for(const label of ['Tradeify','Tradovate']){await providerToggle(label).click();await page.waitForFunction(name=>{const el=document.querySelector('[aria-label="'+name+' provider settings"] input');return el&&!el.checked&&!el.disabled;},label);}
+    await menuItem.click();await genericGroup.waitFor();
+    assert.equal(await tradeifyRow.count(),0);
     // The usual decimal-comma file, unambiguous source dates and negative
     // trading costs are handled without any extra settings or questions.
     const europeanFile=csv('european.csv','Symbol;OpenDate;CloseDate;OpenPrice;ClosePrice;Qty;Side;Gross P/L;Fees;Commissions;Account;Currency\nMES;13/04/2026 10:00Z;13/04/2026 11:00Z;1.234,50;1.235,50;2;Long;20,00;-1,20;-0,80;Generic Demo;USD');

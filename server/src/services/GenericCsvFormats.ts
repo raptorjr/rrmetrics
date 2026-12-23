@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {Db} from '../db/connection';
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
+const {isReportFormat}=require('../../../client/utils/csvProviders.js');
 const {adapters}=require('../../../client/utils/topstepCsvAdapter.js') as {adapters:{detect:(headers:string[])=>boolean}[]};
 type Row={format_id:string;version:number;name:string;definition_json:string;archived:number};
 const MAX_FORMATS=100;
@@ -12,8 +13,10 @@ function latest(db:Db,user:string){
 function view(row:Row){
  return {id:row.format_id,version:row.version,name:row.name,definition:JSON.parse(row.definition_json),archived:row.archived===1};
 }
+export const allFormats=(db:Db,user:string)=>latest(db,user).map(view);
+// Named providers manage their own report format; it is not a user mapping.
 export function listGenericFormats(db:Db,user:string){
- return {profile:user,formats:latest(db,user).map(view)};
+ return {profile:user,formats:allFormats(db,user).filter(f=>!isReportFormat(f.definition))};
 }
 function cleanName(value:unknown){
  if(typeof value!=='string'||!value.trim()||value.trim().length>100||/[\x00-\x1f\x7f]/.test(value))throw Error('Enter a format name (up to 100 characters).');

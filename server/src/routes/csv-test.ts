@@ -1,9 +1,9 @@
 import {listGenericFolderWatches,setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,readGenericPendingFile,ignoreGenericPendingFile} from '../services/GenericCsvFolderMonitor';
-import {getGenericAccount,listGenericAccounts,importGenericFile,saveGenericFixedValues,saveGenericMarketRates,changeGenericAccountRevision} from '../services/GenericCsvImport';
+import {getGenericAccount,listGenericAccounts,importGenericFile,saveGenericFixedValues,saveGenericMarketRates,saveReportTimeZone,changeGenericAccountRevision} from '../services/GenericCsvImport';
 import {listGenericBatches,changeGenericBatch,changeGenericAccount} from '../services/GenericCsvBatchHistory';
 import {listGenericFormats,changeGenericFormat} from '../services/GenericCsvFormats';
 import {topstepPreferences} from '../services/TopstepJournal';
-import {topstepAvailability,saveTopstepAvailability,genericAvailability,saveGenericAvailability} from '../services/CsvImportAvailability';
+import {topstepAvailability,saveTopstepAvailability,genericAvailability,saveGenericAvailability,listCsvProviders,saveCsvProvider} from '../services/CsvImportAvailability';
 import {listTopstepBatches} from '../services/TopstepBatchEvidence';
 import {changeTopstepBatch} from '../services/TopstepBatchHistory';
 import {importTopstepFiles} from '../services/TopstepFileProvenance';
@@ -56,6 +56,19 @@ csv.post('/api/csv/generic/availability',requiresLogin,async c=>{
   return c.json(saveGenericAvailability(c.get('db'),c.get('user').id,JSON.parse(raw)));
  }catch{return c.json({error:'Could not save CSV import setting.'},400);}
 });
+csv.get('/api/csv/providers',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ return c.json(listCsvProviders(c.get('db'),c.get('user').id));
+});
+csv.post('/api/csv/providers',requiresLogin,async c=>{
+ c.header('Cache-Control','no-store');
+ try{
+  if(Number(c.req.header('Content-Length'))>1024)return c.json({error:'Invalid CSV import setting.'},400);
+  const raw=await c.req.text();
+  if(raw.length>1024)return c.json({error:'Invalid CSV import setting.'},400);
+  return c.json(saveCsvProvider(c.get('db'),c.get('user').id,JSON.parse(raw)));
+ }catch{return c.json({error:'Could not save CSV import setting.'},400);}
+});
 csv.get('/api/csv/generic/formats',requiresLogin,c=>{
  c.header('Cache-Control','no-store');
  return c.json(listGenericFormats(c.get('db'),c.get('user').id));
@@ -95,6 +108,13 @@ csv.post('/api/csv/generic/accounts/:id/market-rates',requiresLogin,async c=>{
   const raw=await c.req.text();if(raw.length>limit)return c.json({error:'Market rate settings are too large.'},413);
   return c.json(saveGenericMarketRates(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw)));
  }catch(e:any){return c.json({error:e?.code?'Could not save market rates.':e?.message??'Could not save market rates.'},400);}
+});
+csv.post('/api/csv/generic/accounts/:id/time-zone',requiresLogin,async c=>{
+ c.header('Cache-Control','no-store');
+ try{
+  const raw=await c.req.text();if(raw.length>4096)return c.json({error:'Time zone request is too large.'},413);
+  return c.json(saveReportTimeZone(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw)));
+ }catch(e:any){return c.json({error:e?.code?'Could not save the time zone.':e?.message??'Could not save the time zone.'},400);}
 });
 for(const action of ['preview','apply']){
  csv.post('/api/csv/generic/accounts/:id/revision/'+action,requiresLogin,async c=>{

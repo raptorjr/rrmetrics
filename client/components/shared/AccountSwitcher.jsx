@@ -21,6 +21,7 @@ const BROKER_ICONS = {
   webull: { icon: '/assets/img/webull.svg', label: 'Webull' },
   projectx: { icon: '/assets/img/topstep.png', label: 'Topstep' },
   tradezella: { icon: null, label: 'TradeZella' },
+  'generic-csv': { icon: null, label: 'Generic CSV' },
   'csv-test': {icon:null,label:'CSV Test Accounts'},
   replay: { icon: null, label: 'Virtual accounts' },
 };

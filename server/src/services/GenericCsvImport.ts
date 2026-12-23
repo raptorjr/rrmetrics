@@ -4,26 +4,30 @@ import {normalizeGenericFile} from './GenericCsvSource';
 import {loadLedger,journalWriter,adapterVersion,hash,projection,journalId,detailsKey,executionKey,sameProjection,MAX_RECORDS,MAX_BATCHES,MAX_MEMBERSHIPS,MAX_EVIDENCE,type Payload,type JournalRow,type Projection} from './GenericCsvLedger';
 export {journalId} from './GenericCsvLedger';
 import {validateFixedValues,storedFixedValues} from './GenericCsvFixedValues';
-import {genericAvailability} from './CsvImportAvailability';
-import {changeGenericFormat,listGenericFormats} from './GenericCsvFormats';
+import {csvProviderEnabled} from './CsvImportAvailability';
+import {changeGenericFormat,allFormats} from './GenericCsvFormats';
 
 const provider='generic',format='completed-trade';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const validId=(v:unknown):v is string=>typeof v==='string'&&uuid.test(v);
 const cleanName=(v:unknown,max:number):v is string=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
+const {REPORTS,csvProvider,isReportFormat}=require('../../../client/utils/csvProviders.js');
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
 const {validateMarketRates,marketRateKeys}=require('../../../client/utils/genericCsvPreview.js');
 type MarketRates=Record<string,Partial<Record<'fees'|'commissions',string>>>;
 function storedMarketRates(definition:any,json:string):MarketRates{
  try{return validateMarketRates(definition.mapping,JSON.parse(json));}catch{throw Error('Saved market rates are invalid. Review account settings.');}
 }
-export type Account={id:string;user_id:string;name:string;source_account_name:string|null;currency_code:string;format_id:string;format_version:number;fixed_values_json:string;market_rates_json:string};
+export type Account={id:string;user_id:string;name:string;source_account_name:string|null;currency_code:string;provider_key:string;format_id:string;format_version:number;fixed_values_json:string;market_rates_json:string};
 const corrupt=()=>Error('Stored Generic CSV evidence is inconsistent. Review the account before importing. No changes saved.');
 export function readAccount(db:Db,user:string,id:string){
- return db.prepare('SELECT id,user_id,name,source_account_name,currency_code,format_id,format_version,fixed_values_json,market_rates_json FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
+ return db.prepare('SELECT id,user_id,name,source_account_name,currency_code,provider_key,format_id,format_version,fixed_values_json,market_rates_json FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
+}
+export function requireEnabled(db:Db,user:string,key='generic'){
+ if(!csvProviderEnabled(db,user,key))throw Error('Enable '+(csvProvider(key)?.label??'Generic CSV')+' CSV import in provider settings first.');
 }
 export function listGenericAccounts(db:Db,user:string){
- const accounts=db.prepare(`SELECT a.id,a.name,COALESCE(a.source_account_name,a.name) AS sourceAccountName,a.currency_code AS currency,a.format_id AS formatId,a.format_version AS formatVersion,
+ const accounts=db.prepare(`SELECT a.id,a.name,COALESCE(a.source_account_name,a.name) AS sourceAccountName,a.currency_code AS currency,a.provider_key AS provider,a.format_id AS formatId,a.format_version AS formatVersion,
    (SELECT COUNT(*) FROM trades t WHERE t.user_id=a.user_id AND t.id LIKE 'gcsv:'||a.id||':%') AS tradeCount,
    (SELECT MAX(b.imported_at) FROM csv_import_batches b WHERE b.user_id=a.user_id AND b.provider='generic'
      AND b.source_account_key=a.id AND b.status='active') AS lastImport
@@ -50,7 +54,7 @@ export function getGenericAccount(db:Db,user:string,id:string){
  const latestFormat={id:a.format_id,version:latest.version,name:latest.name,archived:!!latest.archived,definition:validateDefinition(JSON.parse(latest.definition_json))};
  const marketRates=storedMarketRates(definition,a.market_rates_json);
  const markets=marketRateKeys(definition.mapping).length?db.prepare("SELECT DISTINCT ticker FROM trades WHERE user_id=? AND id LIKE ? ORDER BY ticker LIMIT 500").pluck().all(user,'gcsv:'+a.id+':%') as string[]:[];
- return {profile:user,account:{id:a.id,name:a.name,currency:a.currency_code,sourceAccountName:a.source_account_name??a.name,latestFormat,marketRates,markets:[...new Set([...Object.keys(marketRates),...markets])].sort(),fixedValues:storedFixedValues(definition,a.fixed_values_json),format:{id:a.format_id,version:a.format_version,name:row.name,
+ return {profile:user,account:{id:a.id,name:a.name,provider:a.provider_key,currency:a.currency_code,sourceAccountName:a.source_account_name??a.name,latestFormat,marketRates,markets:[...new Set([...Object.keys(marketRates),...markets])].sort(),fixedValues:storedFixedValues(definition,a.fixed_values_json),format:{id:a.format_id,version:a.format_version,name:row.name,
   archived:!!row.archived,definition}}};
 }
 
@@ -59,7 +63,7 @@ export function getGenericAccount(db:Db,user:string,id:string){
 export function saveGenericFixedValues(db:Db,user:string,id:string,body:any){
  if(body?.profile!==user)throw Error('Profile changed. Reload before saving.');
  return db.transaction(()=>{
-  if(!genericAvailability(db,user).enabled)throw Error('Enable Generic CSV import first.');
+  requireEnabled(db,user,readAccount(db,user,id)?.provider_key);
   const detail=getGenericAccount(db,user,id).account;
   if(body.formatId!==detail.format.id||body.formatVersion!==detail.format.version||
     JSON.stringify(validateFixedValues(detail.format.definition,body.expectedFixedValues))!==JSON.stringify(detail.fixedValues))throw Error('Account settings changed. Reload and review.');
@@ -72,7 +76,7 @@ export function saveGenericFixedValues(db:Db,user:string,id:string,body:any){
 export function saveGenericMarketRates(db:Db,user:string,id:string,body:any){
  if(body?.profile!==user)throw Error('Profile changed. Reload before saving.');
  return db.transaction(()=>{
-  if(!genericAvailability(db,user).enabled)throw Error('Enable Generic CSV import first.');
+  requireEnabled(db,user,readAccount(db,user,id)?.provider_key);
   const detail=getGenericAccount(db,user,id).account,mapping=detail.format.definition.mapping;
   if(body.formatId!==detail.format.id||body.formatVersion!==detail.format.version||
     JSON.stringify(validateMarketRates(mapping,body.expectedMarketRates))!==JSON.stringify(detail.marketRates))throw Error('Account settings changed. Reload and review.');
@@ -81,12 +85,34 @@ export function saveGenericMarketRates(db:Db,user:string,id:string,body:any){
   return getGenericAccount(db,user,id);
  }).immediate();
 }
+const reportFormatName=(name:string,definition:unknown)=>name+' report '+hash(definition).slice(0,12);
+// A named provider's columns are fixed, so its only correctable reading setting
+// is the time zone. Saved trades keep their times until a file is imported again.
+export function saveReportTimeZone(db:Db,user:string,id:string,body:any){
+ if(body?.profile!==user)throw Error('Profile changed. Reload before saving.');
+ return db.transaction(()=>{
+  const detail=getGenericAccount(db,user,id).account,report=REPORTS[csvProvider(detail.provider)?.report];
+  requireEnabled(db,user,detail.provider);
+  if(!report)throw Error('Change the time zone of this account through its saved format.');
+  const current=detail.format.definition;
+  if(body.expectedZone!==current.conventions.zone)throw Error('Account settings changed. Reload and review.');
+  if(typeof body.zone!=='string'||!body.zone.trim())throw Error('Choose a time zone.');
+  // Without fill IDs, the same trade at another time would look like a new one.
+  if(db.prepare(`SELECT 1 FROM csv_source_record_versions v JOIN csv_batch_records m ON m.source_record_version_id=v.id JOIN csv_import_batches b ON b.id=m.batch_id
+    WHERE v.user_id=? AND v.provider='generic' AND v.source_account_key=? AND v.record_key LIKE 'details:%' AND b.status='active' LIMIT 1`).get(user,id))
+   throw Error('Some saved trades have no fill IDs. Remove the saved files first, change the time zone, then import them again.');
+  const definition=validateDefinition({...current,conventions:{...current.conventions,zone:body.zone.trim()}});
+  const saved=changeGenericFormat(db,user,{profile:user,action:'create',name:reportFormatName(report.name,definition),definition});
+  db.prepare('UPDATE csv_generic_accounts SET format_id=?,format_version=? WHERE user_id=? AND id=?').run(saved.id,saved.version,user,id);
+  return getGenericAccount(db,user,id);
+ }).immediate();
+}
 // Updating a pin is a settings-only transaction. The old revision and all
 // batches remain immutable; only compatible future defaults carry forward.
 export function changeGenericAccountRevision(db:Db,user:string,id:string,body:any,apply=false){
  if(body?.profile!==user)throw Error('Profile changed. Reload before saving.');
  return db.transaction(()=>{
-  if(!genericAvailability(db,user).enabled)throw Error('Enable Generic CSV import first.');
+  requireEnabled(db,user,readAccount(db,user,id)?.provider_key);
   const detail=getGenericAccount(db,user,id).account;
   const previous=detail.format,target=detail.latestFormat;
   if(body.formatId!==previous.id||body.expectedVersion!==previous.version||body.targetVersion!==target.version||
@@ -174,11 +200,11 @@ function resolveRecords(ledger:ReturnType<typeof loadLedger>,records:SourceRecor
 export function importGenericFile(db:Db,user:string,body:any,apply=false){
  if(!body||body.profile!==user)throw Error('Profile changed. Reload before importing.');
  return db.transaction(()=>{
-  if(!genericAvailability(db,user).enabled)throw Error('Enable Generic CSV import in provider settings first.');
   const existing=validId(body.accountId)&&!body.newAccount?readAccount(db,user,body.accountId):undefined;
-  let id:string,name:string,currency:string,definition:any,formatId:string|null=null,formatVersion:number|null=null,newFormatName:string|null=null;
+  let id:string,name:string,currency:string,providerKey='generic',definition:any,formatId:string|null=null,formatVersion:number|null=null,newFormatName:string|null=null;
   if(existing){
-   id=existing.id;name=existing.name;currency=existing.currency_code;
+   id=existing.id;name=existing.name;currency=existing.currency_code;providerKey=existing.provider_key;
+   requireEnabled(db,user,providerKey);
    formatId=existing.format_id;formatVersion=existing.format_version;
    if(body.format&&(body.format.id!==formatId||body.format.version!==formatVersion))throw Error('Use the account’s pinned format revision.');
    definition=checkedFormat(db,user,formatId,formatVersion);
@@ -186,19 +212,26 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
    const a=body.newAccount;
    if(body.accountId!==undefined||!validId(a?.id)||!cleanName(a.name,250)||typeof a.currency!=='string'||!/^[A-Z]{3}$/.test(a.currency))
     throw Error('Select an existing Generic CSV account or confirm a new account and currency.');
-   id=a.id;name=a.name;currency=a.currency;
+   id=a.id;name=a.name;currency=a.currency;providerKey=a.provider??'generic';
+   if(providerKey!=='generic'&&!csvProvider(providerKey))throw Error('Choose a supported CSV provider.');
+   requireEnabled(db,user,providerKey);
    if(db.prepare('SELECT 1 FROM csv_generic_accounts WHERE id=?').get(id))throw Error('Account identity already exists. Reload and select the saved account.');
    if((db.prepare('SELECT COUNT(*) FROM csv_generic_accounts WHERE user_id=?').pluck().get(user) as number)>=100)
     throw Error('This profile has reached the Generic CSV account limit (100).');
-   const f=body.format;
-   if(validId(f?.id)&&Number.isInteger(f.version)){
-    const active=listGenericFormats(db,user).formats.find(item=>item.id===f.id&&item.version===f.version&&!item.archived);
+   const f=body.format,report=REPORTS[csvProvider(providerKey)?.report];
+   if(report){
+    // Known columns: only the source conventions vary between accounts.
+    definition=validateDefinition(f?.definition);
+    if(!isReportFormat(definition)||Object.keys(definition.mapping).some(key=>JSON.stringify(definition.mapping[key])!==JSON.stringify(report.mapping[key])))throw Error('Invalid '+report.name+' report format.');
+    newFormatName=reportFormatName(report.name,definition);
+   }else if(validId(f?.id)&&Number.isInteger(f.version)){
+    const active=allFormats(db,user).find(item=>item.id===f.id&&item.version===f.version&&!item.archived);
     if(!active)throw Error('The selected saved format changed. Refresh and review.');
     formatId=active.id;formatVersion=active.version;definition=active.definition;
    }else{
     if(!cleanName(f?.name,100))throw Error('Enter a name for the reviewed CSV format.');
     newFormatName=f.name;definition=validateDefinition(f.definition);
-    const same=listGenericFormats(db,user).formats.find(item=>item.name.toLowerCase()===newFormatName!.toLowerCase());
+    const same=allFormats(db,user).find(item=>item.name.toLowerCase()===newFormatName!.toLowerCase());
     if(same&&(same.archived||same.name!==newFormatName||JSON.stringify(same.definition)!==JSON.stringify(definition)))
      throw Error('The saved format name is already in use. Choose or revise that format explicitly.');
    }
@@ -210,6 +243,11 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
   const rememberRates=body.rememberMarketRates===true;
   const rates=validateMarketRates(definition.mapping,body.marketRates??(existing?storedMarketRates(definition,existing.market_rates_json):{}));
   const source=normalizeGenericFile(body.file,{account:name,currency,definition,fixedValues:defaults??body.fixedValues,marketRates:rates});
+  if(!existing){
+   const expected=csvProvider(providerKey)?.report??null;
+   if(expected&&source.reportType!==expected)throw Error('This is not a '+REPORTS[expected].name+' '+REPORTS[expected].file+'.');
+   if(!expected&&source.reportType)throw Error('This is a '+REPORTS[source.reportType].name+' report. Import it under '+REPORTS[source.reportType].name+' or your prop firm.');
+  }
   const sourceAccountName=existing?existing.source_account_name??existing.name:source.sourceAccountName??name;
   if(!cleanName(sourceAccountName,250))throw Error('The CSV source account name exceeds the supported length or contains control characters.');
   const scope=[user,provider,id,format],target={id,name,currency_code:currency};
@@ -256,10 +294,10 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
   const revisionOverlapReview=changedDefinitions.length>0&&(
    source.records.some(r=>r.recordKey.startsWith('details:'))||[...ledger.current.keys()].some(key=>key.startsWith('details:'))||
    changedDefinitions.some(d=>JSON.stringify(d.mapping.tradeId)!==JSON.stringify(definition.mapping.tradeId)));
-  const token=hash([user,id,name,currency,formatId,formatVersion,newFormatName,definition,source.filename,source.contentSha256,source.mappingSha256,
+  const token=hash([user,id,name,currency,providerKey,formatId,formatVersion,newFormatName,definition,source.filename,source.contentSha256,source.mappingSha256,
     source.normalizedSha256,sourceAccountName,remember,existing?.fixed_values_json??null,rememberRates,rates,existing?.market_rates_json??null,ledger.fingerprint]);
   const values=(p:Projection)=>({entryPrice:p.enter_price,exitPrice:p.exit_price,quantity:p.quantity,gross:p.gross_pl,net:p.manual_pl,fees:p.fees,commissions:p.commissions});
-  const summary={profile:user,account:{id,name,currency,sourceAccountName},newAccount:!existing,fileStatus:batch?'already-saved':'new',
+  const summary={profile:user,account:{id,name,currency,sourceAccountName,provider:providerKey},newAccount:!existing,fileStatus:batch?'already-saved':'new',
    sourceRows:source.sourceRows,distinctTrades:distinct.size,newTrades:newTrades.length,alreadySaved:distinct.size-newTrades.length,
    changedTrades:changes.length,editedChanges:changes.filter(c=>c.edited).length,identicalTrades,deletedTrades,replacesRemovedFile:!!replaced,
    changes:changes.slice(0,50).map(c=>({instrument:c.t.instrument,entryTime:c.t.entryTime,edited:c.edited,before:values(c.row),after:values(c.next)})),
@@ -278,8 +316,8 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
     const saved=changeGenericFormat(db,user,{profile:user,action:'create',name:newFormatName,definition});
     formatId=saved.id;formatVersion=saved.version;
    }
-   db.prepare('INSERT INTO csv_generic_accounts(id,user_id,name,source_account_name,currency_code,format_id,format_version) VALUES(?,?,?,?,?,?,?)')
-    .run(id,user,name,sourceAccountName,currency,formatId,formatVersion);
+   db.prepare('INSERT INTO csv_generic_accounts(id,user_id,name,source_account_name,currency_code,provider_key,format_id,format_version) VALUES(?,?,?,?,?,?,?,?)')
+    .run(id,user,name,sourceAccountName,currency,providerKey,formatId,formatVersion);
   }
   saveDefaults();
   if(replaced&&db.prepare("DELETE FROM csv_import_batches WHERE id=? AND user_id=? AND status='excluded'").run(replaced.id,user).changes!==1)throw corrupt();

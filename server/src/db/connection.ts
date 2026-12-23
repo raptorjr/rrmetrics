@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { DB_PATH, ensureDataDirs } from '../config';
+import {migrateGenericCsvProvider} from './GenericCsvProviderMigration';
 import {migrateGenericCsvSourceName} from './GenericCsvSourceNameMigration';
 import {migrateGenericCsvMarketRates} from './GenericCsvMarketRatesMigration';
 import {migrateGenericCsvFixedValues} from './GenericCsvFixedValuesMigration';
@@ -31,6 +32,7 @@ export function getDb(): Db {
   migrateGenericCsvFixedValues(db);
   migrateGenericCsvMarketRates(db);
   migrateGenericCsvSourceName(db);
+  migrateGenericCsvProvider(db);
 
   const calendarColumns=new Set((db.prepare('PRAGMA table_info(economic_calendar_events)').all() as {name:string}[]).map(c=>c.name));
   if(!calendarColumns.has('weekly_seen'))db.transaction(()=>{

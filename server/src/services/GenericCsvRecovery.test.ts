@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {importGenericFile,saveGenericMarketRates,changeGenericAccountRevision,getGenericAccount} from './GenericCsvImport';
+import {importGenericFile,listGenericAccounts,saveReportTimeZone,saveGenericMarketRates,changeGenericAccountRevision,getGenericAccount} from './GenericCsvImport';
 import {setGenericFolderMode,startGenericBrowserWatch,ingestGenericBrowserFiles} from './GenericCsvFolderMonitor';
 import {changeGenericBatch,changeGenericAccount,listGenericBatches} from './GenericCsvBatchHistory';
-import {changeGenericFormat} from './GenericCsvFormats';
-import {saveGenericAvailability} from './CsvImportAvailability';
+import {changeGenericFormat,listGenericFormats} from './GenericCsvFormats';
+import {saveGenericAvailability,saveCsvProvider,listCsvProviders} from './CsvImportAvailability';
 import {updateTrade,deleteTrade} from '../db/trades';
 const {initialMapping}=require('../../../client/utils/genericCsvPreview.js');
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
@@ -218,20 +218,58 @@ test('random imports, edits, deletions, corrections and file changes never lock 
  });
 });
 
-test('a Tradovate Performance report imports from its original bytes, overlaps safely and continues automatically',()=>withDb(db=>{
+const tradovateHead='symbol,_priceFormat,_priceFormatType,_tickSize,buyFillId,sellFillId,qty,buyPrice,sellPrice,pnl,boughtTimestamp,soldTimestamp,duration';
+const tradovateRow=({symbol='MESZ6',buy='101',sell='102',bp='6000.25',sp='6001.25',pnl='$5.00',bought='12/18/2026 09:30:00',sold='12/18/2026 09:31:00'}={})=>[symbol,-2,0,0.25,buy,sell,1,bp,sp,pnl,bought,sold,'1min'].join(',');
+const tradovateFile=(rows:string[],name='Performance.csv')=>({name,base64:Buffer.from([tradovateHead,...rows].join('\n')).toString('base64')});
+const tradovateLong=tradovateRow(),tradovateShort=tradovateRow({buy:'104',sell:'103',bp:'6002.00',sp:'6000.00',pnl:'$(10.00)',bought:'12/18/2026 09:40:00',sold:'12/18/2026 09:35:00'});
+const tradovateRates={MESZ6:{fees:'0.74',commissions:'0.50'}};
+function tradovateAccount(rows:string[],provider='apex_trader_funding',zone='America/New_York'){
  const {suggestedMapping,parseGenericCsv}=require('../../../client/utils/genericCsvPreview.js');
  const {createDefinition}=require('../../../client/utils/genericCsvFormats.js');
- const head='symbol,_priceFormat,_priceFormatType,_tickSize,buyFillId,sellFillId,qty,buyPrice,sellPrice,pnl,boughtTimestamp,soldTimestamp,duration';
- const long='MESZ6,-2,0,0.25,101,102,1,6000.25,6001.25,$5.00,12/18/2026 09:30:00,12/18/2026 09:31:00,1min';
- const short='MESZ6,-2,0,0.25,104,103,1,6002.00,6000.00,$(10.00),12/18/2026 09:40:00,12/18/2026 09:35:00,5min';
- const later='MESZ6,-2,0,0.25,105,106,1,6000.00,6000.00,$0.00,12/21/2026 09:30:00,12/21/2026 09:31:00,1min';
- const report=(rows:string[],name='Performance.csv')=>({name,base64:Buffer.from([head,...rows].join('\n')).toString('base64')});
- const table=parseGenericCsv([head,long,short].join('\n')),rates={MESZ6:{fees:'0.74',commissions:'0.50'}};
- const definition=createDefinition(table,suggestedMapping(table),{decimal:'auto',dateFormat:'auto',costSign:'auto',zone:'America/New_York'});
- save(db,{profile:'owner',newAccount:{id,name:'Apex',currency:'USD'},format:{name:'Tradovate Performance',definition},file:report([long,short]),marketRates:rates,rememberMarketRates:true});
+ const table=parseGenericCsv([tradovateHead,...rows].join('\n'));
+ return {profile:'owner',newAccount:{id,name:'Funded',currency:'USD',provider},format:{definition:createDefinition(table,suggestedMapping(table),{decimal:'auto',dateFormat:'auto',costSign:'auto',zone})},
+  file:tradovateFile(rows),marketRates:tradovateRates,rememberMarketRates:true};
+}
+test('each CSV provider has its own setting, accounts and monitoring',()=>withDb(db=>{
+ const body=tradovateAccount([tradovateLong,tradovateShort]);
+ assert.throws(()=>plan(db,body),/Enable Apex Trader Funding CSV import/);
+ assert.throws(()=>saveCsvProvider(db,'owner',{profile:'owner',provider:'unknown',enabled:true}),/Invalid/);
+ assert.equal(saveCsvProvider(db,'owner',{profile:'owner',provider:'apex_trader_funding',enabled:true}).providers.apex_trader_funding,true);
+ assert.equal(listCsvProviders(db,'owner').providers.tradovate,false);
+ assert.throws(()=>plan(db,{...body,newAccount:{...body.newAccount,provider:'generic'},format:{name:'Mine',...body.format}}),/Import it under Tradovate or your prop firm/);
+ assert.throws(()=>plan(db,{...body,file:file([row()])}),/differ from the reviewed format/);
+ assert.throws(()=>plan(db,{...body,format:{definition:define()}}),/Invalid Tradovate report format/);
+ save(db,body);
+ assert.equal((listGenericAccounts(db,'owner').accounts[0] as any).provider,'apex_trader_funding');
+ assert.deepEqual(listGenericFormats(db,'owner').formats,[],'a provider report is not shown as a user format');
  assert.deepEqual(trades(db).map((t:any)=>[t.quantity,t.enter_price,t.exit_price,t.gross_pl,Math.round(t.manual_pl*100)/100]),[[1,6000.25,6001.25,5,3.76],[-1,6000,6002,-10,-11.24]]);
- const body={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
- setGenericFolderMode(db,'owner',{...body,mode:'browser'});startGenericBrowserWatch(db,'owner',body);
- assert.equal(ingestGenericBrowserFiles(db,'owner',{...body,files:[report([long,short,later],'Performance (1).csv')]}).imported,true);
+ // Turning Generic CSV off never affects Apex; turning Apex off pauses only Apex.
+ const watchBody={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+ setGenericFolderMode(db,'owner',{...watchBody,mode:'browser'});startGenericBrowserWatch(db,'owner',watchBody);
+ saveGenericAvailability(db,'owner',{profile:'owner',enabled:false});
+ const ingest=(rows:string[],name:string)=>ingestGenericBrowserFiles(db,'owner',{...watchBody,files:[tradovateFile(rows,name)]});
+ const later=tradovateRow({buy:'105',sell:'106',bp:'6000',sp:'6000',pnl:'$0.00',bought:'12/21/2026 09:30:00',sold:'12/21/2026 09:31:00'});
+ assert.equal(ingest([tradovateLong,tradovateShort,later],'two.csv').imported,true);
  assert.equal(trades(db).length,3);
+ // The next contract month uses the same rates; an unknown market is reviewed.
+ assert.equal(ingest([tradovateRow({symbol:'MESH7',buy:'107',sell:'108'})],'roll.csv').imported,true);
+ assert.equal(trades(db).filter((t:any)=>t.ticker==='MESH7')[0].fees,0.74);
+ assert.equal(ingest([tradovateRow({symbol:'MNQH7',buy:'109',sell:'110'})],'other.csv').imported,false);
+ saveCsvProvider(db,'owner',{profile:'owner',provider:'apex_trader_funding',enabled:false});
+ assert.throws(()=>ingest([later],'off.csv'),/no longer active/);
+ assert.throws(()=>manage(db,'rename'),/Enable Apex/);
+ assert.equal(trades(db).length,4,'turning a provider off keeps its trades');
+}));
+test('a wrong time zone is corrected without recreating the account',()=>withDb(db=>{
+ saveCsvProvider(db,'owner',{profile:'owner',provider:'tradovate',enabled:true});
+ const body=tradovateAccount([tradovateLong,tradovateShort],'tradovate','Europe/Oslo');
+ save(db,body);
+ assert.equal(trades(db)[0].enter_time,'2026-12-18T08:30:00.000Z');
+ assert.throws(()=>saveReportTimeZone(db,'owner',id,{profile:'owner',expectedZone:'UTC',zone:'America/New_York'}),/settings changed/);
+ assert.throws(()=>saveReportTimeZone(db,'owner',id,{profile:'owner',expectedZone:'Europe/Oslo',zone:'Nowhere/Else'}),/time zone/);
+ saveReportTimeZone(db,'owner',id,{profile:'owner',expectedZone:'Europe/Oslo',zone:'America/New_York'});
+ assert.equal(trades(db)[0].enter_time,'2026-12-18T08:30:00.000Z');
+ history(db,null,'exclude');
+ save(db,{profile:'owner',accountId:id,file:body.file});
+ assert.deepEqual(trades(db).map((t:any)=>t.enter_time),['2026-12-18T14:30:00.000Z','2026-12-18T14:35:00.000Z']);
 }));

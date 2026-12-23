@@ -6,7 +6,7 @@ const { TAG_COLOR_PRESETS } = require('../../utils/tagConstants');
 const Icons = require('../shared/Icons');
 const { useBrokerConnection, TRADOVATE_BROKERS, BROKER_CONFIGS } = require('../../hooks/useBrokerConnection');
 const AccountManagementPanel = require('../settings/AccountManagementPanel');
-const {TopstepCsvImportEntry,GenericCsvProviderSettings}=require('../settings/CsvSandbox');
+const {TopstepCsvImportEntry,NamedCsvImportEntry,GenericCsvProviderSettings}=require('../settings/CsvSandbox');
 const {FileSpreadsheet}=require('lucide-react');
 const TradeZellaImportPage = require('./TradeZellaImportPage');
 const HistoricalFuturesProviderPanel = require('../settings/HistoricalFuturesProviderPanel');
@@ -73,6 +73,7 @@ const TradovateBrokerSection = ({ hook, expandedBroker, toggleBroker, brokerHead
 
       {expandedBroker === config.key && (
         <div className="px-5 pb-5 border-t border-border pt-4 space-y-4">
+          <NamedCsvImportEntry provider={config.key}/>
           {(
             <>
               {isTradovateGroup && connections.filter(c => c.configured && !c.expired).length >= 2 && (

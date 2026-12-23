@@ -390,3 +390,14 @@ Shared changes outside CSV: saving a trade in the edit form keeps the stored tic
 - RR does not match these accounts with trades synced through the Tradovate API. Do not use both for one account.
 
 Evidence: public descriptions of the column layout and value formats by several independent importers. Tradovate documents the reports but not the columns. Fixtures are synthetic. Verification status: **untested** with a real export.
+
+### Named CSV providers (owner direction, 2026-12-24)
+
+Providers are presented as individual importers even when the format and everything behind them are shared. Apex Trader Funding, Blue Guardian Futures, FundedNext Futures, Lucid Trading, My Funded Futures, Top One Futures, Tradeify and Tradovate each have an **Enable CSV import** checkbox in their own provider tile, and their own row, logo, account tiles and export help under Tools → CSV import. Trades appear under that provider in the account selector. Generic CSV is for brokers RR does not know. This replaces the presentation described in the previous section; its parsing rules are unchanged.
+
+- `client/utils/csvProviders.js` lists providers and report formats. Adding a provider that uses a known report is one line there, plus its settings entry.
+- `csv_generic_accounts.provider_key` (additive, default `generic`) stores the provider. Settings use the existing `csv_provider_settings` table. Turning a provider off pauses only its own folder import and keeps its trades.
+- The import asks for account name, time zone and costs; column mapping never appears. The server requires the provider's exact report format. A recognized file dropped elsewhere asks which enabled provider it is for.
+- Report formats are managed internally and hidden from Saved formats. The time zone can be corrected in the account settings; remove the affected file and import it again to correct its trades.
+- Costs carry over to a new contract month (MESZ6 to MESH7) when all saved months of that market agree, also in automatic import. This applies only to these reports, not to Generic CSV.
+- Alpha Futures is not included: it left Tradovate in July 2026 and no public export format was found for its own platform. NinjaTrader will get its own report format.
