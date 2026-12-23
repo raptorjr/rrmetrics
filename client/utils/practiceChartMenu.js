@@ -2,6 +2,7 @@
 const {replayOrderMenu,snapReplayPrice,validateReplayOrderDraft}=require('./backtestingReplay');
 const {protectedMarketAction}=require('./practiceProtectedControls');
 const {nativeEntryAction,coordinatedNativeDraft,coordinatedNativeRequest}=require('./practiceNormalNativeEntry');
+const {bracketDraftKind}=require('./practiceBracketTrading');
 const {formatMarketPrice}=require('./marketPriceFormat');
 
 const manageableOrder=o=>!!o&&[1,4,5].includes(o.providerType)&&[1,6].includes(o.providerStatus);
@@ -34,6 +35,7 @@ function protectiveMoveAllowed(state,order,price){
 function practiceChartDraftAllowed(state,draft){
  if(!state?.entryReady||!['long','short'].includes(draft.direction)||!['market','limit','stop_market'].includes(draft.type))return false;
  const {position,orders,price,spec,maxQuantity}=state;
+ if(state.bracketMode===true&&(position||draft.type==='market'))return !!bracketDraftKind(state,draft);
  if(coordinatedNativeDraft(state,draft))return true;
  if(state.nativeEntry?.enabled===true)return !!nativeEntryAction(state,draft);
  if(validateReplayOrderDraft(position,draft.direction,draft.quantity,draft.type,draft.price,price,spec,maxQuantity).error)return false;
@@ -65,7 +67,7 @@ function practiceChartMenu(context,read,{nativeAggregate=false}={}){
  if(position&&closeAllowed(opened))items.push({label:'Close position',onSelect:invoke(s=>s.close(position.id),closeAllowed)});
  if(!nativeAggregate&&opened.canBreakeven)items.push({label:'Move to breakeven',onSelect:invoke(s=>s.breakeven(),s=>s.canBreakeven)});
  const name=o=>o.providerType===5?(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' trailing stop · distance '+formatMarketPrice(o.trailDistance,spec.decimals):(o.exitRole==='SL'?'stop-loss':o.exitRole==='TP'?'take-profit':(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' '+(o.providerType===1?'limit':'stop'))+' @ '+formatMarketPrice(o.rawPrice,spec.decimals);
- for(const o of (nativeAggregate?[]:orders.filter(manageableOrder))){
+ for(const o of (nativeAggregate?[]:orders.filter(o=>manageableOrder(o)&&!opened.isHidden?.(o)))){
   if(o.providerType===5&&opened.canEditTrail?.(o))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>s.canEditTrail?.(s.orders.find(row=>row.providerId===o.providerId)))});
   if(editableOrder(o)&&!orders.some(child=>child.parentOrderId===o.providerId))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>editableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
   if(protectiveMoveAllowed(opened,o,clicked))items.push({label:'Move '+(o.exitRole==='SL'?'stop-loss':'take-profit')+' to '+formatMarketPrice(clicked,spec.decimals),onSelect:invoke(s=>s.modify(o.id,clicked,o.rawPrice),s=>protectiveMoveAllowed(s,s.orders.find(row=>row.providerId===o.providerId),clicked))});
