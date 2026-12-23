@@ -920,6 +920,7 @@ CREATE TABLE IF NOT EXISTS csv_generic_accounts (
  format_id TEXT NOT NULL,
  format_version INTEGER NOT NULL CHECK(typeof(format_version)='integer' AND format_version BETWEEN 1 AND 100),
  fixed_values_json TEXT NOT NULL DEFAULT '{}' CHECK(length(fixed_values_json)<=65536 AND json_valid(fixed_values_json) AND json_type(fixed_values_json)='object'),
+ market_rates_json TEXT NOT NULL DEFAULT '{}' CHECK(length(market_rates_json)<=65536 AND json_valid(market_rates_json) AND json_type(market_rates_json)='object'),
  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
  FOREIGN KEY(user_id,format_id,format_version)
    REFERENCES csv_generic_formats(user_id,format_id,version)

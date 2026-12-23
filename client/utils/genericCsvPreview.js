@@ -217,6 +217,36 @@ function mappedValue(row,mapping,key){
  if(m?.mode==='fixed')return String(m.value??'').trim();
  return '';
 }
+// Exact source instruments, not guessed futures roots. Values are positive
+// round-trip charges in the account currency per completed contract/unit.
+const marketRateKeys=mapping=>['fees','commissions'].filter(k=>mapping[k]?.mode==='market');
+function discoverMarkets(table,mapping){
+ return [...new Set(table.rows.map(row=>mappedValue(row,mapping,'instrument')).filter(Boolean))].sort();
+}
+function validateMarketRates(mapping,input){
+ const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+ if(!plain(input)||Object.keys(input).length>500)throw Error('Enter valid market rates (maximum 500 markets).');
+ const keys=marketRateKeys(mapping),entries=[];
+ for(const market of Object.keys(input).sort()){
+  if(!market||market!==market.trim()||market.length>250||/[\x00-\x1f\x7f]/.test(market)||!plain(input[market]))throw Error('Invalid market rate instrument.');
+  const values=input[market];
+  if(Object.keys(values).some(k=>!keys.includes(k)))throw Error('Unexpected market rate component.');
+  const pairs=[];
+  for(const key of keys){
+   if(!Object.hasOwn(values,key))continue;
+   const raw=values[key];
+   if(typeof raw!=='string'||raw.length>100)throw Error('Invalid market rate for '+market+'.');
+   if(!raw.trim())continue;
+   const n=fixedNumberValue(raw);
+   if(n===null||n<0)throw Error('Market rates must be nonnegative for '+market+'.');
+   pairs.push([key,raw.trim().replace(',','.')]);
+  }
+  if(pairs.length)entries.push([market,Object.fromEntries(pairs)]);
+ }
+ const result=Object.fromEntries(entries);
+ if(JSON.stringify(result).length>65536)throw Error('Market rates exceed the storage limit.');
+ return result;
+}
 function requireValue(value,label){if(value==null||value==='')throw Error(label+' is missing.');return value;}
 const near=(a,b)=>Math.abs(a-b)<=Math.max(0.005,Math.max(Math.abs(a),Math.abs(b))*1e-10);
 function previewGeneric(table,mapping,settings,collectTrade){
@@ -235,6 +265,7 @@ function previewGeneric(table,mapping,settings,collectTrade){
   if(m.mode==='calc'&&!def.calculate)throw Error(def.label+': no calculation is available.');
   if(def.required&&!['column','fixed','calc'].includes(m.mode))throw Error(def.label+': choose how to obtain this field.');
  }
+ const rates=validateMarketRates(mapping,settings.marketRates??{});
  const formats=sourceFormats(table,mapping,settings);
  if(formats.number.status==='conflict')throw Error('Mapped numbers use conflicting source formats. Correct the file or mappings before reviewing.');
  if(formats.date.status==='conflict')throw Error('Mapped dates use conflicting day/month and month/day formats. Correct the file or mappings before reviewing.');
@@ -266,6 +297,13 @@ function previewGeneric(table,mapping,settings,collectTrade){
    }
    let gross=numeric('gross'),net=numeric('net');
    const cost=key=>{
+    if(mapping[key]?.mode==='market'){
+     const value=Object.hasOwn(rates,instrument)?rates[instrument][key]:undefined;
+     if(value===undefined)throw Error('Enter a round-trip '+key+' rate for '+instrument+' (zero must be explicit).');
+     const n=fixedNumberValue(value)*quantity;
+     if(!Number.isFinite(n))throw Error('Calculated market costs exceed numeric limits.');
+     return n;
+    }
     const n=numeric(key);
     if(n==null)return null;
     const positive=mapping[key]?.mode==='column'&&formats.costSign==='negative'?-n:n;
@@ -304,4 +342,4 @@ function previewGeneric(table,mapping,settings,collectTrade){
  for(const key of Object.keys(totals))if(errorCount||known[key]!==validCount||!Number.isFinite(totals[key]))totals[key]=null;
  return {account,currency:currency||hints.currency||null,sourceRows:table.rows.length,validCount,errorCount,errors,results,totals,known};
 }
-module.exports={FIELD_DEFS,initialMapping,parseGenericCsv,inspectGenericFile,columnHints,numberValue,fixedNumberValue,dateParser,sourceFormats,previewGeneric};
+module.exports={FIELD_DEFS,initialMapping,parseGenericCsv,inspectGenericFile,columnHints,numberValue,fixedNumberValue,dateParser,sourceFormats,previewGeneric,marketRateKeys,discoverMarkets,validateMarketRates};
