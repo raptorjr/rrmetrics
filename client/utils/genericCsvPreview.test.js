@@ -189,3 +189,25 @@ test('generic CSV parser recognizes delimited structure and excludes dedicated T
  const {trades}=require('../../scripts/fixtures/topstep-csv.cjs');
  assert.throws(()=>parseGenericCsv(trades),/recognized TopstepX/);
 });
+test('generic CSV reads 12-hour times and rejects impossible ones',()=>{
+ const ny=dateParser({zone:'America/New_York',dateFormat:'mdy'});
+ assert.equal(ny('12/18/2026 3:45:00 PM'),'2026-12-18T20:45:00.000Z');
+ assert.equal(ny('12/18/2026, 12:05 am'),'2026-12-18T05:05:00.000Z');
+ assert.equal(ny('12/18/2026 12:05PM'),'2026-12-18T17:05:00.000Z');
+ for(const value of ['12/18/2026 13:05 PM','12/18/2026 0:05 AM','12/18/2026 25:05'])assert.throws(()=>ny(value),/Invalid calendar/);
+ const m=initialMapping(headers),auto={...prefs,decimal:'auto',dateFormat:'auto',costSign:'auto',zone:''};
+ const t=table([{...row,OpenDate:'12/18/2026 3:45:00 PM',CloseDate:'12/18/2026 3:46:00 PM'}]);
+ assert.equal(sourceFormats(t,m,auto).dateFormat,'mdy');
+ assert.equal(sourceFormats(t,m,auto).date.zoneExample,'12/18/2026 3:45:00 PM');
+});
+test('generic CSV reads currency symbols and accounting negatives without guessing malformed amounts',()=>{
+ for(const [value,expected] of [['$1,250.50',1250.5],['-$12.00',-12],['$-12.00',-12],['(12.00)',-12],['($12.00)',-12],['$(12.00)',-12],['\u221212.00',-12],['+3',3],['(0.00)',0]])
+  assert.equal(numberValue(value,'dot'),expected,value);
+ assert.equal(numberValue('1.250,50 €','comma'),1250.5);
+ for(const value of ['(12.00','12.00)','-(12.00)','--1','$1$','$€1','1-2','$','()','1e5','(-1)'])assert.throws(()=>numberValue(value,'dot'),/Invalid number/,value);
+ const m=initialMapping(headers);m.fees=col('Fees');
+ const auto={...prefs,decimal:'auto',dateFormat:'auto',costSign:'auto'};
+ const loss=previewGeneric(table([{...row,'Gross P/L':'($20.00)',Fees:'($1.20)',Commissions:'($0.80)'}]),m,auto);
+ assert.deepEqual(loss.totals,{gross:-20,net:-22,totalCost:2});
+ assert.match(previewGeneric(table([{...row,'Gross P/L':'€20.00'}]),m,auto).errors[0].message,/not in the account currency USD/);
+});

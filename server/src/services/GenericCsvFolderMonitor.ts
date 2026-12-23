@@ -101,19 +101,20 @@ export function ingestGenericBrowserFiles(db:Db,user:string,body:any){
     const table=parseGenericCsv(new TextDecoder('utf-8',{fatal:true}).decode(f.bytes));
     const hints=columnHints(table);
     if(hints.multipleAccounts||hints.account&&hints.account!==detail.sourceAccountName)throw Error('The source account differs from this account. Review before importing.');
-    // Existing ID-less identity includes economics. Changed defaults could
-    // make an overlapping row look new, so require deliberate file review.
-    const usesMarketRates=['fees','commissions'].some(k=>mapping[k]?.mode==='market');
-    if(fixedKeys.length&&(mapping.tradeId?.mode!=='column'||table.rows.some((row:any)=>!String(row[mapping.tradeId.column!]??'').trim()))){
+    // Changed costs are found trade by trade in the preview. A fixed value that
+    // is part of the execution itself still needs deliberate file review.
+    const identityFixed=fixedKeys.some(k=>['instrument','entryTime','exitTime','entryPrice','exitPrice','quantity','direction','tradeId'].includes(k));
+    if(identityFixed&&(mapping.tradeId?.mode!=='column'||table.rows.some((row:any)=>!String(row[mapping.tradeId.column!]??'').trim()))){
      const usedRates=Object.fromEntries(discoverMarkets(table,mapping).filter((market:string)=>Object.hasOwn(detail.marketRates,market)).map((market:string)=>[market,detail.marketRates[market]]));
      const digest=genericMappingDigest(detail.format.definition,detail.fixedValues,detail.currency,usedRates);
-     if(db.prepare('SELECT 1 FROM csv_import_batches WHERE '+where+' AND mapping_sha256<>? LIMIT 1').get(user,id,digest))
-      throw Error((usesMarketRates?'Market rates or mapping values':'Fixed values')+' differ from earlier imports without reliable trade IDs. Review overlap before saving this file.');
+     if(db.prepare('SELECT 1 FROM csv_import_batches WHERE '+where+" AND status='active' AND mapping_sha256<>? LIMIT 1").get(user,id,digest))
+      throw Error('Fixed values differ from earlier imports without reliable trade IDs. Review overlap before saving this file.');
     }
     const request={profile:user,accountId:id,format:{id:detail.format.id,version:detail.format.version},file:{name:f.name,base64:f.base64},fixedValues:detail.fixedValues,marketRates:detail.marketRates};
     const preview=importGenericFile(db,user,request);
     if(preview.revisionOverlapReview)throw Error('The saved format revision differs from earlier import evidence. Review possible overlap before saving this file.');
-    if(preview.marketOverlapReview)throw Error('Market rates differ from earlier imports without reliable trade IDs. Review overlap before saving this file.');
+    if(preview.changedTrades)throw Error(preview.changedTrades+(preview.changedTrades===1?' saved trade has':' saved trades have')+' different source details in this file. Review the changes before saving.');
+    if(preview.identicalTrades)throw Error('This file contains identical rows without trade IDs. Confirm that they are separate trades.');
     importGenericFile(db,user,{...request,token:preview.token},true);
     return true;
    }catch(e:any){

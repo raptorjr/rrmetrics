@@ -1,38 +1,24 @@
-import {createHash,randomUUID} from 'node:crypto';
+import {randomUUID} from 'node:crypto';
 import type {Db} from '../db/connection';
-import {normalizeGenericFile,type CompleteGenericTrade} from './GenericCsvSource';
+import {normalizeGenericFile} from './GenericCsvSource';
+import {loadLedger,journalWriter,adapterVersion,hash,projection,journalId,detailsKey,executionKey,sameProjection,MAX_RECORDS,MAX_BATCHES,MAX_MEMBERSHIPS,MAX_EVIDENCE,type Payload,type JournalRow,type Projection} from './GenericCsvLedger';
+export {journalId} from './GenericCsvLedger';
 import {validateFixedValues,storedFixedValues} from './GenericCsvFixedValues';
 import {genericAvailability} from './CsvImportAvailability';
 import {changeGenericFormat,listGenericFormats} from './GenericCsvFormats';
 
-const provider='generic',format='completed-trade',adapterVersion='generic-completed-v1';
-const MAX_RECORDS=50000,MAX_BATCHES=5000,MAX_MEMBERSHIPS=250000;
+const provider='generic',format='completed-trade';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const sha=(v:string)=>createHash('sha256').update(v).digest('hex');
-const hash=(v:unknown)=>sha(JSON.stringify(v));
 const validId=(v:unknown):v is string=>typeof v==='string'&&uuid.test(v);
 const cleanName=(v:unknown,max:number):v is string=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
-const {validateMarketRates,marketRateKeys,fixedNumberValue}=require('../../../client/utils/genericCsvPreview.js');
+const {validateMarketRates,marketRateKeys}=require('../../../client/utils/genericCsvPreview.js');
 type MarketRates=Record<string,Partial<Record<'fees'|'commissions',string>>>;
 function storedMarketRates(definition:any,json:string):MarketRates{
  try{return validateMarketRates(definition.mapping,JSON.parse(json));}catch{throw Error('Saved market rates are invalid. Review account settings.');}
 }
 export type Account={id:string;user_id:string;name:string;source_account_name:string|null;currency_code:string;format_id:string;format_version:number;fixed_values_json:string;market_rates_json:string};
-type Version={id:string;record_key:string;payload_json:string;payload_sha256:string;protected_pre_provenance:number;active:number};
-type Batch={id:string;format:string;filename:string;status:string;content_sha256:string;byte_count:number;normalized_sha256:string;mapping_sha256:string;adapter_version:string;source_row_count:number};
-export type JournalRow={id:string;ticker:string;enter_time:string;exit_time:string;enter_price:number;exit_price:number;quantity:number;manual_pl:number;gross_pl:number;fees:number;commissions:number;currency_code:string;account:string;tradovate_source:string;broker_connection_id:string|null;projectx_source:string|null;projectx_trade_id:string|null;csv_test_account_id:string|null};
-export type Payload=Omit<CompleteGenericTrade,'row'>;
-export const projection=(id:string,account:Account|{name:string},t:Payload):JournalRow=>({
- id,ticker:t.instrument,enter_time:t.entryTime,exit_time:t.exitTime,enter_price:t.entryPrice,exit_price:t.exitPrice,
- quantity:t.direction==='Short'?-t.quantity:t.quantity,manual_pl:t.net,gross_pl:t.gross,fees:t.fees,commissions:t.commissions,
- currency_code:t.currency,account:account.name,tradovate_source:'generic-csv',broker_connection_id:null,projectx_source:null,projectx_trade_id:null,csv_test_account_id:null
-});
-export const journalId=(accountId:string,key:string)=>'gcsv:'+accountId+':'+sha(key);
-const detailsKey=(t:Payload)=>hash([t.instrument,t.entryTime,t.exitTime,t.entryPrice,t.exitPrice,t.quantity,t.direction,t.gross,t.net,t.fees,t.commissions,t.totalCost,t.currency]);
-export const recordKey=(t:Payload)=>t.tradeId?'id:'+hash(t.tradeId):'details:'+detailsKey(t);
-export const sameProjection=(actual:JournalRow|undefined,expected:JournalRow)=>!!actual&&Object.entries(expected).every(([key,value])=>actual[key as keyof JournalRow]===value);
-const corrupt=()=>Error('Stored Generic CSV evidence or journal differs from its saved import. Review the account before importing. No changes saved.');
+const corrupt=()=>Error('Stored Generic CSV evidence is inconsistent. Review the account before importing. No changes saved.');
 export function readAccount(db:Db,user:string,id:string){
  return db.prepare('SELECT id,user_id,name,source_account_name,currency_code,format_id,format_version,fixed_values_json,market_rates_json FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
 }
@@ -134,6 +120,56 @@ export function changeGenericAccountRevision(db:Db,user:string,id:string,body:an
  }).immediate();
 }
 
+// Everything that determines which execution a row describes. Cost, P/L and
+// note mappings are deliberately absent.
+const identityBasis=(d:any)=>JSON.stringify([['instrument','entryTime','exitTime','entryPrice','exitPrice','quantity','direction','tradeId'].map(key=>d.mapping[key]),
+ d.conventions.decimal,d.conventions.dateFormat,d.conventions.zone]);
+type SourceRecord={sourceRow:number;recordKey:string;payloadJson:string;payloadSha256:string;t:Payload};
+type Resolved=SourceRecord&{key:string;identical:boolean};
+// Exported IDs identify themselves. ID-less rows are paired with saved trades of
+// the same execution: equal values first, then in file order. Rows left over are
+// new trades; ones identical to another trade need confirmation.
+function resolveRecords(ledger:ReturnType<typeof loadLedger>,records:SourceRecord[]):Resolved[]{
+ const currentDetails=new Map<string,boolean>();
+ for(const versionId of ledger.current.values()){const t=ledger.byId.get(versionId)!.t;currentDetails.set(detailsKey(t),!!t.tradeId);}
+ type Slot={key:string;details:string;execution:string;active:boolean};
+ const slots=new Map<string,Slot>();
+ for(const {v,t} of ledger.byId.values())if(!t.tradeId&&!ledger.current.has(v.record_key))slots.set(v.record_key,{key:v.record_key,details:detailsKey(t),execution:executionKey(t),active:false});
+ for(const [key,versionId] of ledger.current){const t=ledger.byId.get(versionId)!.t;if(!t.tradeId)slots.set(key,{key,details:detailsKey(t),execution:executionKey(t),active:true});}
+ const saved=new Map<string,Slot[]>();
+ for(const slot of slots.values()){
+  const list=saved.get(slot.execution)??[];list.push(slot);saved.set(slot.execution,list);
+ }
+ const result=new Map<SourceRecord,Resolved>(),groups=new Map<string,SourceRecord[]>();
+ for(const r of records){
+  const details=detailsKey(r.t),other=currentDetails.get(details);
+  if(other!==undefined&&other!==!!r.t.tradeId&&!(r.t.tradeId&&ledger.current.has(r.recordKey)))
+   throw Error('An ID-less row overlaps an exported ID with identical trade details. Review both exports. No changes saved.');
+  if(r.t.tradeId){result.set(r,{...r,key:r.recordKey,identical:false});continue;}
+  const execution=executionKey(r.t),list=groups.get(execution)??[];list.push(r);groups.set(execution,list);
+ }
+ const taken=new Set(slots.keys());
+ for(const [execution,rows] of groups){
+  const free=saved.get(execution)??[],open=new Set(rows);
+  for(const active of [true,false])for(const exact of [true,false])for(const r of [...open]){
+   const details=detailsKey(r.t),at=free.findIndex(s=>s.active===active&&(!exact||s.details===details));
+   if(at<0)continue;
+   const [slot]=free.splice(at,1);open.delete(r);
+   result.set(r,{...r,key:slot.key,identical:!active&&duplicate(r,rows)});
+  }
+  for(const r of open){
+   let key=r.recordKey;for(let n=2;taken.has(key);n++)key=r.recordKey+'#'+n;
+   taken.add(key);result.set(r,{...r,key,identical:duplicate(r,rows)});
+  }
+ }
+ // Only the additional copies need confirmation, not the first one.
+ function duplicate(r:SourceRecord,rows:SourceRecord[]){
+  const details=detailsKey(r.t);
+  return rows.some(o=>o!==r&&detailsKey(o.t)===details&&o.sourceRow<r.sourceRow);
+ }
+ return records.map(r=>result.get(r)!);
+}
+
 // Preview and apply re-plan from original bytes in the same immediate transaction.
 export function importGenericFile(db:Db,user:string,body:any,apply=false){
  if(!body||body.profile!==user)throw Error('Profile changed. Reload before importing.');
@@ -176,92 +212,62 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
   const source=normalizeGenericFile(body.file,{account:name,currency,definition,fixedValues:defaults??body.fixedValues,marketRates:rates});
   const sourceAccountName=existing?existing.source_account_name??existing.name:source.sourceAccountName??name;
   if(!cleanName(sourceAccountName,250))throw Error('The CSV source account name exceeds the supported length or contains control characters.');
-  const scope=[user,provider,id,format];
-  // Bound data materialized from previously accepted imports before reading it.
-  const stats=db.prepare(`SELECT COUNT(*) AS count,COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) AS bytes
-   FROM csv_source_record_versions WHERE user_id=? AND provider=? AND source_account_key=? AND format=?`).get(...scope) as {count:number;bytes:number};
-  if(stats.count>MAX_RECORDS||stats.bytes>64*1024*1024)throw corrupt();
-  const versions=db.prepare(`SELECT v.id,v.record_key,v.payload_json,v.payload_sha256,v.protected_pre_provenance,
-   EXISTS(SELECT 1 FROM csv_batch_records m JOIN csv_import_batches b ON b.id=m.batch_id
-     WHERE m.source_record_version_id=v.id AND b.status='active') AS active
-   FROM csv_source_record_versions v WHERE user_id=? AND provider=? AND source_account_key=? AND format=? ORDER BY v.record_key,v.id`).all(...scope) as Version[];
-  const batches=db.prepare(`SELECT id,format,filename,status,content_sha256,byte_count,normalized_sha256,mapping_sha256,adapter_version,source_row_count
-   FROM csv_import_batches WHERE user_id=? AND provider=? AND source_account_key=? ORDER BY id LIMIT ?`).all(user,provider,id,MAX_BATCHES+1) as Batch[];
-  if(batches.length>MAX_BATCHES||batches.some(b=>b.format!==format))throw corrupt();
-  const count=db.prepare('SELECT COUNT(*) FROM csv_batch_records WHERE user_id=? AND provider=? AND source_account_key=?').pluck().get(user,provider,id) as number;
-  if(count>MAX_MEMBERSHIPS)throw corrupt();
-  if(!existing&&(versions.length||batches.length||count))throw corrupt();
-  const batch=batches.find(b=>b.content_sha256===source.contentSha256);
-  if(batch){
-   if(batch.status!=='active')throw Error('This file was excluded. Use explicit file restoration instead.');
-   const members=db.prepare(`SELECT m.source_row,v.payload_sha256 FROM csv_batch_records m
-     JOIN csv_source_record_versions v ON v.id=m.source_record_version_id WHERE m.batch_id=? ORDER BY m.source_row`).all(batch.id) as {source_row:number;payload_sha256:string}[];
-   if(batch.format!==format||batch.byte_count!==source.byteCount||batch.normalized_sha256!==source.normalizedSha256||
-      batch.mapping_sha256!==source.mappingSha256||batch.adapter_version!==adapterVersion||batch.source_row_count!==source.sourceRows||
-      hash(members.map(m=>[m.source_row,m.payload_sha256]))!==source.normalizedSha256)throw corrupt();
-  }else if(batches.length>=MAX_BATCHES||count+source.sourceRows>MAX_MEMBERSHIPS)throw Error('Account file history limit reached. Nothing saved.');
-  const journalRows=db.prepare(`SELECT id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions,
-   currency_code,account,tradovate_source,broker_connection_id,projectx_source,projectx_trade_id,csv_test_account_id FROM trades
-   WHERE user_id=? AND id LIKE ? ORDER BY id LIMIT ?`).all(user,'gcsv:'+id+':%',MAX_RECORDS+1) as JournalRow[];
-  const journal=new Map(journalRows.map(row=>[row.id,row]));
-  if(journal.size>MAX_RECORDS)throw corrupt();
-  const byKey=new Map<string,Version>(),byDetails=new Map<string,{hasIdless:boolean;hasId:boolean}>();
-  function checkDetails(t:Payload){
-   const k=detailsKey(t),prior=byDetails.get(k);
-   if(prior&&(t.tradeId?prior.hasIdless:prior.hasId))
-    throw Error('An ID-less row overlaps an exported ID with identical trade details. Review both exports. No changes saved.');
-   byDetails.set(k,{hasIdless:(prior?.hasIdless??false)||!t.tradeId,hasId:(prior?.hasId??false)||!!t.tradeId});
+  const scope=[user,provider,id,format],target={id,name,currency_code:currency};
+  const ledger=loadLedger(db,user,target);
+  if(!existing&&(ledger.versions.length||ledger.batches.length||ledger.rows.length))throw corrupt();
+  const same=ledger.batches.find(b=>b.content_sha256===source.contentSha256);
+  let batch:typeof same,replaced:typeof same;
+  if(same){
+   const unchanged=same.normalized_sha256===source.normalizedSha256;
+   if(same.status==='active'){
+    if(!unchanged)throw Error('This file is already imported with a different mapping or different costs. To import it again with the current settings, first remove it under Saved CSV files in the account settings. No changes saved.');
+    batch=same;
+   }else if(unchanged)throw Error('This file was excluded. Use explicit file restoration instead.');
+   // Same bytes, corrected interpretation: replace the removed evidence.
+   else replaced=same;
   }
-  const supported=new Set<string>();
-  for(const v of versions){
-   const t=JSON.parse(v.payload_json) as Payload;
-   if(v.protected_pre_provenance||sha(v.payload_json)!==v.payload_sha256||recordKey(t)!==v.record_key||t.currency!==currency||byKey.has(v.record_key))throw corrupt();
-   byKey.set(v.record_key,v);checkDetails(t);
-   if(v.active){
-    const jid=journalId(id,v.record_key);supported.add(jid);
-    if(!sameProjection(journal.get(jid),projection(jid,{name},t)))throw corrupt();
-   }
-  }
-  if(journalRows.some(row=>!supported.has(row.id)))throw corrupt();
-  const distinct=new Map<string,typeof source.records[number]>();
-  for(const r of source.records){
-   const prior=byKey.get(r.recordKey);
-   if(prior&&prior.payload_sha256!==r.payloadSha256)throw Error('A previously imported trade identity has different source details. Review the conflicting export. No changes saved.');
-   if(!prior)checkDetails(JSON.parse(r.payloadJson));
-   distinct.set(r.recordKey,r);
-  }
-  if(stats.count+[...distinct.keys()].filter(k=>!byKey.has(k)).length>MAX_RECORDS||
-     stats.bytes+[...distinct.values()].filter(r=>!byKey.has(r.recordKey)).reduce((n,r)=>n+Buffer.byteLength(r.payloadJson),0)>64*1024*1024)
+  if(!batch&&(ledger.batches.length>=MAX_BATCHES||ledger.members.length+source.sourceRows>MAX_MEMBERSHIPS))throw Error('Account file history limit reached. Nothing saved.');
+  const incoming=resolveRecords(ledger,source.records.map(r=>({...r,t:JSON.parse(r.payloadJson) as Payload})));
+  const distinct=new Map(incoming.map(r=>[r.key,r]));
+  const known=new Map(ledger.versions.map(v=>[v.record_key+' '+v.payload_sha256,v.id]));
+  const added=[...new Map(incoming.map(r=>[r.key+' '+r.payloadSha256,r]))].filter(([k])=>!known.has(k)).map(([,r])=>r);
+  if(ledger.stats.count+added.length>MAX_RECORDS||
+     ledger.stats.bytes+added.reduce((n,r)=>n+Buffer.byteLength(r.payloadJson),0)>MAX_EVIDENCE)
    throw Error('Account normalized evidence limit reached. Nothing saved.');
-  const newTrades=[...distinct.values()].filter(r=>!byKey.get(r.recordKey)?.active);
-  // Rate changes can change ID-less fallback identities. Do not infer a new
-  // identity from changed economics during automatic import. Unrelated new
-  // markets do not invalidate earlier market evidence.
-  const rateKeys=marketRateKeys(definition.mapping) as ('fees'|'commissions')[];
-  const idlessMarkets=new Set(source.records.filter(r=>r.recordKey.startsWith('details:')).map(r=>(JSON.parse(r.payloadJson) as Payload).instrument));
-  const marketOverlapReview=rateKeys.length>0&&versions.some(v=>{
-   const prior=JSON.parse(v.payload_json) as Payload;
-   return idlessMarkets.has(prior.instrument)&&rateKeys.some(key=>{
-    const expected=fixedNumberValue(rates[prior.instrument][key])*prior.quantity;
-    return expected!==prior[key];
-   });
-  });
-  // When a format definition has changed, historical mapping evidence may no
-  // longer describe the same identity. Stable, unchanged exported IDs remain
-  // subject to the existing conflict checks; otherwise require human review.
-  const oldDefinitions=existing&&existing.format_version>1&&batches.some(b=>b.mapping_sha256!==source.mappingSha256)?
+  const newTrades=[...distinct.values()].filter(r=>!ledger.current.has(r.key));
+  const identicalTrades=newTrades.filter(r=>r.identical).length;
+  // A later export with other values for a saved trade needs a decision. An
+  // owner-deleted trade stays deleted; an edit is kept unless its source changed.
+  const changes:{t:Payload;row:JournalRow;next:Projection;edited:boolean}[]=[];
+  let deletedTrades=0;
+  if(!batch)for(const r of distinct.values()){
+   const currentId=ledger.current.get(r.key);
+   if(!currentId)continue;
+   const jid=journalId(id,r.key),row=ledger.journal.get(jid),before=ledger.byId.get(currentId)!.t,next=projection(jid,target,r.t);
+   if(!row)deletedTrades++;
+   else if(!sameProjection(row,next)&&detailsKey(before)!==detailsKey(r.t))
+    changes.push({t:r.t,row,next,edited:!sameProjection(row,projection(jid,target,before))});
+  }
+  // Cost-only mapping changes are found trade by trade above. If the fields that
+  // identify an execution changed, ID-less overlap cannot be recognized.
+  const oldDefinitions=!batch&&existing&&existing.format_version>1&&ledger.batches.some(b=>b.status==='active'&&b.mapping_sha256!==source.mappingSha256)?
    (db.prepare('SELECT definition_json FROM csv_generic_formats WHERE user_id=? AND format_id=? AND version<?').pluck().all(user,existing.format_id,existing.format_version) as string[]).map(json=>validateDefinition(JSON.parse(json))):[];
-  const changedDefinitions=oldDefinitions.filter(d=>JSON.stringify(d)!==JSON.stringify(definition));
+  const changedDefinitions=oldDefinitions.filter(d=>identityBasis(d)!==identityBasis(definition));
   const revisionOverlapReview=changedDefinitions.length>0&&(
-   source.records.some(r=>r.recordKey.startsWith('details:'))||versions.some(v=>v.record_key.startsWith('details:'))||
+   source.records.some(r=>r.recordKey.startsWith('details:'))||[...ledger.current.keys()].some(key=>key.startsWith('details:'))||
    changedDefinitions.some(d=>JSON.stringify(d.mapping.tradeId)!==JSON.stringify(definition.mapping.tradeId)));
   const token=hash([user,id,name,currency,formatId,formatVersion,newFormatName,definition,source.filename,source.contentSha256,source.mappingSha256,
-    source.normalizedSha256,sourceAccountName,remember,existing?.fixed_values_json??null,rememberRates,rates,existing?.market_rates_json??null,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256,v.active]),count,journalRows]);
+    source.normalizedSha256,sourceAccountName,remember,existing?.fixed_values_json??null,rememberRates,rates,existing?.market_rates_json??null,ledger.fingerprint]);
+  const values=(p:Projection)=>({entryPrice:p.enter_price,exitPrice:p.exit_price,quantity:p.quantity,gross:p.gross_pl,net:p.manual_pl,fees:p.fees,commissions:p.commissions});
   const summary={profile:user,account:{id,name,currency,sourceAccountName},newAccount:!existing,fileStatus:batch?'already-saved':'new',
    sourceRows:source.sourceRows,distinctTrades:distinct.size,newTrades:newTrades.length,alreadySaved:distinct.size-newTrades.length,
-   token,marketOverlapReview,revisionOverlapReview,results:[...distinct.values()].slice(0,10).map(r=>({row:r.sourceRow,...JSON.parse(r.payloadJson)}))};
+   changedTrades:changes.length,editedChanges:changes.filter(c=>c.edited).length,identicalTrades,deletedTrades,replacesRemovedFile:!!replaced,
+   changes:changes.slice(0,50).map(c=>({instrument:c.t.instrument,entryTime:c.t.entryTime,edited:c.edited,before:values(c.row),after:values(c.next)})),
+   token,revisionOverlapReview,results:[...distinct.values()].slice(0,10).map(r=>({row:r.sourceRow,...r.t}))};
   if(!apply)return summary;
   if(body.token!==token)throw Error('Preview changed. Review the latest import before saving.');
+  if(changes.length&&!['update','keep'].includes(body.changedTrades))throw Error('Choose whether to update or keep the trades with different source details.');
+  if(identicalTrades&&body.confirmIdentical!==true)throw Error('Confirm that the identical rows are separate trades.');
   const saveDefaults=()=>{
    if(defaults)db.prepare('UPDATE csv_generic_accounts SET fixed_values_json=? WHERE user_id=? AND id=?').run(JSON.stringify(defaults),user,id);
    if(rememberRates)db.prepare('UPDATE csv_generic_accounts SET market_rates_json=? WHERE user_id=? AND id=?').run(JSON.stringify(rates),user,id);
@@ -276,27 +282,32 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
     .run(id,user,name,sourceAccountName,currency,formatId,formatVersion);
   }
   saveDefaults();
+  if(replaced&&db.prepare("DELETE FROM csv_import_batches WHERE id=? AND user_id=? AND status='excluded'").run(replaced.id,user).changes!==1)throw corrupt();
+  // Import order decides which version applies, so it never runs backwards.
+  const last=ledger.batches.at(-1)?.imported_at,importedAt=new Date(Math.max(Date.now(),last?Date.parse(last)+1:0)).toISOString();
   const batchId=randomUUID();
   db.prepare(`INSERT INTO csv_import_batches(id,user_id,provider,source_account_key,format,filename,content_sha256,byte_count,
-   normalized_sha256,adapter_version,mapping_sha256,source_row_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-   .run(batchId,...scope,source.filename,source.contentSha256,source.byteCount,source.normalizedSha256,adapterVersion,source.mappingSha256,source.sourceRows);
+   normalized_sha256,adapter_version,mapping_sha256,source_row_count,imported_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+   .run(batchId,...scope,source.filename,source.contentSha256,source.byteCount,source.normalizedSha256,adapterVersion,source.mappingSha256,source.sourceRows,importedAt);
   const insertVersion=db.prepare(`INSERT INTO csv_source_record_versions(id,user_id,provider,source_account_key,format,record_key,payload_sha256,payload_json)
    VALUES(?,?,?,?,?,?,?,?)`);
   const member=db.prepare('INSERT INTO csv_batch_records(batch_id,source_record_version_id,user_id,provider,source_account_key,format,source_row) VALUES(?,?,?,?,?,?,?)');
-  const ids=new Map([...byKey].map(([key,v])=>[key,v.id]));
-  for(const r of source.records){
-   let versionId=ids.get(r.recordKey);
+  for(const r of incoming){
+   const lookup=r.key+' '+r.payloadSha256;
+   let versionId=known.get(lookup);
    if(!versionId){
-    versionId=randomUUID();insertVersion.run(versionId,...scope,r.recordKey,r.payloadSha256,r.payloadJson);ids.set(r.recordKey,versionId);
+    versionId=randomUUID();insertVersion.run(versionId,...scope,r.key,r.payloadSha256,r.payloadJson);known.set(lookup,versionId);
    }
    member.run(batchId,versionId,...scope,r.sourceRow);
   }
-  const insertTrade=db.prepare(`INSERT INTO trades(id,user_id,ticker,enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,
-   fees,commissions,currency_code,account,tradovate_source,comments) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-  for(const r of newTrades){
-   const t=JSON.parse(r.payloadJson) as Payload,p=projection(journalId(id,r.recordKey),{name},t);
-   insertTrade.run(p.id,user,p.ticker,p.enter_time,p.exit_time,p.enter_price,p.exit_price,p.quantity,p.manual_pl,p.gross_pl,
-    p.fees,p.commissions,p.currency_code,p.account,p.tradovate_source,t.notes??'');
+  if(replaced)db.prepare(`DELETE FROM csv_source_record_versions WHERE user_id=? AND provider=? AND source_account_key=? AND format=?
+   AND NOT EXISTS(SELECT 1 FROM csv_batch_records m WHERE m.source_record_version_id=csv_source_record_versions.id)`).run(...scope);
+  const write=journalWriter(db,user);
+  for(const r of newTrades)write.insert(projection(journalId(id,r.key),target,r.t),r.t.notes);
+  if(body.changedTrades==='update')for(const c of changes)write.update(c.next);
+  for(const r of distinct.values()){
+   const row=ledger.journal.get(journalId(id,r.key)),currentId=ledger.current.get(r.key);
+   if(row&&currentId)write.refreshNote(row,ledger.byId.get(currentId)!.t.notes,r.t.notes);
   }
   db.prepare("DELETE FROM csv_folder_pending_files WHERE user_id=? AND provider='generic' AND source_account_key=? AND content_sha256=?").run(user,id,source.contentSha256);
   return {...summary,saved:true,batchId};

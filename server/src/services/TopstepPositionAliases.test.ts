@@ -8,6 +8,7 @@ import {hasCsvBinding} from './TopstepJournal';
 import {reconcileProjectXHistory,clearProjectXImport} from './ProjectXSync';
 import {readTopstepPositionAliases} from './TopstepPositionAliases';
 import type {ProjectXTradeLeg} from './ProjectXReconstruction';
+import {deleteTrade,bulkDeleteTrades} from '../db/trades';
 
 const {account,trades}=require('../../../scripts/fixtures/topstep-csv.cjs');
 const connection='fixture-connection',contractId='CON.F.US.MGC.H25',positionKey='px:44:'+contractId+':1';
@@ -208,4 +209,30 @@ test('alias lookup is scoped and prevents raw-history clear even without the jou
  const before=db.serialize();
  assert.throws(()=>clearProjectXImport(db,'owner',connection),/linked Topstep CSV history/);
  assert.deepEqual(db.serialize(),before);
+}));
+
+test('deleting a CSV-first linked trade works, spares unrelated aliases, and never breaks a later sync or import',()=>withDb(db=>{
+ const id=csvFirst(db);
+ sync(db);
+ assert.equal(count(db,'csv_projectx_position_aliases'),1);
+ void bulkDeleteTrades(db,'other',[id]);
+ assert.equal(count(db,'trades'),1);assert.equal(count(db,'csv_projectx_position_aliases'),1);
+ void deleteTrade(db,'owner',id);
+ assert.equal(count(db,'trades'),0);assert.equal(count(db,'csv_projectx_position_aliases'),0);
+ // Like any other API trade, a full sync restores the position, once.
+ sync(db);
+ assert.deepEqual(all(db,'SELECT id FROM trades').map(t=>t.id),[apiId]);
+ sync(db);sync(db,later,true);
+ assert.equal(count(db,'trades'),2);
+ save(db);
+ assert.equal(count(db,'trades'),2);
+ assert.deepEqual(db.pragma('foreign_key_check'),[]);
+}));
+
+test('deleting an unlinked CSV trade before its first API match does not block the sync',()=>withDb(db=>{
+ const id=csvFirst(db);
+ void deleteTrade(db,'owner',id);
+ sync(db);
+ assert.deepEqual(all(db,'SELECT id FROM trades').map(t=>t.id),[apiId]);
+ assert.equal(count(db,'csv_projectx_position_aliases'),0);
 }));

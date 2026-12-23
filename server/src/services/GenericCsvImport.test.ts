@@ -61,16 +61,20 @@ test('generic import transaction creates format, stable account, original file m
   assert.equal(overlap.newTrades,1);assert.equal(overlap.alreadySaved,1);
   assert.equal(count(db,'trades'),2);assert.equal(count(db,'csv_batch_records'),3);
   assert.equal(db.prepare('SELECT comments FROM trades WHERE id=?').pluck().get(t.id),'Owner annotation');
-  assert.throws(()=>importGenericFile(db,'owner',scoped([row('one','7','2','1')])),/different source details/);
+  const changed=scoped([row('one','7','2','1')]),changePlan=importGenericFile(db,'owner',changed);
+  assert.equal(changePlan.changedTrades,1);
+  assert.throws(()=>importGenericFile(db,'owner',{...changed,token:changePlan.token},true),/different source details/);
   assert.throws(()=>importGenericFile(db,'owner',scoped([row('')])),/ID-less row overlaps/);
   assert.throws(()=>importGenericFile(db,'other',{...scoped([row('one')]),profile:'other'}),/Select an existing/);
   // A second generic account with the same name is isolated by UUID.
   const second=apply(db,{...initial,newAccount:{...initial.newAccount,id:otherId}});
   assert.equal(second.newTrades,1);assert.equal(count(db,'csv_generic_formats'),1);assert.equal(count(db,'trades'),3);
   assert.equal(count(db,'topstep_csv_journals'),0);assert.deepEqual(db.pragma('foreign_key_check'),[]);
+  // An owner edit never locks the account and is never overwritten silently.
   db.prepare("UPDATE trades SET enter_price=99 WHERE id=?").run(t.id);
-  assert.throws(()=>importGenericFile(db,'owner',scoped([row('three')])),/journal differs/);
-  assert.equal(count(db,'trades'),3);
+  assert.equal(apply(db,scoped([row('one'),row('three')])).newTrades,1);
+  assert.equal(db.prepare('SELECT enter_price FROM trades WHERE id=?').pluck().get(t.id),99);
+  assert.equal(count(db,'trades'),4);
  }finally{db.close();}
 });
 test('a failed journal insert rolls back new account, new format, source records and membership',()=>{
@@ -213,7 +217,7 @@ test('changed saved fixed values with ID-less history are never automatically ap
   const watch={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
   setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
   const result=ingestGenericBrowserFiles(db,'owner',{...watch,files:[file([row('one','7','1','2')],'overlap.csv')]});
-  assert.equal(result.imported,false);assert.match(result.watches[0].pending[0].message??'',/Fixed values differ/);
+  assert.equal(result.imported,false);assert.match(result.watches[0].pending[0].message??'',/different source details/);
   assert.equal(count(db,'trades'),1);
  }finally{db.close();}
 });
@@ -251,9 +255,9 @@ test('market rates save atomically by account, support automatic imports and que
   const changed={...request.marketRates,MGC:{fees:'0.5',commissions:'0.75'}};
   saveGenericMarketRates(db,'owner',id,{...request,expectedMarketRates:request.marketRates,marketRates:changed});
   const overlap=file([row('','8.75','','')],'overlap.csv');
-  assert.equal(importGenericFile(db,'owner',{profile:'owner',accountId:id,file:overlap}).marketOverlapReview,true);
+  assert.equal(importGenericFile(db,'owner',{profile:'owner',accountId:id,file:overlap}).changedTrades,1);
   assert.equal(ingestGenericBrowserFiles(db,'owner',{...watch,files:[overlap]}).imported,false);
-  assert.ok(listGenericFolderWatches(db,'owner').watches[0].pending.some(p=>/Market rates differ/.test(p.message??'')));
+  assert.ok(listGenericFolderWatches(db,'owner').watches[0].pending.some(p=>/different source details/.test(p.message??'')));
   assert.deepEqual(db.prepare("SELECT fees,commissions,manual_pl FROM trades WHERE id LIKE ? AND ticker='MGC'").get('gcsv:'+id+':%'),before);
   assert.equal(ingestGenericBrowserFiles(db,'owner',{...watch,files:[file([row('new-id','8.75','','')],'known-id.csv')]}).imported,true);
   assert.equal(count(db,'trades'),4);
@@ -296,10 +300,11 @@ test('reviewed format revision adoption preserves old evidence, compatible setti
   assert.throws(()=>importGenericFile(db,'owner',{profile:'owner',accountId:id,format:{id:fmt,version:1},file:first.file}),/pinned format/);
   const pending=file([row('','8','','1')],'revision-overlap.csv');
   const preview=importGenericFile(db,'owner',{profile:'owner',accountId:id,file:pending});
-  assert.equal(preview.revisionOverlapReview,true);
+  // Only a cost mapping changed, so the same execution is still recognized.
+  assert.equal(preview.revisionOverlapReview,false);assert.equal(preview.alreadySaved,1);assert.equal(preview.changedTrades,0);
   setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
   const queued=ingestGenericBrowserFiles(db,'owner',{...watch,files:[pending]});
-  assert.equal(queued.imported,false);assert.match(queued.watches[0].pending[0].message??'',/format revision differs/);
+  assert.equal(queued.imported,true);
   assert.equal(count(db,'trades'),2);
   // File restore still uses original evidence, never the updated mapping.
   const batchId=(saved as any).batchId;

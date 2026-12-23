@@ -183,7 +183,7 @@ trade.post('/api/updateTrade', requiresLogin, async (c) => {
       enterPrice: hasPricesU ? body.enterPrice : 0,
       exitPrice: hasPricesU ? body.exitPrice : 0,
       quantity: body.quantity,
-      manualPL: body.manualPL || null,
+      manualPL: hasPLU ? Number(body.manualPL) : null,
       screenshot: body.screenshot || null,
       comments: body.comments || '',
       isEval: body.isEval || false,

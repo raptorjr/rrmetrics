@@ -268,7 +268,7 @@ function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevi
    </div>)}</div>}
    {plan&&<section className="rounded-lg border border-border p-3 space-y-2" aria-label="File action preview">
     <p className="font-semibold break-all">{plan.action==='exclude'?'Remove':'Restore'} {plan.filename}?</p>
-    <p>{plan.removedTrades} trades removed · {plan.restoredTrades} restored · {plan.retainedTrades} retained</p>
+    <p>{plan.removedTrades} trades removed · {plan.restoredTrades} restored{plan.updatedTrades>0&&' · '+plan.updatedTrades+' changed to values from another file'} · {plan.retainedTrades} retained</p>
     <p className="text-xs text-text-secondary">Your original CSV file will remain untouched.</p>
     <div className="flex justify-end gap-2"><button className={button} type="button" disabled={busy} onClick={()=>setPlan(null)}>Cancel action</button><button className={primary} type="button" disabled={busy} onClick={()=>void change(plan.batch,plan.action,true)}>{plan.action==='exclude'?'Confirm removal':'Confirm restore'}</button></div>
    </section>}

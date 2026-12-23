@@ -67,7 +67,7 @@ async function run() {
         otherFiles:{'background-trades.csv':trades,'wrong.csv':orders(opening,partial,closing)}});
     const origin = 'http://localhost:41735';
     let acknowledged=false, savedSettings=null, writes=0,historyWrites=0,historyPreviews=0,importEnabled=null,settingWrites=0,failSetting=false;
-    let genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[],genericAccounts=[],genericBatches=[],genericWrites=0,genericHistoryWrites=0,genericWatches=[],genericUploads=0,revisionWrites=0,manageWrites=0,rateWrites=0;
+    let genericDecisions=false,genericEnabled=false,genericSettingWrites=0,topstepReads=0,folderReads=0,formatWrites=0,savedFormats=[],genericAccounts=[],genericBatches=[],genericWrites=0,genericHistoryWrites=0,genericWatches=[],genericUploads=0,revisionWrites=0,manageWrites=0,rateWrites=0;
     let ordinaryPreviews=0,staleCreate=false,apiCostsComplete=false,remainingMarket=false,failSupplementPreview=false,lastPreview=null;
     let staleApply=false,blockPreview=false,historyCostsNeeded=false,quietAllSaved=false,historyReads=0,failHistoryRead=false,extraHistory=[],remoteLatest=null;
     const otherAccount='Other saved fixture account';
@@ -169,6 +169,12 @@ async function run() {
           assert.equal(Buffer.from(body.file.base64,'base64').toString(),genericFile.buffer.toString());
           const prior=genericBatches.find(b=>b.accountId===account.id);
           const result={profile:'fixture',account:{id:account.id,name:account.name,currency:account.currency},sourceRows:1,distinctTrades:1,newTrades:prior?0:1,alreadySaved:prior?1:0,fileStatus:prior?'already-saved':'new',token:'fixture-import-token',results:[{row:2,instrument:'MES',entryTime:'2026-01-02T23:58:00Z',exitTime:'2026-01-03T00:02:00Z',gross:20,net:18,fees:1.2,commissions:0.8}]};
+          if(genericDecisions){
+            const before={entryPrice:100,exitPrice:102,quantity:2,gross:20,net:18,fees:1.2,commissions:0.8};
+            Object.assign(result,{fileStatus:'new',changedTrades:1,editedChanges:1,identicalTrades:1,deletedTrades:1,replacesRemovedFile:true,
+              changes:[{instrument:'MES',entryTime:'2026-01-02T23:58:00Z',edited:true,before,after:{...before,net:17.5,commissions:1.3}}]});
+            if(pathname.endsWith('/import')){assert.equal(body.changedTrades,'update');assert.equal(body.confirmIdentical,true);}
+          }
           if(pathname.endsWith('/import')){
             assert.equal(body.token,result.token);genericWrites++;
             if(!prior){
@@ -1653,6 +1659,28 @@ async function run() {
     await savedWizard.getByRole('button',{name:'Import to journal',exact:true}).click();
     await savedWizard.waitFor({state:'hidden'});
     assert.equal(genericWrites,2);assert.equal(genericBatches.length,1);
+    // Changed and identical trades each need an explicit choice before import.
+    genericDecisions=true;
+    await savedTile.locator('input[type=file]').setInputFiles(genericFile);
+    await savedWizard.getByText(/Saved format:/).waitFor();
+    await savedWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    await savedWizard.getByLabel('Commissions fixed value',{exact:true}).fill('0.8');
+    await savedWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await savedWizard.getByRole('button',{name:'Review journal import',exact:true}).click();
+    await savedWizard.getByRole('list',{name:'Changed trades'}).getByText(/Commissions: 0.8 → 1.3/).waitFor();
+    await savedWizard.getByText(/edited in the journal/).waitFor();
+    await savedWizard.getByText(/1 trade you deleted in the journal will stay deleted/).waitFor();
+    const decide=savedWizard.getByRole('button',{name:'Import to journal',exact:true});
+    assert.equal(await decide.isEnabled(),false);
+    await savedWizard.getByRole('radio',{name:/Update them to the values in this file/}).check();
+    assert.equal(await decide.isEnabled(),false);
+    await savedWizard.getByRole('checkbox',{name:/Import them as separate trades/}).check();
+    const decisionBounds=await savedWizard.boundingBox();
+    assert.ok(decisionBounds&&decisionBounds.x>=0&&decisionBounds.x+decisionBounds.width<=page.viewportSize().width,'Import decisions fit the viewport');
+    if(process.env.RR_CSV_SHOT)await page.screenshot({path:process.env.RR_CSV_SHOT});
+    await decide.click();
+    await savedWizard.waitFor({state:'hidden'});
+    genericDecisions=false;assert.equal(genericWrites,3);
     await savedTile.getByRole('button',{name:'Settings for Generic Demo'}).click();
     const genericHistory=page.getByRole('dialog',{name:'Generic CSV account · Generic Demo'});
     await genericHistory.getByRole('button',{name:'Remove',exact:true}).click();
@@ -1778,7 +1806,7 @@ async function run() {
     await savedTile.waitFor({state:'detached'});
     assert.equal(manageWrites,2);
     assert.equal(genericAccounts.length,0);assert.equal(genericBatches.length,0);assert.equal(genericWatches.length,0);
-    assert.equal(savedFormats.length,1);assert.equal(genericWrites,2);
+    assert.equal(savedFormats.length,1);assert.equal(genericWrites,3);
     await providerSettings.click();
     await genericCheckbox.click();
     await menuItem.waitFor({state:'detached'});

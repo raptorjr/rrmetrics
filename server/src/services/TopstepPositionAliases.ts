@@ -52,7 +52,9 @@ export function matchedTopstepJournalIdentity(db:Db,user:string,connection:strin
   if(alias.accountId!==accountId||oldId&&oldId!==alias.journalTradeId)throw Error(conflict);
   return {id:alias.journalTradeId,create:null};
  }
- const id=oldId??apiId;
+ // The owner deleted the CSV-first journal row. Nothing is left to preserve,
+ // so the position continues under its ordinary API identity.
+ const id=oldId&&(oldId===apiId||trade(db,oldId))?oldId:apiId;
  if(id===apiId)return {id,create:null};
  // A newly recorded alias must target the already-retained CSV-first row,
  // either previously unbound or carrying this account's synthetic/exact API id.

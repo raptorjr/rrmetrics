@@ -1,5 +1,7 @@
 ## CSV import — TopstepX file provenance and account workspace
 
+- Generic CSV review fixes (2026-12-23, no schema change): journal edits and deletions no longer lock an account; a removed file can be imported again with a corrected mapping; broker corrections show current and new values with an Update or Keep choice; identical ID-less fills can be confirmed; automatic import continues after a rate change; AM/PM times, currency symbols and accounting negatives are read. Adding a note to an imported trade no longer alters its times, ticker or zero P/L. CSV-first linked Topstep trades can be deleted. See [csv-import.md](csv-import.md).
+
 - Generic CSV account gear now supports previewed renaming and protected permanent removal. An approved additive nullable source-account name preserves broker matching independently of the RR display name; row IDs, history and annotations survive renaming. Removal verifies all source evidence and blocks annotated or independently supported trades, revokes monitoring and deletes only the confirmed account scope. See `docs/csv-import.md`.
 
 - Generic CSV account gear can preview and adopt the latest active revision of its existing saved format. Compatible defaults, stable identity, previous journal trades and batch evidence are retained; incompatible defaults are cleared, changed mapping pauses automatic monitoring, and potentially ambiguous revision overlap requires manual review. No schema migration or other provider changes. See `docs/csv-import.md`.
