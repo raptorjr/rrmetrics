@@ -208,7 +208,7 @@ ORDER-08 attempt 1 (2026-12-21, release 23af92a): step 1 passed (two-contract ma
 
 ## ORDER-11 — Independent TP/SL orders beside Position Brackets (discovery, 2026-12-23)
 
-Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 passed for Buy on 2026-12-23 (release b9644cd); test 6 passed for Buy (release a641b53) and Sell (release 6801df4) on 2026-12-23; test 7 has no provider answer yet. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
+Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 passed for Buy on 2026-12-23 (release b9644cd); test 6 passed for Buy (release a641b53) and Sell (release 6801df4) on 2026-12-23; test 7 for Buy (release 2357882) on 2026-12-23. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
 
 Setup: Practice, MGC, flat. TopstepX in Position Brackets mode with the automatic bracket on and Risk well beyond the 100-tick test orders (suggested $500). Developer tools → Independent order tests. Entry side is selectable. RR must stay in the foreground; leaving it stops the test and closes everything.
 
@@ -247,3 +247,7 @@ Result, test 6 (Risk and Profit $500):
 Result, test 6 Sell, complete (release 6801df4): same as Buy. The separate TP filled 4.6 seconds after TopstepX answered; RR waited 0 ms for a price and got its answer in 0.2 seconds, so the delay was in the fill, not in RR.
 
 Result, test 7 first attempt (release 6801df4, Buy): no answer. The market did not fall 8 ticks within 90 seconds in round 1; the owner stopped round 2. Close all reached flat. The owner saw orders disappear from the chart while unrealized P/L stayed, with TopstepX flat. The test read the account about 85 times a minute (two requests each), which most likely delayed RR's own account updates (inferred from the code, not measured). Test 7 now reads every 2 seconds, uses 4 and 5 ticks and follows the market.
+
+Result, test 7 (release 2357882, Buy): 3 of 3 rounds closed cleanly with no reverse position and no leftover inner SL. The position went from 6 to flat between two reads about 2 seconds apart, so the exact order of the fills is unknown. This does not cover a price gap. Design: DYNAMIC-OCO-POSITION-BRACKETS.md.
+
+8. **How far the native SL and TP can move:** 1 contract; move both to 1,000, 2,500, 5,000, 10,000 and 20,000 ticks, each side until its first refusal; add 1; move both back to 150 and 200; close. Decides how "no SL" and "no TP" work in the new Dynamic OCO. Fixture-tested only.

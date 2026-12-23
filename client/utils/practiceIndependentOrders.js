@@ -17,6 +17,8 @@ const OVERLAP=Object.freeze({size:6,inner:3,near:4,far:5,rounds:3,touchMs:120000
 // Waiting for the market must leave room for them, or RR shows old data.
 const IDLE_POLL_MS=2000;
 const SLOW_FILL_MS=60000;
+// Test 8: "no SL" and "no TP" are planned as a native order moved far away.
+const FAR=Object.freeze({steps:Object.freeze([1000,2500,5000,10000,20000]),settleMs:2000,backStop:150,backTarget:200});
 const WATCH=Object.freeze([500,1000,1500,2000]);
 const TESTS=Object.freeze([
  Object.freeze({id:'tp-closes',name:'1. Separate TP closes the position',question:'Does the separate SL disappear?'}),
@@ -25,7 +27,8 @@ const TESTS=Object.freeze([
  Object.freeze({id:'reverse',name:'4. Leftover order opens a reverse position',question:'Does the reverse position get a native stop?'}),
  Object.freeze({id:'scaling',name:'5. Native stop when scaling to 10',question:'Where does the native stop go, and can RR move it?'}),
  Object.freeze({id:'outer',name:'6. Native bracket as the outer SL and TP',question:'Open 10 at once: can RR move and remove the native TP, and does the bracket follow a separate TP?'}),
- Object.freeze({id:'overlap',name:'7. Inner SL and native stop hit together',question:'Can a fast move sell too much and open a reverse position?'})
+ Object.freeze({id:'overlap',name:'7. Inner SL and native stop hit together',question:'Can a fast move sell too much and open a reverse position?'}),
+ Object.freeze({id:'far',name:'8. How far the native SL and TP can move',question:'What is the largest distance TopstepX accepts, and can both come back?'})
 ]);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
@@ -71,7 +74,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   // Move a resting TP through the market so it fills now.
   // Returns when each part happened, to tell a slow fill from a slow price.
   const fillTarget=async orderId=>{const asked=clock(),m=await price(),sent=clock(),limitPrice=at(m/tickSize-dir*THROUGH);await send('Filling the TP','Order/modify',{accountId:io.accountId,orderId,limitPrice});return {priceWaitMs:Math.round(sent-asked),answerMs:Math.round(clock()-sent),marketTicks:Math.round((m-entry)/tickSize),limitTicks:Math.round((limitPrice-entry)/tickSize)};};
-  const reverse=test.id==='reverse',scaling=test.id==='scaling',outer=test.id==='outer',needsNative=reverse||scaling||outer||test.id==='native-net',quantity=outer?OUTER.size:reverse||scaling?1:2;
+  const reverse=test.id==='reverse',scaling=test.id==='scaling',outer=test.id==='outer',far=test.id==='far',needsNative=reverse||scaling||outer||far||test.id==='native-net',quantity=outer?OUTER.size:reverse||scaling||far?1:2;
   if(test.id==='overlap')return overlappingStops(out,{read,watch,note,until,price,place,send,find,sizeIs,setEntry:n=>{entry=n;},test});
   await price();
   await place('Market entry','entry',{size:quantity});
@@ -81,6 +84,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   out.automaticBracket=find(v,'native stop').length>0;
   if(needsNative&&!out.automaticBracket)stopWith('No native stop appeared after the entry. In TopstepX choose Position Brackets, set Risk and turn on the automatic bracket.');
   if(scaling)return scale(out,v,{watch,until,price,place,send,find,sizeIs,entry});
+  if(far)return farDistance(out,v,{read,note,watch,until,price,place,send,find,sizeIs,entry});
   if(outer)return outerBracket(out,v,{watch,until,price,place,send,find,sizeIs,fillTarget,entry});
   const base=entry/tickSize;
   await place('Separate SL','separate SL',{type:4,side:exitSide,size:quantity,stopPrice:at(base-dir*DISTANCE)});
@@ -283,6 +287,59 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   const count=t=>answer.rounds.filter(r=>r.result===t).length,reversed=answer.rounds.find(r=>r.result==='reversed'),clean=count('closed cleanly');
   if(!reversed&&!clean)stopWith('The market did not trigger both stops. Run this test again.');
   out.conclusion=reversed?'Yes: both stops filled and opened a reverse position of '+Math.abs(reversed.endSize)+'.':'Not seen: '+clean+' of '+answer.rounds.length+' rounds closed cleanly without a reverse position. This does not prove that it cannot happen.';
+ }
+ // Test 8: move both native orders outward step by step. Each side stops at its
+ // first refusal and keeps the last accepted level. The native stop always
+ // exists, but far away it gives no real protection, so only 1–2 contracts.
+ async function farDistance(out,first,{read,note,watch,until,price,place,send,find,sizeIs,entry}){
+  const base=entry/tickSize,sides={
+   stop:{label:'native stop',type:4,sign:-dir,field:'stopPrice',back:FAR.backStop,open:true},
+   target:{label:'native target',type:1,sign:dir,field:'limitPrice',back:FAR.backTarget,open:true}
+  };
+  const answer={attempts:[],largest:{stop:null,target:null}};out.answer=answer;
+  const present=v=>{if(!v.position)stopWith('The position closed by itself, probably through the native bracket.');if(find(v,'native stop').length!==1)stopWith('The native stop disappeared while the position was open.');return v;};
+  const levels=v=>{const one=label=>{const o=find(v,label);return o.length===1?{size:o[0].size,ticks:o[0].ticks}:null;};return {size:v.position.size,stop:one('native stop'),target:one('native target')};};
+  present(first);answer.opened=levels(first);
+  if(!answer.opened.target)stopWith('No native TP appeared. In TopstepX set Profit to $500 as well as Risk.');
+  const ids={stop:first.raw.orders.find(o=>o.type===4).id,target:first.raw.orders.find(o=>o.type===1).id};
+  const move=async(name,distance)=>{
+   const s=sides[name],level=at(base+s.sign*distance);
+   if(!positive(level))return {accepted:false,reason:'price would be zero or less'};
+   delete out.refusal;
+   const r=await send('Moving the '+s.label,'Order/modify',{accountId:io.accountId,orderId:ids[name],[s.field]:level},{refusable:true});
+   const refusal=out.refusal;delete out.refusal;
+   return r?{accepted:true}:{accepted:false,errorCode:refusal?.errorCode??null,messageTags:refusal?.messageTags??[]};
+  };
+  let v=first;
+  for(const distance of FAR.steps){
+   const row={distance};let tried=false;
+   for(const name of ['stop','target'])if(sides[name].open){tried=true;row[name]=await move(name,distance);}
+   if(!tried)break;
+   await delay(FAR.settleMs);v=present(await read());note('asked for '+distance+' ticks',v);
+   const now=levels(v);
+   for(const name of ['stop','target'])if(row[name]){
+    row[name].inPlace=!!now[name]&&Math.abs(now[name].ticks-sides[name].sign*distance)<=1;
+    if(row[name].accepted&&row[name].inPlace)answer.largest[name]=distance;else sides[name].open=false;
+   }
+   answer.attempts.push(row);
+  }
+  await price();await place('Adding 1','entry',{size:1});
+  await until(sizeIs(2),'The added contract did not fill in time.');
+  v=present(await watch('added 1 while both are far away'));answer.afterAdd=levels(v);
+  const stayed=['stop','target'].every(name=>answer.afterAdd[name]&&answer.afterAdd[name].size===2&&(answer.largest[name]===null||Math.abs(answer.afterAdd[name].ticks-sides[name].sign*answer.largest[name])<=1));
+  // Never ask for a level on the wrong side of the market.
+  const m=await price();
+  if(['stop','target'].some(name=>(at(base+sides[name].sign*sides[name].back)-m)*sides[name].sign<20*tickSize))stopWith('The market moved too close to the return levels.');
+  answer.back={};
+  for(const name of ['stop','target'])answer.back[name]=await move(name,sides[name].back);
+  v=present(await watch('both moved back'));
+  const home=levels(v);
+  for(const name of ['stop','target'])answer.back[name].inPlace=!!home[name]&&Math.abs(home[name].ticks-sides[name].sign*sides[name].back)<=1;
+  await send('Closing the position','Position/closeContract',{accountId:io.accountId,contractId});
+  await until(sizeIs(0),'The position did not close in time.');
+  v=await watch('position closed');answer.afterClose={ordersLeft:v.orders.length};
+  const most=FAR.steps.at(-1),say=n=>n===null?'could not be moved to '+FAR.steps[0]+' ticks':n===most?'accepted '+most+' ticks, the largest tried':'accepted up to '+n+' ticks';
+  out.conclusion='The SL '+say(answer.largest.stop)+'. The TP '+say(answer.largest.target)+'. '+(stayed?'Both stayed there and grew when adding 1. ':'They did not both stay and grow when adding 1. ')+(answer.back.stop.inPlace&&answer.back.target.inPlace?'Both could be moved back.':'They could not both be moved back.');
  }
  async function run(){
   if(used)throw Error('A test run can only start once.');used=true;
