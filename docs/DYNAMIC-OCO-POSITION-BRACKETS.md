@@ -1,6 +1,6 @@
 # Dynamic OCO on Position Brackets — design
 
-Status: **proposal for owner approval, 2026-12-23.** Direction approved, details not. No trading code has changed. The Auto OCO version stays until this one is proven on Practice.
+Status: **design decided with the owner, 2026-12-23.** Not built. No trading code has changed. The Auto OCO version stays until this one is proven on Practice.
 
 ## Idea
 
@@ -36,7 +36,7 @@ In the last test both stops were gone and exactly 6 contracts had closed by RR's
 
 ## Rules
 
-1. The native stop is never cancelled. It is the protection when RR is offline.
+1. RR never cancels the native stop or TP while a position is open. "Removing" one moves it far away, so it can be dragged back and TopstepX still manages it.
 2. Inner orders on one side never add up to more than the position.
 3. After any reduction, trim inner orders from the far end until rule 2 holds. The native order absorbs a reduction first, which gives the farthest-opposite-first behaviour already used in Virtual Trading.
 4. When the position is flat, cancel every inner order.
@@ -47,7 +47,8 @@ In the last test both stops were gone and exactly 6 contracts had closed by RR's
 
 | Action | Requests |
 | --- | --- |
-| Buy or sell N | One entry. When the native bracket appears, move it to the user's default distances |
+| Buy or sell N | One entry. When the native bracket appears, move each line to the distance in the order ticket, or far away if that field is empty |
+| Remove SL or TP | Move that native order far away. Show "No SL" on the position, or no TP line |
 | Drag the outermost SL or TP | One price change, any size |
 | Split n contracts inward | Place one separate order for n |
 | Drag a split part beyond the outermost line | Move the native order out first, then place a separate order at the old price for the rest |
@@ -76,17 +77,21 @@ Applying the rules automatically on opening is client-side automation. Topstep a
 - **Bracket mode cannot be read through the API.** If no native stop appears after an entry, RR must say so at once and offer Close all.
 - Live Funded accounts cannot trade through the API, so this covers Practice, Combine and XFA only.
 
-## Decisions for the owner
+## Owner decisions (2026-12-23)
 
-1. **Split levels:** accept the two split-only risks above, with a clear note on the chart? Recommended: yes.
-2. **"No TP":** cancel the native TP, or move it far away and hide it? Recommended: move it far away. A cancelled native TP cannot be recreated through the API, so a later TP would be a separate order that RR must look after. The largest accepted distance must be tested.
-3. **"No SL":** recommended: not offered. RR shows the native stop as a safety line that can be moved far out.
+1. **Split levels: yes**, but only after the Position & Order Monitor works, so a leftover order is reported while RR is offline. Show a small note on the chart when levels are split.
+2. **No TP:** move the native TP far away and hide its line. List it as "TP hidden" in RR's order list.
+3. **No SL:** the same. Show a small "No SL" label, with no popups. RR never moves a stop closer by itself. Rejected: a compulsory safety stop, and an amount or percentage that tightens as the account shrinks. The trader's freedom to choose the risk comes first; RR informs.
+4. **After entry** the SL and TP fields in the order ticket decide. Empty means none. The last used values are remembered per market. This is a trial: judge how it feels in use, then adjust.
+
+Still to test: how far away TopstepX accepts a moved native stop and TP.
 
 ## Build order
 
 1. **Simple mode, Practice MGC.** Entry of any allowed size, one SL and one TP, drag, add, reduce, close. RR already has guarded controls for exactly one native stop and one native TP (`protectedCloseCandidate`); extend these. Test on Practice up to 20 contracts.
-2. **Split and merge.** Reuse the Virtual Trading allocation in `dynamicPositionBrackets.js`. Cover partial fills, interruption between steps and rejected changes with a fake provider first.
-3. **Restore** after reload and on another device.
-4. Other markets and account types, each with its own approval.
+2. **Position & Order Monitor** on Babylon with messages to the phone. Read-only. Must not open its own market data stream.
+3. **Split and merge.** Reuse the Virtual Trading allocation in `dynamicPositionBrackets.js`. Cover partial fills, interruption between steps and rejected changes with a fake provider first.
+4. **Restore** after reload and on another device.
+5. Other markets and account types, each with its own approval.
 
-Position & Order Monitor on Babylon is separate and useful with either version.
+The monitor is also useful for ordinary trading and with the current Auto OCO version.
