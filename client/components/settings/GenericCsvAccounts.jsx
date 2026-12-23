@@ -9,7 +9,7 @@ const {GenericCsvMarketRates,setMarketRate}=require('./GenericCsvMarketRates');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 const {authFetch}=require('../../helper');
 const TimeZoneInput=require('./CsvTimeZoneInput');
-const {REPORTS,csvProvider}=require('../../utils/csvProviders');
+const {REPORTS,csvProvider,reportOf}=require('../../utils/csvProviders');
 const {rememberCsvFolder}=require('../../utils/csvFolderPermission');
 const button='px-3 py-2 rounded-lg border border-border bg-bg-input text-text-primary text-sm disabled:opacity-40';
 const primary='px-3 py-2 rounded-lg bg-accent text-accent-text font-semibold text-sm disabled:opacity-40';
@@ -197,12 +197,12 @@ function ManageAccount({account,disabled,busy,onBusy,onSaved}){
 }
 function ReportTimeZone({account,disabled,busy,onBusy,onSaved}){
  const [saved,setSaved]=useState(null),[zone,setZone]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const alive=useRef(false),working=useRef(false),report=REPORTS[csvProvider(account.provider).report];
+ const alive=useRef(false),working=useRef(false); const [zoneHelp,setZoneHelp]=useState('');
  useEffect(()=>{
   alive.current=true;
   genericRequest('/accounts/'+encodeURIComponent(account.id)).then(r=>{
    if(r.profile!==account.profile||r.account?.id!==account.id)throw Error('Account changed. Reopen settings.');
-   if(alive.current){setSaved(r.account.format.definition.conventions.zone);setZone(r.account.format.definition.conventions.zone);}
+   if(alive.current){setSaved(r.account.format.definition.conventions.zone);setZone(r.account.format.definition.conventions.zone);setZoneHelp(REPORTS[reportOf(r.account.format.definition)]?.zone??'');}
   }).catch(e=>{if(alive.current)setError(e.message);});
   return()=>{alive.current=false;};
  },[account.id,account.profile]);
@@ -218,7 +218,7 @@ function ReportTimeZone({account,disabled,busy,onBusy,onSaved}){
  };
  if(saved===null)return error?<p role="alert" className="text-warning">{error}</p>:null;
  return <div className="space-y-2">
-  <TimeZoneInput value={zone} disabled={disabled||busy} onChange={v=>{setZone(v);setNotice('');setError('');}} help={'The time zone '+report.name+' used in the exported file. Saved trades keep their times until you import their file again.'}/>
+  <TimeZoneInput value={zone} disabled={disabled||busy} onChange={v=>{setZone(v);setNotice('');setError('');}} help={zoneHelp+' Saved trades keep their times until you import their file again.'}/>
   {zone.trim()!==saved&&<div className="flex justify-end"><button className={primary} type="button" disabled={disabled||busy||!zone.trim()} onClick={()=>void save()}>{busy?'Saving…':'Save time zone'}</button></div>}
   {notice&&<p role="status" className="text-positive">{notice}</p>}{error&&<p role="alert" className="text-warning">{error}</p>}
  </div>;
@@ -313,9 +313,9 @@ function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevi
 // everything behind it are shared.
 const GENERIC={key:'generic',label:'Generic CSV',icon:null};
 function ProviderHelp({provider}){
- const report=REPORTS[provider.report];
- if(!report)return <InfoTooltip label="About generic CSV import" text="Select or drop a completed-trades CSV onto a new or existing account. Review the mapping and confirmed import before saving. Formats are reusable; existing accounts retain their saved revision."/>;
- return <InfoTooltip label={'About '+provider.label+' CSV import'} text={(provider.key===provider.report?'':provider.label+' accounts trade on '+report.name+', so the file comes from there.\n\n')+'In '+report.name+', open Reports (or the account settings), choose Performance and the dates, then download the CSV. Export one account at a time.\n\nDrop the file on New CSV account the first time, then on the account tile. RR adds only new trades. The report has no fees, so RR asks for your costs per contract.'}/>;
+ if(!provider.reports)return <InfoTooltip label="About generic CSV import" text="Select or drop a completed-trades CSV onto a new or existing account. Review the mapping and confirmed import before saving. Formats are reusable; existing accounts retain their saved revision."/>;
+ const steps=provider.reports.map(key=>REPORTS[key].steps);
+ return <InfoTooltip label={'About '+provider.label+' CSV import'} text={(steps.length>1?'Export from the platform you trade with.\n\n':'')+steps.join('\n\n')+'\n\nExport one account at a time. Drop the file on New CSV account the first time, then on the account tile. RR adds only new trades.'+(steps.length>1?' Keep using the same kind of export for an account.':'')}/>;
 }
 function GenericCsvAccountGroup({disabled,onFiles,revision=0,onChanged,browser,providers=[GENERIC]}){
  const [accounts,setAccounts]=useState(null),[error,setError]=useState(''),[retry,setRetry]=useState(0),[history,setHistory]=useState(null);

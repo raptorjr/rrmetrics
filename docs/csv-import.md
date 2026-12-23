@@ -401,3 +401,16 @@ Providers are presented as individual importers even when the format and everyth
 - Report formats are managed internally and hidden from Saved formats. The time zone can be corrected in the account settings; remove the affected file and import it again to correct its trades.
 - Costs carry over to a new contract month (MESZ6 to MESH7) when all saved months of that market agree, also in automatic import. This applies only to these reports, not to Generic CSV.
 - Alpha Futures is not included: it left Tradovate in July 2026 and no public export format was found for its own platform. NinjaTrader will get its own report format.
+
+### NinjaTrader Trades export (2026-12-24) — documented layout, not verified with a real export
+
+NinjaTrader has its own CSV provider. `client/utils/ninjatraderCsvAdapter.js` reads the NinjaTrader 8 Trade Performance grid (Display: Trades, unit: Currency). Providers now list the reports they accept: prop firms on Tradovate also accept a NinjaTrader export, and NinjaTrader also accepts a Tradovate report, because its web platform is reported to use the same reports. An account keeps the kind of export it started with, so the two cannot be mixed and counted twice.
+
+- **Profit basis.** The export does not say whether Profit is before or after costs. RR compares it with the price move and the contract value of known futures: before costs, after commission only, or after all costs. For other markets, one contract value must explain all trades. If that cannot decide, the documented default applies (after costs). The import states the result. A file that fits none of them is refused.
+- **Costs.** Commission is kept separate. Clearing, exchange, IP and NFA fees are added together. Missing fee columns and files where all costs are 0 are pointed out.
+- **Identity.** Trade numbers restart in every report and are not used across files. Trades are matched by execution. Within one file, unique trade numbers prove that equal rows are separate fills.
+- **Contracts.** `MES 12-26` and `MES DEC26` are both stored as `MESZ6`.
+- **Regional format.** Semicolons, decimal commas and regional dates are read. The unnamed empty last column is dropped, for every CSV import. A file where the decimal sign cannot be decided is refused.
+- Each entry/exit pair is one trade, so scaling out gives several trades.
+
+Evidence: NinjaTrader's description of the grid columns and independent export guides. Fixtures are synthetic. Verification status: **untested** with a real export.

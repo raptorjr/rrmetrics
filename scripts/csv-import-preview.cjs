@@ -579,9 +579,17 @@ async function run() {
     await chooser.getByRole('button',{name:'Cancel',exact:true}).click();
     const providerWizard=page.getByRole('dialog',{name:'New Tradeify account',exact:true});
     await tradeifyRow.locator('input[type=file]').setInputFiles(genericFile);
-    await providerWizard.getByRole('alert').getByText(/not a Tradovate Performance or Position History report/).waitFor();
+    await providerWizard.getByRole('alert').getByText(/not a Tradovate Performance or Position History report or a NinjaTrader Trades export/).waitFor();
     await providerWizard.getByRole('button',{name:'Cancel',exact:true}).click();
     if(process.env.RR_CSV_SHOT)await page.screenshot({path:process.env.RR_CSV_SHOT+'-rows.png'});
+    // A prop firm account can also come from NinjaTrader, which reports costs.
+    await tradeifyRow.locator('input[type=file]').setInputFiles(csv('NinjaTrader Grid.csv','Trade number,Instrument,Account,Strategy,Market pos.,Qty,Entry price,Exit price,Entry time,Exit time,Entry name,Exit name,Profit,Cum. net profit,Commission,Clearing Fee,Exchange Fee,IP Fee,NFA Fee,MAE,MFE,ETD,Bars,\n1,MES 12-26,EVAL-1,,Long,1,6000.25,6001.25,12/18/2026 9:30:00 AM,12/18/2026 9:31:00 AM,E,X,$3.76,$3.76,$0.62,$0.10,$0.35,$0.15,$0.02,$0.00,$0.00,$0.00,1,'));
+    await providerWizard.getByText(/Profit in this file is already after costs/).waitFor();
+    assert.equal(await providerWizard.getByLabel('Account name',{exact:true}).inputValue(),'EVAL-1');
+    assert.equal(await providerWizard.getByRole('region',{name:'Market trading costs'}).count(),0,'reported costs are not asked for');
+    await providerWizard.getByLabel('Time zone in the file',{exact:true}).fill('Europe/Oslo');
+    assert.equal(await providerWizard.getByRole('button',{name:'Review import',exact:true}).isEnabled(),true);
+    await providerWizard.getByRole('button',{name:'Cancel',exact:true}).click();
     await tradeifyRow.locator('input[type=file]').setInputFiles(performance);
     await providerWizard.getByLabel('Account name',{exact:true}).fill('Prop fixture');
     assert.equal(await providerWizard.getByText('Map columns',{exact:true}).count(),0);

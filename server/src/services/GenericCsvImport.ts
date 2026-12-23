@@ -11,7 +11,7 @@ const provider='generic',format='completed-trade';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const validId=(v:unknown):v is string=>typeof v==='string'&&uuid.test(v);
 const cleanName=(v:unknown,max:number):v is string=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
-const {REPORTS,csvProvider,isReportFormat}=require('../../../client/utils/csvProviders.js');
+const {REPORTS,csvProvider,reportOf,expectedFiles}=require('../../../client/utils/csvProviders.js');
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
 const {validateMarketRates,marketRateKeys}=require('../../../client/utils/genericCsvPreview.js');
 type MarketRates=Record<string,Partial<Record<'fees'|'commissions',string>>>;
@@ -91,7 +91,7 @@ const reportFormatName=(name:string,definition:unknown)=>name+' report '+hash(de
 export function saveReportTimeZone(db:Db,user:string,id:string,body:any){
  if(body?.profile!==user)throw Error('Profile changed. Reload before saving.');
  return db.transaction(()=>{
-  const detail=getGenericAccount(db,user,id).account,report=REPORTS[csvProvider(detail.provider)?.report];
+  const detail=getGenericAccount(db,user,id).account,report=csvProvider(detail.provider)&&REPORTS[reportOf(detail.format.definition)];
   requireEnabled(db,user,detail.provider);
   if(!report)throw Error('Change the time zone of this account through its saved format.');
   const current=detail.format.definition;
@@ -218,11 +218,13 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
    if(db.prepare('SELECT 1 FROM csv_generic_accounts WHERE id=?').get(id))throw Error('Account identity already exists. Reload and select the saved account.');
    if((db.prepare('SELECT COUNT(*) FROM csv_generic_accounts WHERE user_id=?').pluck().get(user) as number)>=100)
     throw Error('This profile has reached the Generic CSV account limit (100).');
-   const f=body.format,report=REPORTS[csvProvider(providerKey)?.report];
-   if(report){
+   const f=body.format,named=csvProvider(providerKey);
+   if(named){
     // Known columns: only the source conventions vary between accounts.
     definition=validateDefinition(f?.definition);
-    if(!isReportFormat(definition)||Object.keys(definition.mapping).some(key=>JSON.stringify(definition.mapping[key])!==JSON.stringify(report.mapping[key])))throw Error('Invalid '+report.name+' report format.');
+    const kind=reportOf(definition),report=REPORTS[kind];
+    if(!named.reports.includes(kind))throw Error('This is not a '+expectedFiles(named)+'.');
+    if(Object.keys(definition.mapping).some(key=>JSON.stringify(definition.mapping[key])!==JSON.stringify(report.mapping[key])))throw Error('Invalid '+report.name+' report format.');
     newFormatName=reportFormatName(report.name,definition);
    }else if(validId(f?.id)&&Number.isInteger(f.version)){
     const active=allFormats(db,user).find(item=>item.id===f.id&&item.version===f.version&&!item.archived);
@@ -244,9 +246,9 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
   const rates=validateMarketRates(definition.mapping,body.marketRates??(existing?storedMarketRates(definition,existing.market_rates_json):{}));
   const source=normalizeGenericFile(body.file,{account:name,currency,definition,fixedValues:defaults??body.fixedValues,marketRates:rates});
   if(!existing){
-   const expected=csvProvider(providerKey)?.report??null;
-   if(expected&&source.reportType!==expected)throw Error('This is not a '+REPORTS[expected].name+' '+REPORTS[expected].file+'.');
-   if(!expected&&source.reportType)throw Error('This is a '+REPORTS[source.reportType].name+' report. Import it under '+REPORTS[source.reportType].name+' or your prop firm.');
+   const named=csvProvider(providerKey);
+   if(named&&!named.reports.includes(source.reportType))throw Error('This is not a '+expectedFiles(named)+'.');
+   if(!named&&source.reportType)throw Error('This is a '+REPORTS[source.reportType].name+' report. Import it under '+REPORTS[source.reportType].name+' or your prop firm.');
   }
   const sourceAccountName=existing?existing.source_account_name??existing.name:source.sourceAccountName??name;
   if(!cleanName(sourceAccountName,250))throw Error('The CSV source account name exceeds the supported length or contains control characters.');
@@ -273,7 +275,8 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
      ledger.stats.bytes+added.reduce((n,r)=>n+Buffer.byteLength(r.payloadJson),0)>MAX_EVIDENCE)
    throw Error('Account normalized evidence limit reached. Nothing saved.');
   const newTrades=[...distinct.values()].filter(r=>!ledger.current.has(r.key));
-  const identicalTrades=newTrades.filter(r=>r.identical).length;
+  // A report that numbers its rows proves that equal ones are separate trades.
+  const identicalTrades=source.distinctRows?0:newTrades.filter(r=>r.identical).length;
   // A later export with other values for a saved trade needs a decision. An
   // owner-deleted trade stays deleted; an edit is kept unless its source changed.
   const changes:{t:Payload;row:JournalRow;next:Projection;edited:boolean}[]=[];
