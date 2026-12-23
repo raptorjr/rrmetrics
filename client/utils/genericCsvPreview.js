@@ -42,7 +42,13 @@ function parseGenericCsv(text){
  if(headers.some(h=>!h)||new Set(headers).size!==headers.length||rawRows.some(r=>r.length!==headers.length))throw Error('Check for duplicate or missing headers and rows with the wrong number of columns.');
  const {adapters}=require('./topstepCsvAdapter');
  if(adapters.some(a=>a.detect(headers)))throw Error('This is a recognized TopstepX export. Use the TopstepX account tile instead.');
- return {headers,rows:rawRows.map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]]))),delimiter:result.meta.delimiter};
+ const {convertTradovate}=require('./tradovateCsvAdapter');
+ return convertTradovate({headers,rows:rawRows.map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]]))),delimiter:result.meta.delimiter});
+}
+// A recognized report knows what its columns mean; others are matched by name.
+function suggestedMapping(table){
+ if(table.report==='tradovate')return structuredClone(require('./tradovateCsvAdapter').TRADOVATE_MAPPING);
+ return initialMapping(table.headers);
 }
 async function inspectGenericFile(file){
  const {MAX_BYTES}=require('./csvImportSandbox');
@@ -360,4 +366,4 @@ function previewGeneric(table,mapping,settings,collectTrade){
  for(const key of Object.keys(totals))if(errorCount||known[key]!==validCount||!Number.isFinite(totals[key]))totals[key]=null;
  return {account,currency:currency||hints.currency||null,sourceRows:table.rows.length,validCount,errorCount,errors,results,totals,known};
 }
-module.exports={FIELD_DEFS,initialMapping,parseGenericCsv,inspectGenericFile,columnHints,numberValue,fixedNumberValue,dateParser,sourceFormats,previewGeneric,marketRateKeys,discoverMarkets,validateMarketRates};
+module.exports={FIELD_DEFS,initialMapping,suggestedMapping,parseGenericCsv,inspectGenericFile,columnHints,numberValue,fixedNumberValue,dateParser,sourceFormats,previewGeneric,marketRateKeys,discoverMarkets,validateMarketRates};

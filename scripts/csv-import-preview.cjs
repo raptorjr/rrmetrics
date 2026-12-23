@@ -538,6 +538,25 @@ async function run() {
     await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
     await genericWizard.waitFor({state:'hidden'});
     await page.setViewportSize({width:1280,height:720});
+    // A Tradovate report needs no column mapping: only its time zone and costs.
+    await genericTile.locator('input[type=file]').setInputFiles(csv('Performance.csv','symbol,_priceFormat,_priceFormatType,_tickSize,buyFillId,sellFillId,qty,buyPrice,sellPrice,pnl,boughtTimestamp,soldTimestamp,duration\nMESZ6,-2,0,0.25,104,103,1,6002.00,6000.00,$(10.00),12/18/2026 09:40:00,12/18/2026 09:35:00,5min'));
+    await genericWizard.getByText('Tradovate report recognized',{exact:true}).waitFor();
+    assert.equal(await genericWizard.getByLabel('P/L and cost currency (if known)',{exact:true}).inputValue(),'USD');
+    await genericWizard.getByLabel('Account name',{exact:true}).fill('Prop fixture');
+    if(process.env.RR_CSV_SHOT)await page.screenshot({path:process.env.RR_CSV_SHOT+'-tradovate.png'});
+    await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    assert.equal(await genericWizard.getByLabel('Direction (entry side)',{exact:true}).inputValue(),'column:Side (from first fill)');
+    await genericWizard.getByLabel('Source time zone',{exact:true}).fill('America/New_York');
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await genericWizard.getByText(/Enter a round-trip fees rate for MESZ6/).waitFor();
+    await genericWizard.getByRole('button',{name:'Back',exact:true}).click();
+    await genericWizard.getByLabel(/^MESZ6.*fees/i).fill('0.74');
+    await genericWizard.getByLabel(/^MESZ6.*commissions/i).fill('0.50');
+    await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    await mapped.getByRole('cell',{name:'Short',exact:true}).waitFor();
+    await mapped.getByRole('cell',{name:'-11.24 USD',exact:true}).waitFor();
+    await genericWizard.getByRole('button',{name:'Close',exact:true}).click();
+    await genericWizard.waitFor({state:'hidden'});
     // The usual decimal-comma file, unambiguous source dates and negative
     // trading costs are handled without any extra settings or questions.
     const europeanFile=csv('european.csv','Symbol;OpenDate;CloseDate;OpenPrice;ClosePrice;Qty;Side;Gross P/L;Fees;Commissions;Account;Currency\nMES;13/04/2026 10:00Z;13/04/2026 11:00Z;1.234,50;1.235,50;2;Long;20,00;-1,20;-0,80;Generic Demo;USD');
@@ -1677,7 +1696,7 @@ async function run() {
     await savedWizard.getByRole('checkbox',{name:/Import them as separate trades/}).check();
     const decisionBounds=await savedWizard.boundingBox();
     assert.ok(decisionBounds&&decisionBounds.x>=0&&decisionBounds.x+decisionBounds.width<=page.viewportSize().width,'Import decisions fit the viewport');
-    if(process.env.RR_CSV_SHOT)await page.screenshot({path:process.env.RR_CSV_SHOT});
+    if(process.env.RR_CSV_SHOT)await page.screenshot({path:process.env.RR_CSV_SHOT+'-decisions.png'});
     await decide.click();
     await savedWizard.waitFor({state:'hidden'});
     genericDecisions=false;assert.equal(genericWrites,3);
