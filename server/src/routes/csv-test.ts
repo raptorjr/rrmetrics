@@ -98,7 +98,7 @@ for(const action of ['preview','apply']){
   try{
    if(Number(c.req.header('Content-Length')??0)>65536)return c.json({error:'File history request exceeds the limit.'},413);
    const raw=await c.req.text();if(raw.length>65536)return c.json({error:'File history request exceeds the limit.'},413);
-   return c.json(changeGenericBatch(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw),action==='apply'));
+   return c.json(changeGenericBatch(c.get('db'),c.get('user').id,c.req.param('id')??'',JSON.parse(raw),action==='apply'));
   }catch(e:any){return c.json({error:e?.code?'Could not change file history.':e?.message??'Could not change file history.'},400);}
  });
 }
