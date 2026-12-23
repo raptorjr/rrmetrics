@@ -102,7 +102,7 @@ for(const action of ['preview','apply']){
   try{
    if(Number(c.req.header('Content-Length')??0)>65536)return c.json({error:'Format revision request is too large.'},413);
    const raw=await c.req.text();if(raw.length>65536)return c.json({error:'Format revision request is too large.'},413);
-   return c.json(changeGenericAccountRevision(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw),action==='apply'));
+   return c.json(changeGenericAccountRevision(c.get('db'),c.get('user').id,c.req.param('id')??'',JSON.parse(raw),action==='apply'));
   }catch(e:any){return c.json({error:e?.code?'Could not update account format.':e?.message??'Could not update account format.'},400);}
  });
 }
