@@ -149,7 +149,10 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  // The existing session clock also re-renders the workspace as marks expire.
  const markTime=Date.now();
  const accountAge=markTime-(snapshot?.accountReceivedAt??0);
- const displayReady=ready||(!displayStale&&!!account&&!!rows[0]?.available&&accountAge>=-2000&&accountAge<=120000);
+ const displayReady=ready||(!displayStale&&!!account&&!!rows[0]?.available&&accountAge>=-2000&&accountAge<=30000);
+ // 30 s matches prepareEligible: the chart already hides positions while the
+ // account is outdated, so P/L must not keep moving on a position that may be
+ // closed (seen 2026-12-23 after a verified close).
  const markSeries=displayReady&&visible&&chartEnabled&&!locked?chartData.series:null;
  // Shared snapshots refresh read-only P/L, not risk or trading gates.
  const displayRisk=stale&&displayReady?liveAdvisoryMetrics(account,rows[0]?.history,markTime,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000)):risk;

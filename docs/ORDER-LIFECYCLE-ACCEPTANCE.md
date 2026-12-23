@@ -208,7 +208,7 @@ ORDER-08 attempt 1 (2026-12-21, release 23af92a): step 1 passed (two-contract ma
 
 ## ORDER-11 — Independent TP/SL orders beside Position Brackets (discovery, 2026-12-23)
 
-Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 is fixture-tested only. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
+Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 passed for Buy on 2026-12-23 (release b9644cd); test 6 passed for Buy (release a641b53) and Sell (release 6801df4) on 2026-12-23; test 7 has no provider answer yet. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
 
 Setup: Practice, MGC, flat. TopstepX in Position Brackets mode with the automatic bracket on and Risk well beyond the 100-tick test orders (suggested $500). Developer tools → Independent order tests. Entry side is selectable. RR must stay in the foreground; leaving it stops the test and closes everything.
 
@@ -228,3 +228,22 @@ Results, tests 1–4 (Risk $500; identical for Buy and Sell):
 - A leftover TP opened a reverse position, which got its own native stop of size 1. The leftover SL was still working and could have added to that position.
 - The amount is for the whole position at opening: 250 ticks for 2 contracts, 500 for 1. It stayed at 250 ticks after reducing to 1. 20 contracts opened at once would therefore be about 25 ticks (calculated, not observed).
 - Close all reached a verified flat account in one round all eight times.
+
+Result, test 5 (Risk $500, Buy): the stop stayed at 500 ticks from the first entry while adding 1 → 2 → 5 → 10. RR moved it to 150 ticks through Order/modify; it stayed there after reducing to 5 and adding 1, always matched the position size, remained the same order, and was cancelled with the native TP at the close.
+
+**Direction approved by the owner (2026-12-23), pending test 6:** the native Position Bracket carries the outermost SL and TP; RR places and coordinates separate orders only for inner split levels. The current Auto OCO implementation stays until the new one is proven.
+
+6. **Native bracket as the outer SL and TP:** open 10 at once; move the native stop to 150 and TP to 200 ticks; let a separate TP take off 4; remove the native TP; add 1; close. Is the opening distance about $500 ÷ 10 = 50 ticks, can the TP be moved and removed on its own, and does the bracket follow a separate TP fill?
+
+Result, test 6 (Risk and Profit $500):
+
+- Buy, complete: opening 10 at once put the native stop and TP at 50 ticks. RR moved them to 150 and 200. When a separate TP took off 4, both shrank to 6. Removing the native TP left the stop, and adding 1 grew the stop to 7 without bringing the TP back. Nothing was left after the close.
+- Sell, partial: opening distance and both moves confirmed. The separate TP, moved 10 ticks through the market, did not fill within 20 seconds, so the later steps were not reached. Close all then reached flat in one round. The Buy fill had also been slow. Cause unknown; test 6 now waits 60 seconds and records the timing. Do not use a TP moved through the market as the fast exit; use a market close.
+
+**Open risk for the approved direction.** The native stop always has the full position size, so inner SL + native stop is more than the position. If both trigger before TopstepX shrinks the native stop, too much is sold and a reverse position opens. This conflicts with the December 10 rule never to let combined exits exceed exposure (LIVE-TRADING-ROADMAP.md) and must be decided by the owner. TPs overlap in the same way.
+
+7. **Inner SL and native stop hit together:** 6 contracts, inner SL for 3 at 8 ticks and the native stop at 9 ticks from the market; wait for a normal move to trigger them; up to three rounds. A reverse position proves the risk. Clean rounds do not disprove it.
+
+Result, test 6 Sell, complete (release 6801df4): same as Buy. The separate TP filled 4.6 seconds after TopstepX answered; RR waited 0 ms for a price and got its answer in 0.2 seconds, so the delay was in the fill, not in RR.
+
+Result, test 7 first attempt (release 6801df4, Buy): no answer. The market did not fall 8 ticks within 90 seconds in round 1; the owner stopped round 2. Close all reached flat. The owner saw orders disappear from the chart while unrealized P/L stayed, with TopstepX flat. The test read the account about 85 times a minute (two requests each), which most likely delayed RR's own account updates (inferred from the code, not measured). Test 7 now reads every 2 seconds, uses 4 and 5 ticks and follows the market.
