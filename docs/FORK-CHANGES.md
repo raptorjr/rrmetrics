@@ -1865,3 +1865,8 @@ Existing-account reviews prioritize authoritative new-position/file status, resu
 ### Generic CSV automatic browser import
 
 Generic account settings now mirror the CSV settings layout with account details, an opt-in read-only browser folder monitor, pending review and file history. The pinned mapping and existing transactional file provenance verify automatic imports; ambiguous or missing fields require manual review. No schema change or server filesystem watcher; Topstep import remains independent.
+
+
+### Generic CSV remembered fixed values
+
+Owner-approved additive account-only JSON column and idempotent migration. The import wizard can remember values on confirmation; gear settings allow explicit edit/clear. Automatic browser imports reuse saved values, with pending review for missing values or potentially overlapping ID-less exports after changes. No prior trade economics or provider settings are rewritten.

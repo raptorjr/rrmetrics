@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {Db} from '../db/connection';
 import {normalizeGenericFile,type CompleteGenericTrade} from './GenericCsvSource';
+import {validateFixedValues,storedFixedValues} from './GenericCsvFixedValues';
 import {genericAvailability} from './CsvImportAvailability';
 import {changeGenericFormat,listGenericFormats} from './GenericCsvFormats';
 
@@ -12,7 +13,7 @@ const hash=(v:unknown)=>sha(JSON.stringify(v));
 const validId=(v:unknown):v is string=>typeof v==='string'&&uuid.test(v);
 const cleanName=(v:unknown,max:number):v is string=>typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v);
 const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
-export type Account={id:string;user_id:string;name:string;currency_code:string;format_id:string;format_version:number};
+export type Account={id:string;user_id:string;name:string;currency_code:string;format_id:string;format_version:number;fixed_values_json:string};
 type Version={id:string;record_key:string;payload_json:string;payload_sha256:string;protected_pre_provenance:number;active:number};
 type Batch={id:string;format:string;filename:string;status:string;content_sha256:string;byte_count:number;normalized_sha256:string;mapping_sha256:string;adapter_version:string;source_row_count:number};
 export type JournalRow={id:string;ticker:string;enter_time:string;exit_time:string;enter_price:number;exit_price:number;quantity:number;manual_pl:number;gross_pl:number;fees:number;commissions:number;currency_code:string;account:string;tradovate_source:string;broker_connection_id:string|null;projectx_source:string|null;projectx_trade_id:string|null;csv_test_account_id:string|null};
@@ -28,7 +29,7 @@ export const recordKey=(t:Payload)=>t.tradeId?'id:'+hash(t.tradeId):'details:'+d
 export const sameProjection=(actual:JournalRow|undefined,expected:JournalRow)=>!!actual&&Object.entries(expected).every(([key,value])=>actual[key as keyof JournalRow]===value);
 const corrupt=()=>Error('Stored Generic CSV evidence or journal differs from its saved import. Review the account before importing. No changes saved.');
 export function readAccount(db:Db,user:string,id:string){
- return db.prepare('SELECT id,user_id,name,currency_code,format_id,format_version FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
+ return db.prepare('SELECT id,user_id,name,currency_code,format_id,format_version,fixed_values_json FROM csv_generic_accounts WHERE user_id=? AND id=?').get(user,id) as Account|undefined;
 }
 export function listGenericAccounts(db:Db,user:string){
  const accounts=db.prepare(`SELECT a.id,a.name,a.currency_code AS currency,a.format_id AS formatId,a.format_version AS formatVersion,
@@ -51,10 +52,25 @@ export function getGenericAccount(db:Db,user:string,id:string){
  const row=db.prepare('SELECT name,archived FROM csv_generic_formats WHERE user_id=? AND format_id=? AND version=?')
   .get(user,a.format_id,a.format_version) as {name:string;archived:number}|undefined;
  if(!row)throw corrupt();
- return {profile:user,account:{id:a.id,name:a.name,currency:a.currency_code,format:{id:a.format_id,version:a.format_version,name:row.name,
-  archived:!!row.archived,definition:checkedFormat(db,user,a.format_id,a.format_version)}}};
+ const definition=checkedFormat(db,user,a.format_id,a.format_version);
+ return {profile:user,account:{id:a.id,name:a.name,currency:a.currency_code,fixedValues:storedFixedValues(definition,a.fixed_values_json),format:{id:a.format_id,version:a.format_version,name:row.name,
+  archived:!!row.archived,definition}}};
 }
 
+// Save explicit defaults only. The pinned revision and previous values are a
+// compare-and-set guard against editing stale account settings in another tab.
+export function saveGenericFixedValues(db:Db,user:string,id:string,body:any){
+ if(body?.profile!==user)throw Error('Profile changed. Reload before saving.');
+ return db.transaction(()=>{
+  if(!genericAvailability(db,user).enabled)throw Error('Enable Generic CSV import first.');
+  const detail=getGenericAccount(db,user,id).account;
+  if(body.formatId!==detail.format.id||body.formatVersion!==detail.format.version||
+    JSON.stringify(validateFixedValues(detail.format.definition,body.expectedFixedValues))!==JSON.stringify(detail.fixedValues))throw Error('Account settings changed. Reload and review.');
+  const values=validateFixedValues(detail.format.definition,body.fixedValues);
+  db.prepare('UPDATE csv_generic_accounts SET fixed_values_json=? WHERE user_id=? AND id=?').run(JSON.stringify(values),user,id);
+  return getGenericAccount(db,user,id);
+ }).immediate();
+}
 // Preview and apply re-plan from original bytes in the same immediate transaction.
 export function importGenericFile(db:Db,user:string,body:any,apply=false){
  if(!body||body.profile!==user)throw Error('Profile changed. Reload before importing.');
@@ -88,7 +104,10 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
      throw Error('The saved format name is already in use. Choose or revise that format explicitly.');
    }
   }
-  const source=normalizeGenericFile(body.file,{account:name,currency,definition,fixedValues:body.fixedValues});
+  if(body.rememberFixedValues!==undefined&&typeof body.rememberFixedValues!=='boolean')throw Error('Invalid fixed value preference.');
+  const remember=body.rememberFixedValues===true;
+  const defaults=remember?validateFixedValues(definition,body.fixedValues??{},true):null;
+  const source=normalizeGenericFile(body.file,{account:name,currency,definition,fixedValues:defaults??body.fixedValues});
   const scope=[user,provider,id,format];
   // Bound data materialized from previously accepted imports before reading it.
   const stats=db.prepare(`SELECT COUNT(*) AS count,COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) AS bytes
@@ -148,13 +167,14 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
    throw Error('Account normalized evidence limit reached. Nothing saved.');
   const newTrades=[...distinct.values()].filter(r=>!byKey.get(r.recordKey)?.active);
   const token=hash([user,id,name,currency,formatId,formatVersion,newFormatName,definition,source.filename,source.contentSha256,source.mappingSha256,
-    source.normalizedSha256,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256,v.active]),count,journalRows]);
+    source.normalizedSha256,remember,existing?.fixed_values_json??null,batches,versions.map(v=>[v.id,v.record_key,v.payload_sha256,v.active]),count,journalRows]);
   const summary={profile:user,account:{id,name,currency},newAccount:!existing,fileStatus:batch?'already-saved':'new',
    sourceRows:source.sourceRows,distinctTrades:distinct.size,newTrades:newTrades.length,alreadySaved:distinct.size-newTrades.length,
    token,results:[...distinct.values()].slice(0,10).map(r=>({row:r.sourceRow,...JSON.parse(r.payloadJson)}))};
   if(!apply)return summary;
   if(body.token!==token)throw Error('Preview changed. Review the latest import before saving.');
-  if(batch)return {...summary,saved:true}; // no duplicate batch or journal write
+  const saveDefaults=()=>{if(defaults)db.prepare('UPDATE csv_generic_accounts SET fixed_values_json=? WHERE user_id=? AND id=?').run(JSON.stringify(defaults),user,id);};
+  if(batch){saveDefaults();return {...summary,saved:true};} // no duplicate batch or journal write
   if(!existing){
    if(newFormatName){
     const saved=changeGenericFormat(db,user,{profile:user,action:'create',name:newFormatName,definition});
@@ -163,6 +183,7 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
    db.prepare('INSERT INTO csv_generic_accounts(id,user_id,name,currency_code,format_id,format_version) VALUES(?,?,?,?,?,?)')
     .run(id,user,name,currency,formatId,formatVersion);
   }
+  saveDefaults();
   const batchId=randomUUID();
   db.prepare(`INSERT INTO csv_import_batches(id,user_id,provider,source_account_key,format,filename,content_sha256,byte_count,
    normalized_sha256,adapter_version,mapping_sha256,source_row_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)

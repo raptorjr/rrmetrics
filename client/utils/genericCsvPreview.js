@@ -304,4 +304,4 @@ function previewGeneric(table,mapping,settings,collectTrade){
  for(const key of Object.keys(totals))if(errorCount||known[key]!==validCount||!Number.isFinite(totals[key]))totals[key]=null;
  return {account,currency:currency||hints.currency||null,sourceRows:table.rows.length,validCount,errorCount,errors,results,totals,known};
 }
-module.exports={FIELD_DEFS,initialMapping,parseGenericCsv,inspectGenericFile,columnHints,numberValue,dateParser,sourceFormats,previewGeneric};
+module.exports={FIELD_DEFS,initialMapping,parseGenericCsv,inspectGenericFile,columnHints,numberValue,fixedNumberValue,dateParser,sourceFormats,previewGeneric};

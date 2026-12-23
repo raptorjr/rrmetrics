@@ -30,6 +30,7 @@ export function completeGenericTrade(trade:Trade,currency:string):CompleteGeneri
   throw Error('P/L and trading cost components disagree.');
  return {...trade,gross,net,fees,commissions,totalCost,currency};
 }
+export const genericMappingDigest=(definition:unknown,fixed:Record<string,unknown>,currency:string)=>hash([definition,Object.entries(fixed).sort(),currency]);
 export function normalizeGenericFile(file:unknown,config:unknown){
  if(!plain(file)||typeof file.name!=='string'||file.name.length>4096||
     typeof file.base64!=='string'||!file.base64.length||file.base64.length>4*Math.ceil(MAX_BYTES/3)||
@@ -81,5 +82,5 @@ export function normalizeGenericFile(file:unknown,config:unknown){
   throw Error('Row '+(report.errors[0]?.row??'?')+': '+(report.errors[0]?.message??'Incomplete source validation.')+' No trades saved.');
  return {filename,byteCount:bytes.length,contentSha256:sha(bytes),sourceRows:records.length,
   normalizedSha256:hash(records.map(r=>[r.sourceRow,r.payloadSha256])),
-  mappingSha256:hash([definition,Object.entries(fixed).sort(),currency]),records,report,definition};
+  mappingSha256:genericMappingDigest(definition,fixed,currency),records,report,definition};
 }
