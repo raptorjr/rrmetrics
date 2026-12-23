@@ -26,7 +26,7 @@ The native order always has the full position size. The chart shows what is left
 | Native bracket follows size on reduce, add and close | Yes | Yes |
 | A leftover order that opens a reverse position gets a native stop | Yes | Yes |
 | RR can move the native stop and TP | Yes | Yes |
-| A moved native stop stays after reducing and adding | Yes | Partly: adding only |
+| A moved native stop stays after reducing and adding | Yes | Yes, reduced by a separate TP |
 | Native bracket shrinks when a separate TP fills | Yes | Yes |
 | Native TP can be cancelled, the stop stays, adding does not restore the TP | Yes | Yes |
 | Opening N at once with $500 gives 500 / N ticks (1, 2, 6, 10) | Yes | 1, 2, 10 |
