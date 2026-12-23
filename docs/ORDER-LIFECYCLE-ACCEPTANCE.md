@@ -208,7 +208,7 @@ ORDER-08 attempt 1 (2026-12-21, release 23af92a): step 1 passed (two-contract ma
 
 ## ORDER-11 — Independent TP/SL orders beside Position Brackets (discovery, 2026-12-23)
 
-Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 is fixture-tested only. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
+Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 passed for Buy on 2026-12-23 (release b9644cd); test 6 is fixture-tested only. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
 
 Setup: Practice, MGC, flat. TopstepX in Position Brackets mode with the automatic bracket on and Risk well beyond the 100-tick test orders (suggested $500). Developer tools → Independent order tests. Entry side is selectable. RR must stay in the foreground; leaving it stops the test and closes everything.
 
@@ -228,3 +228,9 @@ Results, tests 1–4 (Risk $500; identical for Buy and Sell):
 - A leftover TP opened a reverse position, which got its own native stop of size 1. The leftover SL was still working and could have added to that position.
 - The amount is for the whole position at opening: 250 ticks for 2 contracts, 500 for 1. It stayed at 250 ticks after reducing to 1. 20 contracts opened at once would therefore be about 25 ticks (calculated, not observed).
 - Close all reached a verified flat account in one round all eight times.
+
+Result, test 5 (Risk $500, Buy): the stop stayed at 500 ticks from the first entry while adding 1 → 2 → 5 → 10. RR moved it to 150 ticks through Order/modify; it stayed there after reducing to 5 and adding 1, always matched the position size, remained the same order, and was cancelled with the native TP at the close.
+
+**Direction approved by the owner (2026-12-23), pending test 6:** the native Position Bracket carries the outermost SL and TP; RR places and coordinates separate orders only for inner split levels. The current Auto OCO implementation stays until the new one is proven.
+
+6. **Native bracket as the outer SL and TP:** open 10 at once; move the native stop to 150 and TP to 200 ticks; let a separate TP take off 4; remove the native TP; add 1; close. Is the opening distance about $500 ÷ 10 = 50 ticks, can the TP be moved and removed on its own, and does the bracket follow a separate TP fill?
