@@ -102,6 +102,7 @@ test('PNL-01 Live workspace forwards chart updates to the shared desktop and mob
  assert.match(source,/const accountSummary=liveAccountSummary\(account,view,displayReady,displayRisk,markSeries,markTime\)/);
  assert.match(source,/const ready=!stale&&!!account&&!!rows\[0\]\?\.available/);
  assert.match(source,/const displayReady=ready\|\|\(!displayStale/);
+ assert.match(source,/accountAge<=30000\);\n \/\/ 30 s matches/);
  assert.match(source,/const accountProps=.*\.\.\.accountSummary/);
  assert.match(source,/<ReplayAccountPanel \{\.\.\.accountProps\} part=\{mobile\?"summary":"all"\}/);
 });
