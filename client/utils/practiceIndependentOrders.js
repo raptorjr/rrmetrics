@@ -12,7 +12,10 @@ const SCALE=Object.freeze([2,5,10]),MOVED=150,MOVED_ALT=200;
 const OUTER=Object.freeze({size:10,inner:4,innerTicks:100,stop:150,target:200});
 // Test 7: the inner SL and the whole-position native stop one tick apart, just
 // behind the market, so a normal move triggers both almost at once.
-const OVERLAP=Object.freeze({size:6,inner:3,near:8,far:9,rounds:3,touchMs:90000,settleMs:45000});
+const OVERLAP=Object.freeze({size:6,inner:3,near:4,far:5,rounds:3,touchMs:120000,settleMs:45000,followMs:5000});
+// Every read is two provider requests, shared with RR's own account updates.
+// Waiting for the market must leave room for them, or RR shows old data.
+const IDLE_POLL_MS=2000;
 const SLOW_FILL_MS=60000;
 const WATCH=Object.freeze([500,1000,1500,2000]);
 const TESTS=Object.freeze([
@@ -69,7 +72,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   // Returns when each part happened, to tell a slow fill from a slow price.
   const fillTarget=async orderId=>{const asked=clock(),m=await price(),sent=clock(),limitPrice=at(m/tickSize-dir*THROUGH);await send('Filling the TP','Order/modify',{accountId:io.accountId,orderId,limitPrice});return {priceWaitMs:Math.round(sent-asked),answerMs:Math.round(clock()-sent),marketTicks:Math.round((m-entry)/tickSize),limitTicks:Math.round((limitPrice-entry)/tickSize)};};
   const reverse=test.id==='reverse',scaling=test.id==='scaling',outer=test.id==='outer',needsNative=reverse||scaling||outer||test.id==='native-net',quantity=outer?OUTER.size:reverse||scaling?1:2;
-  if(test.id==='overlap')return overlappingStops(out,{read,watch,note,until,price,place,send,find,sizeIs,setEntry:n=>{entry=n;}});
+  if(test.id==='overlap')return overlappingStops(out,{read,watch,note,until,price,place,send,find,sizeIs,setEntry:n=>{entry=n;},test});
   await price();
   await place('Market entry','entry',{size:quantity});
   let v=await until(sizeIs(quantity),'The entry did not fill in time.');
@@ -235,7 +238,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
  }
  // Test 7: exits deliberately add up to more than the position. One reverse
  // position proves the risk; clean rounds only show that it did not happen.
- async function overlappingStops(out,{read,watch,note,until,price,place,send,find,sizeIs,setEntry}){
+ async function overlappingStops(out,{read,watch,note,until,price,place,send,find,sizeIs,setEntry,test}){
   const answer={rounds:[]};out.answer=answer;
   const long=dir===1?'long':'short',signed=v=>v.position?(v.position.side===long?1:-1)*v.position.size:0;
   for(let round=1;round<=OVERLAP.rounds;round++){
@@ -248,14 +251,24 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
    const stops=v.raw.orders.filter(o=>o.type===4);
    if(!out.automaticBracket||stops.length!==1)stopWith('No native stop appeared after the entry. In TopstepX choose Position Brackets, set Risk and turn on the automatic bracket.');
    if(signed(v)!==OVERLAP.size)stopWith('The position changed before the test stops were set.');
-   const m=await price(),level=ticks=>at(m/tickSize-dir*ticks);
-   await place('Inner SL','separate SL',{type:4,side:exitSide,size:OVERLAP.inner,stopPrice:level(OVERLAP.near)});
+   let m=await price();const level=ticks=>at(m/tickSize-dir*ticks);
+   const innerId=await place('Inner SL','separate SL',{type:4,side:exitSide,size:OVERLAP.inner,stopPrice:level(OVERLAP.near)});
    const moved=await send('Moving the native stop','Order/modify',{accountId:io.accountId,orderId:stops[0].id,stopPrice:level(OVERLAP.far)},{refusable:true});
-   const row={round,result:'not reached',partialSeen:false,endSize:null};answer.rounds.push(row);
+   const row={round,result:'not reached',partialSeen:false,endSize:null,follows:0};answer.rounds.push(row);
    if(!moved)row.result='native stop not moved';
    else{
-    const wait=async(check,ms)=>{const end=clock()+ms;for(;;){ok();const x=await read();if(check(x))return x;if(clock()>=end)return null;await delay(500);}};
-    const touched=await wait(x=>signed(x)!==OVERLAP.size,OVERLAP.touchMs);
+    let followed=clock();
+    // Keep the stops just behind a market that moves away. Inner SL first, so
+    // it always stays the nearer one. A refusal is fine: it may just have filled.
+    const chase=async()=>{
+     const now=mark();if(!positive(now)||clock()-followed<OVERLAP.followMs||(now-m)*dir<3*tickSize)return;
+     m=now;followed=clock();row.follows++;
+     const inner=await send('Following with the inner SL','Order/modify',{accountId:io.accountId,orderId:innerId,stopPrice:level(OVERLAP.near)},{refusable:true});
+     if(inner)await send('Following with the native stop','Order/modify',{accountId:io.accountId,orderId:stops[0].id,stopPrice:level(OVERLAP.far)},{refusable:true});
+    };
+    publish('running',test.name+': '+label+'waiting for the market to hit both stops');
+    const wait=async(check,ms,follow)=>{const end=clock()+ms;for(;;){ok();const x=await read();if(check(x))return x;if(clock()>=end)return null;await follow?.();await delay(IDLE_POLL_MS);}};
+    const touched=await wait(x=>signed(x)!==OVERLAP.size,OVERLAP.touchMs,chase);
     if(touched){
      row.partialSeen=signed(touched)===OVERLAP.size-OVERLAP.inner;note(label+'first change seen',touched);
      if(signed(touched)>0)await wait(x=>signed(x)<=0,OVERLAP.settleMs);

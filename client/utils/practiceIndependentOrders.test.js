@@ -169,3 +169,12 @@ test('stopping while waiting for the stops closes everything',async()=>{
  const g=gateway({risk:500,target:true}),t=run(g,{tests:['overlap'],delay:async ms=>{await g.delay(ms);if(g.clock()>30000)t.stop();}});
  const r=await t.run();assert.notEqual(r.status,'passed');assert.match(r.tests[0].reason,/Stopped/);assert.equal(r.tests[0].answer.rounds.length,1);assert.deepEqual(g.state(),{orders:[],positions:[]});
 });
+test('overlapping stops follow a rising market, inner SL first, without crowding out RR account updates',async()=>{
+ const g=gateway({risk:500,target:true}),start=round(mark-3);let m=start;
+ const r=await run(g,{tests:['overlap'],mark:()=>m,delay:async ms=>{await g.delay(ms);if(g.clock()>10000&&g.clock()<40000)m=round(m+.1);}}).run();
+ const row=r.tests[0].answer.rounds[0];assert.ok(row.follows>=2,JSON.stringify(row));
+ const moves=g.calls.filter(c=>c.route==='Order/modify').map(c=>c.b),tail=moves.slice(1,3);
+ assert.ok(tail[0].orderId!==tail[1].orderId&&tail[0].stopPrice>tail[1].stopPrice);
+ const reads=g.calls.filter(c=>c.route==='Order/v2/query').length,minutes=r.durationMs/60000;
+ assert.ok(reads*2/minutes<80,'requests per minute '+reads*2/minutes);
+});
