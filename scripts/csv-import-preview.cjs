@@ -125,8 +125,13 @@ async function run() {
         }
         if(pathname==='/api/csv/generic/accounts')return route.fulfill({json:{profile:'fixture',accounts:genericAccounts}});
         if(pathname.startsWith('/api/csv/generic/accounts/')){
-          const account=genericAccounts.find(a=>a.id===pathname.split('/').pop());
-          return route.fulfill({json:{profile:'fixture',account:{...account,format:account.format}}});
+          const account=genericAccounts.find(a=>a.id===pathname.split('/')[5]);
+          if(pathname.endsWith('/fixed-values')){
+            const body=route.request().postDataJSON();assert.equal(body.profile,'fixture');
+            assert.deepEqual(body.expectedFixedValues,account.fixedValues??{});
+            account.fixedValues=Object.fromEntries(Object.entries(body.fixedValues).filter(([,value])=>value.trim()));
+          }
+          return route.fulfill({json:{profile:'fixture',account:{...account,fixedValues:account.fixedValues??{},format:account.format}}});
         }
         if(['/api/csv/generic/preview','/api/csv/generic/import'].includes(pathname)){
           const body=route.request().postDataJSON(),account=genericAccounts.find(a=>a.id===body.accountId)??body.newAccount;
@@ -139,7 +144,7 @@ async function run() {
             assert.equal(body.token,result.token);genericWrites++;
             if(!prior){
               const format=body.format.definition?{...body.format,id:'journal-format',version:1}:savedFormats.find(f=>f.id===body.format.id);
-              genericAccounts.push({...result.account,format,formatId:format.id,formatVersion:format.version,lastImport:'2026-01-03T00:02:00Z'});
+              genericAccounts.push({...result.account,fixedValues:body.rememberFixedValues?body.fixedValues:{},format,formatId:format.id,formatVersion:format.version,lastImport:'2026-01-03T00:02:00Z'});
               genericBatches.push({id:'fixture-batch',accountId:account.id,filename:body.file.name,status:'active',sourceRows:1,importedAt:'2026-01-03T00:02:00Z'});
             }
             result.saved=true;
@@ -1596,6 +1601,8 @@ async function run() {
     await genericWizard.getByRole('button',{name:'Continue',exact:true}).click();
     await genericWizard.getByLabel('Commissions fixed value',{exact:true}).fill('0.8');
     await genericWizard.getByRole('button',{name:'Review',exact:true}).click();
+    const rememberValues=genericWizard.getByRole('checkbox',{name:/Remember these fixed values/});
+    assert.equal(await rememberValues.isChecked(),true);await rememberValues.uncheck();
     await genericWizard.getByRole('button',{name:'Review journal import',exact:true}).click();
     await genericWizard.getByRole('region',{name:'Journal import confirmation'}).waitFor();
     assert.equal(genericWrites,0);
@@ -1645,7 +1652,21 @@ async function run() {
     await genericHistory.getByText('generic-new.csv',{exact:true}).waitFor({state:'hidden'});
     await genericAutomatic.click();
     await genericHistory.getByRole('button',{name:'Change folder',exact:true}).waitFor({state:'hidden'});
+    const fixedValue=genericHistory.getByLabel('Commissions saved fixed value',{exact:true});
+    assert.equal(await fixedValue.inputValue(),'');
+    await fixedValue.fill('0.8');
+    await genericHistory.getByRole('button',{name:'Save fixed values',exact:true}).click();
+    await genericHistory.getByText('Fixed values saved.',{exact:true}).waitFor();
+    assert.deepEqual(genericAccounts[0].fixedValues,{commissions:'0.8'});
     await genericHistory.getByRole('button',{name:'Close',exact:true}).click();
+    await savedTile.locator('input[type=file]').setInputFiles(genericFile);
+    await savedWizard.getByText(/Saved format:/).waitFor();
+    await savedWizard.getByRole('button',{name:'Continue',exact:true}).click();
+    await savedWizard.getByRole('table',{name:'Mapped trade preview'}).waitFor();
+    await savedWizard.getByRole('button',{name:'Back',exact:true}).click();
+    assert.equal(await savedWizard.getByLabel('Commissions fixed value',{exact:true}).inputValue(),'0.8');
+    await savedWizard.getByRole('button',{name:'Cancel',exact:true}).click();
+    await savedWizard.waitFor({state:'hidden'});
     await providerSettings.click();
     await genericCheckbox.click();
     await menuItem.waitFor({state:'detached'});

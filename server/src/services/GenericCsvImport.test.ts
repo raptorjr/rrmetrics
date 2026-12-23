@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import {importGenericFile,listGenericAccounts,getGenericAccount} from './GenericCsvImport';
+import {importGenericFile,listGenericAccounts,getGenericAccount,saveGenericFixedValues} from './GenericCsvImport';
 import {setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,listGenericFolderWatches,readGenericPendingFile,ignoreGenericPendingFile} from './GenericCsvFolderMonitor';
 import {changeGenericBatch} from './GenericCsvBatchHistory';
 import {saveGenericAvailability} from './CsvImportAvailability';
@@ -146,5 +146,73 @@ test('generic automation refuses a different source account and fixed values, pr
   assert.equal(fixed.imported,false);
   assert.match(fixed.watches.find(w=>w.account===otherId)!.pending[0].message??'',/fixed values/);
   assert.equal(count(db,'trades'),2);
+ }finally{db.close();}
+});
+
+test('fixed values are account defaults only; confirmed imports save them, stale tokens/settings fail, and future browser files use them',()=>{
+ const db=fixture();
+ try{
+  const fixedDef=validateDefinition({...definition,mapping:{...definition.mapping,commissions:{mode:'fixed'}}});
+  const body={...initial,format:{name:'Fixed',definition:fixedDef},fixedValues:{commissions:'1'},rememberFixedValues:true};
+  const plan=importGenericFile(db,'owner',body);
+  assert.equal(count(db,'csv_generic_accounts'),0);
+  assert.throws(()=>importGenericFile(db,'owner',{...body,rememberFixedValues:false,token:plan.token},true),/Preview changed/);
+  importGenericFile(db,'owner',{...body,token:plan.token},true);
+  const detail=getGenericAccount(db,'owner',id).account;
+  assert.deepEqual(detail.fixedValues,{commissions:'1'});
+  apply(db,{...body,newAccount:{...body.newAccount,id:otherId},rememberFixedValues:false});
+  assert.deepEqual(getGenericAccount(db,'owner',otherId).account.fixedValues,{});
+  const watcher={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+  setGenericFolderMode(db,'owner',{...watcher,mode:'browser'});startGenericBrowserWatch(db,'owner',watcher);
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watcher,files:[file([row('two')],'next.csv')]}).imported,true);
+  assert.equal(count(db,'trades'),3);
+  const settings={profile:'owner',formatId:detail.format.id,formatVersion:detail.format.version,expectedFixedValues:detail.fixedValues,fixedValues:{commissions:'2'}};
+  assert.throws(()=>saveGenericFixedValues(db,'other',id,{...settings,profile:'other'}),/existing Generic/);
+  assert.throws(()=>saveGenericFixedValues(db,'owner',id,{...settings,fixedValues:{fees:'1'}}),/Unexpected/);
+  assert.throws(()=>saveGenericFixedValues(db,'owner',id,{...settings,fixedValues:{commissions:'-1'}}),/Invalid fixed/);
+  const historical=db.prepare("SELECT id,fees,commissions,manual_pl FROM trades ORDER BY id").all();
+  const future={...scoped([row('three')]),fixedValues:{commissions:'1'},rememberFixedValues:true};
+  const priorPreview=importGenericFile(db,'owner',future);
+  saveGenericFixedValues(db,'owner',id,settings);
+  assert.deepEqual(db.prepare("SELECT id,fees,commissions,manual_pl FROM trades ORDER BY id").all(),historical);
+  assert.throws(()=>saveGenericFixedValues(db,'owner',id,settings),/settings changed/);
+  assert.throws(()=>importGenericFile(db,'owner',{...future,token:priorPreview.token},true),/Preview changed/);
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watcher,files:[file([row('three','7','1','2')],'future.csv')]}).imported,true);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM trades WHERE commissions=2").pluck().get(),1);
+  const conflict=ingestGenericBrowserFiles(db,'owner',{...watcher,files:[file([row('two','7','1','2')],'conflict-new-cost.csv')]});
+  assert.equal(conflict.imported,false);assert.match(conflict.watches[0].pending[0].message??'',/different source details/);
+  const latest=getGenericAccount(db,'owner',id).account;
+  saveGenericFixedValues(db,'owner',id,{...settings,expectedFixedValues:latest.fixedValues,fixedValues:{}});
+  assert.deepEqual(getGenericAccount(db,'owner',id).account.fixedValues,{});
+  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watcher,files:[file([row('four')],'missing-default.csv')]}).imported,false);
+  assert.equal(count(db,'trades'),4);
+ }finally{db.close();}
+});
+test('remembering fixed defaults on an exact duplicate is explicit and creates no new journal rows',()=>{
+ const db=fixture();
+ try{
+  const fixedDef=validateDefinition({...definition,mapping:{...definition.mapping,commissions:{mode:'fixed'}}});
+  apply(db,{...initial,format:{name:'Fixed',definition:fixedDef},fixedValues:{commissions:'1'}});
+  const request={...scoped([row('one')]),fixedValues:{commissions:'1'},rememberFixedValues:true};
+  const preview=importGenericFile(db,'owner',request);
+  assert.deepEqual(getGenericAccount(db,'owner',id).account.fixedValues,{});
+  assert.equal(preview.fileStatus,'already-saved');
+  importGenericFile(db,'owner',{...request,token:preview.token},true);
+  assert.deepEqual(getGenericAccount(db,'owner',id).account.fixedValues,{commissions:'1'});
+  assert.equal(count(db,'trades'),1);assert.equal(count(db,'csv_import_batches'),1);
+ }finally{db.close();}
+});
+test('changed saved fixed values with ID-less history are never automatically applied to a potentially overlapping export',()=>{
+ const db=fixture();
+ try{
+  const fixedDef=validateDefinition({...definition,mapping:{...definition.mapping,commissions:{mode:'fixed'},tradeId:{mode:'none'}}});
+  apply(db,{...initial,format:{name:'IDless',definition:fixedDef},fixedValues:{commissions:'1'},rememberFixedValues:true});
+  const detail=getGenericAccount(db,'owner',id).account;
+  saveGenericFixedValues(db,'owner',id,{profile:'owner',formatId:detail.format.id,formatVersion:detail.format.version,expectedFixedValues:detail.fixedValues,fixedValues:{commissions:'2'}});
+  const watch={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+  setGenericFolderMode(db,'owner',{...watch,mode:'browser'});startGenericBrowserWatch(db,'owner',watch);
+  const result=ingestGenericBrowserFiles(db,'owner',{...watch,files:[file([row('one','7','1','2')],'overlap.csv')]});
+  assert.equal(result.imported,false);assert.match(result.watches[0].pending[0].message??'',/Fixed values differ/);
+  assert.equal(count(db,'trades'),1);
  }finally{db.close();}
 });

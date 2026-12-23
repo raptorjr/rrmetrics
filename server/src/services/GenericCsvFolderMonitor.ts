@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {Db} from '../db/connection';
 import {genericAvailability} from './CsvImportAvailability';
+import {genericMappingDigest} from './GenericCsvSource';
 import {getGenericAccount,readAccount,importGenericFile} from './GenericCsvImport';
 
 const {MAX_BYTES,MAX_STAGED_BYTES,MAX_STAGED_FILES}=require('../../../client/utils/csvImportSandbox.js') as {MAX_BYTES:number;MAX_STAGED_BYTES:number;MAX_STAGED_FILES:number};
@@ -94,11 +95,20 @@ export function ingestGenericBrowserFiles(db:Db,user:string,body:any){
    if(hasBatch(db,user,id,digest)||db.prepare('SELECT 1 FROM csv_folder_pending_files WHERE '+where+' AND content_sha256=?').get(user,id,digest))return false;
    try{
     const detail=getGenericAccount(db,user,id).account;
-    if(Object.values(detail.format.definition.mapping as Record<string,{mode:string}>).some(m=>m.mode==='fixed'))throw Error('This format needs fixed values. Open the import wizard to provide them.');
+    const mapping=detail.format.definition.mapping as Record<string,{mode:string;column?:string}>;
+    const fixedKeys=Object.keys(mapping).filter(k=>mapping[k].mode==='fixed');
+    if(fixedKeys.some(k=>!detail.fixedValues[k]))throw Error('This format needs fixed values. Open account settings or the import wizard to provide them.');
     const table=parseGenericCsv(new TextDecoder('utf-8',{fatal:true}).decode(f.bytes));
     const hints=columnHints(table);
     if(hints.multipleAccounts||hints.account&&hints.account!==detail.name)throw Error('The source account differs from this account. Review before importing.');
-    const request={profile:user,accountId:id,format:{id:detail.format.id,version:detail.format.version},file:{name:f.name,base64:f.base64},fixedValues:{}};
+    // Existing ID-less identity includes economics. Changed defaults could
+    // make an overlapping row look new, so require deliberate file review.
+    if(fixedKeys.length&&(mapping.tradeId?.mode!=='column'||table.rows.some((row:any)=>!String(row[mapping.tradeId.column!]??'').trim()))){
+     const digest=genericMappingDigest(detail.format.definition,detail.fixedValues,detail.currency);
+     if(db.prepare('SELECT 1 FROM csv_import_batches WHERE '+where+' AND mapping_sha256<>? LIMIT 1').get(user,id,digest))
+      throw Error('Fixed values differ from earlier imports without reliable trade IDs. Review overlap before saving this file.');
+    }
+    const request={profile:user,accountId:id,format:{id:detail.format.id,version:detail.format.version},file:{name:f.name,base64:f.base64},fixedValues:detail.fixedValues};
     const preview=importGenericFile(db,user,request);
     importGenericFile(db,user,{...request,token:preview.token},true);
     return true;

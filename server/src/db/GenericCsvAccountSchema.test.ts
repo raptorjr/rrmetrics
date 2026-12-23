@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import {migrateGenericCsvFixedValues} from './GenericCsvFixedValuesMigration';
 
 test('generic CSV account storage is additive, owner-scoped and pins an exact format revision',()=>{
  const db=new Database(':memory:');
@@ -46,6 +47,27 @@ test('generic CSV account storage is additive, owner-scoped and pins an exact fo
   db.prepare("DELETE FROM profiles WHERE id='owner'").run();
   assert.equal(db.prepare('SELECT COUNT(*) FROM csv_generic_accounts').pluck().get(),0);
   assert.equal(db.prepare('SELECT COUNT(*) FROM csv_generic_formats').pluck().get(),0);
+  assert.deepEqual(db.pragma('foreign_key_check'),[]);
+ }finally{db.close();}
+});
+
+test('fixed values migration preserves existing Generic CSV accounts and historical data, defaults empty and is idempotent',()=>{
+ const db=new Database(':memory:');
+ try{
+  const schema=fs.readFileSync(path.join(__dirname,'schema.sql'),'utf8');
+  const prior=schema.replace(/^ fixed_values_json TEXT.*\n/m,'');
+  assert.notEqual(prior,schema);db.pragma('foreign_keys=ON');db.exec(prior);
+  const id='20000000-0000-4000-8000-000000000001',format='10000000-0000-4000-8000-000000000001';
+  db.prepare("INSERT INTO profiles(id,email,password_hash) VALUES('owner','owner@fixture.invalid','fixture')").run();
+  db.prepare("INSERT INTO csv_generic_formats(user_id,format_id,version,name,definition_json) VALUES('owner',?,1,'Fixture','{}')").run(format);
+  db.prepare("INSERT INTO csv_generic_accounts(id,user_id,name,currency_code,format_id,format_version) VALUES(?,'owner','Existing','USD',?,1)").run(id,format);
+  const before=db.prepare('SELECT * FROM csv_generic_accounts').get() as object;
+  db.exec(schema);migrateGenericCsvFixedValues(db);
+  assert.deepEqual(db.prepare('SELECT * FROM csv_generic_accounts').get(),{...before,fixed_values_json:'{}'});
+  db.prepare("UPDATE csv_generic_accounts SET fixed_values_json=?").run('{"fees":"1.20"}');
+  migrateGenericCsvFixedValues(db);db.exec(schema);
+  assert.equal(db.prepare('SELECT fixed_values_json FROM csv_generic_accounts').pluck().get(),'{"fees":"1.20"}');
+  assert.throws(()=>db.prepare("UPDATE csv_generic_accounts SET fixed_values_json='[]'").run());
   assert.deepEqual(db.pragma('foreign_key_check'),[]);
  }finally{db.close();}
 });

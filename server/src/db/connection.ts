@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { DB_PATH, ensureDataDirs } from '../config';
+import {migrateGenericCsvFixedValues} from './GenericCsvFixedValuesMigration';
 import {migrateCsvFolderMonitoring} from './CsvFolderModeMigration';
 
 /** The better-sqlite3 database handle type used across the db layer. */
@@ -25,6 +26,7 @@ export function getDb(): Db {
   const schema=fs.readFileSync(schemaPath, 'utf8');
   db.exec(schema);
   migrateCsvFolderMonitoring(db,schema);
+  migrateGenericCsvFixedValues(db);
 
   const calendarColumns=new Set((db.prepare('PRAGMA table_info(economic_calendar_events)').all() as {name:string}[]).map(c=>c.name));
   if(!calendarColumns.has('weekly_seen'))db.transaction(()=>{
