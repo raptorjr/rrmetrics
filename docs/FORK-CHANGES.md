@@ -1,5 +1,7 @@
 ## CSV import — TopstepX file provenance and account workspace
 
+- Generic CSV account gear can preview and adopt the latest active revision of its existing saved format. Compatible defaults, stable identity, previous journal trades and batch evidence are retained; incompatible defaults are cleared, changed mapping pauses automatic monitoring, and potentially ambiguous revision overlap requires manual review. No schema migration or other provider changes. See `docs/csv-import.md`.
+
 - Generic CSV supports independently mapped, explicit round-trip fee and commission rates per exact instrument and account. Discovered markets appear in the mapping wizard and saved account gear. The approved additive migration stores rates separately; reported costs and previous trades remain unchanged. Unknown rates and changed-rate ID-less overlaps require review, including automatic folder imports. See `docs/csv-import.md`.
 
 - Owner-approved reusable generic CSV format versions: explicit save after valid preview, exact structural recognition across accounts, reuse of mappings and source conventions without storing fixed account values, saved format management (inspect, rename, archive/restore). One additive profile-scoped format table; generic account/trade persistence and import provenance remain future work.

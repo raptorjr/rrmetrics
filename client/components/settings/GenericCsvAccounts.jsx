@@ -101,10 +101,62 @@ function MarketRatesSettings({account,disabled,busy,onBusy}){
   {error&&<p role="alert" className="text-warning break-words">{error} <button type="button" className="underline" disabled={busy} onClick={()=>setRetry(n=>n+1)}>Reload</button></p>}
  </div>;
 }
+function FormatRevisionSettings({account,disabled,busy,onBusy,onUpdated}){
+ const [detail,setDetail]=useState(null),[plan,setPlan]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[retry,setRetry]=useState(0);
+ const alive=useRef(false),working=useRef(false);
+ useEffect(()=>{
+  alive.current=true;let current=true;setError('');setDetail(null);setPlan(null);
+  genericRequest('/accounts/'+encodeURIComponent(account.id)).then(r=>{
+   if(r.profile!==account.profile||r.account?.id!==account.id||!r.account.format||!r.account.latestFormat)throw Error('Account changed. Reopen settings.');
+   if(current)setDetail(r.account);
+  }).catch(e=>{if(current)setError(e.message);});
+  return()=>{current=false;alive.current=false;};
+ },[account.id,account.profile,account.formatVersion,retry]);
+ const update=async(apply=false)=>{
+  if(!detail||working.current||disabled||apply&&!plan)return;
+  working.current=true;onBusy(true);setError('');setNotice('');
+  try{
+   const result=await genericRequest('/accounts/'+encodeURIComponent(account.id)+'/revision/'+(apply?'apply':'preview'),{
+    profile:account.profile,formatId:detail.format.id,expectedVersion:detail.format.version,targetVersion:detail.latestFormat.version,...(apply?{token:plan.token}:{})});
+   if(result.profile!==account.profile||result.accountId!==account.id||!result.token||result.fromVersion!==detail.format.version||result.toVersion!==detail.latestFormat.version||apply&&(!result.saved||result.account?.format?.version!==result.toVersion))throw Error('Could not verify the format revision. Reload settings.');
+   if(alive.current){
+    if(apply){setPlan(null);setDetail(result.account);setNotice(result.pauseAutomatic?'Format updated. Automatic import paused; review a matching file before enabling it again.':'Format updated. Saved trades and files are unchanged.');onUpdated?.();}
+    else setPlan(result);
+   }
+  }catch(e){if(alive.current){setError(e.message);setPlan(null);}}
+  finally{working.current=false;if(alive.current)onBusy(false);}
+ };
+ const previous=detail?.format,latest=detail?.latestFormat;
+ const available=latest&&!latest.archived&&latest.version>previous.version;
+ const label=key=>FIELD_DEFS.find(f=>f.key===key)?.label??key;
+ const mappingText=m=>m?.mode==='column'?m.column:m?.mode==='fixed'?'Fixed value':m?.mode==='market'?'Market rate':m?.mode==='calc'?'Calculated':'Not available';
+ const conventionLabel={decimal:'Number format',dateFormat:'Date order',costSign:'Cost sign',zone:'Source time zone'};
+ return <div className="space-y-2 border-t border-border pt-2">
+  {detail?<div className="flex flex-wrap items-center justify-between gap-2">
+   <div className="min-w-0"><p className="font-medium break-words">{previous.name}</p><p className="text-xs text-text-secondary">{available?'Version '+latest.version+' available':latest.archived?'Latest revision is archived':'Using latest revision'}</p></div>
+   {available&&!plan&&<button className={button} disabled={disabled||busy} type="button" onClick={()=>void update()}>Review format update</button>}
+  </div>:!error&&<p className="text-xs text-text-secondary" role="status">Checking format revisions…</p>}
+  {plan&&<div className="rounded-lg border border-border p-3 space-y-2" aria-label="Format revision preview">
+   <p className="font-semibold">Use version {plan.toVersion} instead of {plan.fromVersion}?</p>
+   {plan.fromName!==plan.toName&&<p className="text-xs">Format name: {plan.fromName} → {plan.toName}</p>}
+   {plan.headersChanged&&<p className="text-xs">CSV headers or delimiter changed.</p>}
+   {plan.changedFields.length>0&&<dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-2 text-xs">{plan.changedFields.map(key=><React.Fragment key={key}><dt className="text-text-secondary">{label(key)}</dt><dd className="break-words">{mappingText(previous.definition.mapping[key])} → {mappingText(latest.definition.mapping[key])}</dd></React.Fragment>)}</dl>}
+   {plan.changedConventions.length>0&&<p className="text-xs">Source conventions changed: {plan.changedConventions.map(k=>conventionLabel[k]??k).join(', ')}.</p>}
+   {!plan.definitionChanged&&<p className="text-xs text-text-secondary">The column mapping and source conventions are unchanged.</p>}
+   {!!plan.removedFixedValues.length&&<p className="text-xs text-warning">Fixed values to clear: {plan.removedFixedValues.map(label).join(', ')}.</p>}
+   {plan.removedRateCount>0&&<p className="text-xs text-warning">{plan.removedRateCount} incompatible market rate entries will be cleared.</p>}
+   {plan.pauseAutomatic&&<p className="text-xs text-warning">Automatic import will switch to Manual. Review a matching file before enabling monitoring again.</p>}
+   <p className="text-xs text-text-secondary">Only future imports use the new revision. Saved trades, annotations and file evidence remain unchanged. Compatible account settings are kept.</p>
+   <div className="flex flex-wrap gap-2 justify-end"><button className={button} disabled={busy} type="button" onClick={()=>setPlan(null)}>Cancel update</button><button className={primary} disabled={disabled||busy} type="button" onClick={()=>void update(true)}>Use latest revision</button></div>
+  </div>}
+  {notice&&<p role="status" className="text-positive text-xs">{notice}</p>}
+  {error&&<p role="alert" className="text-warning break-words">{error} <button className="underline" type="button" disabled={busy} onClick={()=>setRetry(n=>n+1)}>Reload</button></p>}
+ </div>;
+}
 function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevision}){
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0),[plan,setPlan]=useState(null);
  const active=useRef(false),working=useRef(false),confirmIgnore=useConfirm();
- const [fixedBusy,setFixedBusy]=useState(false),[marketBusy,setMarketBusy]=useState(false);
+ const [fixedBusy,setFixedBusy]=useState(false),[marketBusy,setMarketBusy]=useState(false),[formatBusy,setFormatBusy]=useState(false);
  const [folderError,setFolderError]=useState(''),[folderBusy,setFolderBusy]=useState(false);
  const watch=browser?.watches.find(w=>w.account===account.id),local=browser?.local[account.id];
  const pending=watch?.pending??[];
@@ -141,7 +193,7 @@ function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevi
   const bytes=Uint8Array.from(atob(r.file.base64),c=>c.charCodeAt(0));
   if(active.current)onReview(new File([bytes],r.file.name,{type:'text/csv'}));
  }
- return <AppModal title={'Generic CSV account · '+account.name} wide dismissOnBackdrop onCancel={onClose} busy={busy||folderBusy||fixedBusy||marketBusy} initialFocusSelector="[data-generic-settings-close]">
+ return <AppModal title={'Generic CSV account · '+account.name} wide dismissOnBackdrop onCancel={onClose} busy={busy||folderBusy||fixedBusy||marketBusy||formatBusy} initialFocusSelector="[data-generic-settings-close]">
   <div className="space-y-3 text-sm" onDrop={e=>{e.preventDefault();e.stopPropagation();}}>
    <section className="rounded-xl border border-border p-3 sm:p-4 space-y-2">
     <div className="flex items-center gap-2"><h3 className="font-semibold">Account details</h3><InfoTooltip label="About account details" text="This account uses its pinned format revision. Trades and active or removed files are scoped to this account only."/></div>
@@ -150,18 +202,19 @@ function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevi
     <div><dt className="text-xs text-text-secondary">Active files</dt><dd className="font-semibold">{data?data.filter(b=>b.status==='active').length:'—'}</dd></div>
     {data?.some(b=>b.status==='excluded')&&<div><dt className="text-xs text-text-secondary">Removed files</dt><dd className="font-semibold">{data.filter(b=>b.status==='excluded').length}</dd></div>}</dl>
     {account.lastImport&&<p className="text-xs text-text-secondary">Last import: {formatDateTimeEST(account.lastImport)}</p>}
+    <FormatRevisionSettings account={account} disabled={busy||folderBusy||fixedBusy||marketBusy||!!plan} busy={formatBusy} onBusy={setFormatBusy} onUpdated={()=>{browser?.refresh();onChanged?.();}}/>
    </section>
-   <FixedValuesSettings account={account} disabled={busy||folderBusy||marketBusy||!!plan} busy={fixedBusy} onBusy={setFixedBusy}/>
-   <MarketRatesSettings account={account} disabled={busy||folderBusy||fixedBusy||!!plan} busy={marketBusy} onBusy={setMarketBusy}/>
+   <FixedValuesSettings key={account.formatVersion} account={account} disabled={busy||folderBusy||marketBusy||formatBusy||!!plan} busy={fixedBusy} onBusy={setFixedBusy}/>
+   <MarketRatesSettings key={account.formatVersion} account={account} disabled={busy||folderBusy||fixedBusy||formatBusy||!!plan} busy={marketBusy} onBusy={setMarketBusy}/>
    <section className="rounded-xl border border-border p-3 sm:p-4 space-y-3">
     <div className="flex items-center gap-2"><h3 className="font-semibold">Automatic import</h3><InfoTooltip label="About automatic import" text="Choose a dedicated read-only folder for this account. RR scans while a supported browser is open. Only files matching the pinned format and fully known costs are saved automatically. Missing fixed values, different source account names, ambiguous or changed files require review. Original files are never changed."/></div>
-    {browser&&<TopstepMonitoringSettings watch={watch} local={local} loading={browser.loading} disabled={busy||folderBusy||fixedBusy||marketBusy||!!plan} error={folderError||browser.error} onRetry={()=>{setFolderError('');browser.refresh();}} onMode={mode=>void folderAction(()=>browser.setMode(account.id,mode))} onChoose={()=>void folderAction(()=>browser.choose(account.id))}/>}
+    {browser&&<TopstepMonitoringSettings watch={watch} local={local} loading={browser.loading} disabled={busy||folderBusy||fixedBusy||marketBusy||formatBusy||!!plan} error={folderError||browser.error} onRetry={()=>{setFolderError('');browser.refresh();}} onMode={mode=>void folderAction(()=>browser.setMode(account.id,mode))} onChoose={()=>void folderAction(()=>browser.choose(account.id))}/>}
     {watch?.mode==='browser'&&<p className="text-xs text-text-secondary">{watch.enabled?'Monitoring active':'Monitoring inactive · open RR on the device with folder access'}</p>}
     {watch?.lastScan&&<p className="text-xs text-text-secondary">Last scan: {formatDateTimeEST(watch.lastScan)}</p>}
     {pending.length>0&&<div className="space-y-1"><h4 className="font-medium">Files requiring review ({pending.length})</h4>
      {pending.map(p=><div className="border-t border-border py-2 space-y-1" key={p.digest}><p className="font-medium break-all">{p.filename}</p><p className="text-xs text-warning break-words">{p.message}</p><div className="flex gap-2">
-      <button type="button" className={button} disabled={busy||folderBusy||fixedBusy||marketBusy||!!plan} onClick={()=>void folderAction(()=>reviewPending(p))}>Review</button>
-      <button type="button" className={button} disabled={busy||folderBusy||fixedBusy||marketBusy||!!plan} onClick={()=>void folderAction(async()=>{if(!await confirmIgnore({title:'Ignore pending CSV file?',message:'RR will skip these exact bytes for automatic imports into this account. Your original file and saved journal are unchanged. You can still import the file manually.',confirmLabel:'Ignore'})||!active.current)return;browser.adopt(await genericRequest('/folders/ignore',{profile:account.profile,sourceAccount:account.id,digest:p.digest}));})}>Ignore</button>
+      <button type="button" className={button} disabled={busy||folderBusy||fixedBusy||marketBusy||formatBusy||!!plan} onClick={()=>void folderAction(()=>reviewPending(p))}>Review</button>
+      <button type="button" className={button} disabled={busy||folderBusy||fixedBusy||marketBusy||formatBusy||!!plan} onClick={()=>void folderAction(async()=>{if(!await confirmIgnore({title:'Ignore pending CSV file?',message:'RR will skip these exact bytes for automatic imports into this account. Your original file and saved journal are unchanged. You can still import the file manually.',confirmLabel:'Ignore'})||!active.current)return;browser.adopt(await genericRequest('/folders/ignore',{profile:account.profile,sourceAccount:account.id,digest:p.digest}));})}>Ignore</button>
      </div></div>)}
     </div>}
    </section>
@@ -171,7 +224,7 @@ function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevi
    {data?.length===0&&<p className="text-text-secondary">No saved files.</p>}
    {data&&<div className="max-h-72 overflow-auto divide-y divide-border">{data.map(b=><div key={b.id} className="py-2 flex items-center justify-between gap-2">
     <div className="min-w-0"><p className="font-medium break-all">{b.filename}</p><p className="text-xs text-text-secondary">{b.sourceRows} source rows · {formatDateTimeEST(b.importedAt)} · {b.status==='excluded'?'Removed':'Active'}</p></div>
-    <button type="button" className={button} disabled={busy||folderBusy||fixedBusy||marketBusy||!!plan} onClick={()=>void change(b,b.status==='excluded'?'restore':'exclude')}>{b.status==='excluded'?'Restore':'Remove'}</button>
+    <button type="button" className={button} disabled={busy||folderBusy||fixedBusy||marketBusy||formatBusy||!!plan} onClick={()=>void change(b,b.status==='excluded'?'restore':'exclude')}>{b.status==='excluded'?'Restore':'Remove'}</button>
    </div>)}</div>}
    {plan&&<section className="rounded-lg border border-border p-3 space-y-2" aria-label="File action preview">
     <p className="font-semibold break-all">{plan.action==='exclude'?'Remove':'Restore'} {plan.filename}?</p>
@@ -181,7 +234,7 @@ function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevi
    </section>}
    {error&&<p role="alert" className="text-warning break-words">{error} {!data&&<button type="button" className="underline" onClick={()=>setRevision(n=>n+1)}>Retry</button>}</p>}
    </section>
-   <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-generic-settings-close className={button} type="button" disabled={busy||folderBusy||fixedBusy||marketBusy} onClick={onClose}>Close</button></div>
+   <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-generic-settings-close className={button} type="button" disabled={busy||folderBusy||fixedBusy||marketBusy||formatBusy} onClick={onClose}>Close</button></div>
   </div>
  </AppModal>;
 }
