@@ -1,5 +1,7 @@
 ## CSV import — TopstepX file provenance and account workspace
 
+- NinjaTrader has its own CSV import: setting, row, logo and account tiles. It reads the Trades export from Trade Performance with its real commission and fees, checks whether Profit is before or after costs, and handles regional number and date formats. Prop firms on Tradovate accept this export too. Built from the documented layout; not yet verified with a real export. See [csv-import.md](csv-import.md).
+
 - Tradovate and seven prop firms on Tradovate (Apex, Blue Guardian, FundedNext, Lucid, My Funded Futures, Top One, Tradeify) each have their own CSV import: a setting in the provider tile, a row with logo and account tiles, and their own group in the account selector. The Performance and Position History reports need only an account name, time zone and costs. Additive `provider_key` column on CSV accounts. Built from the documented layout; not yet verified with a real export. See [csv-import.md](csv-import.md).
 
 - Generic CSV review fixes (2026-12-23, no schema change): journal edits and deletions no longer lock an account; a removed file can be imported again with a corrected mapping; broker corrections show current and new values with an Update or Keep choice; identical ID-less fills can be confirmed; automatic import continues after a rate change; AM/PM times, currency symbols and accounting negatives are read. Adding a note to an imported trade no longer alters its times, ticker or zero P/L. CSV-first linked Topstep trades can be deleted. See [csv-import.md](csv-import.md).

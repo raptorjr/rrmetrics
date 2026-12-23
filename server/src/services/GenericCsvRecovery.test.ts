@@ -238,7 +238,7 @@ test('each CSV provider has its own setting, accounts and monitoring',()=>withDb
  assert.equal(listCsvProviders(db,'owner').providers.tradovate,false);
  assert.throws(()=>plan(db,{...body,newAccount:{...body.newAccount,provider:'generic'},format:{name:'Mine',...body.format}}),/Import it under Tradovate or your prop firm/);
  assert.throws(()=>plan(db,{...body,file:file([row()])}),/differ from the reviewed format/);
- assert.throws(()=>plan(db,{...body,format:{definition:define()}}),/Invalid Tradovate report format/);
+ assert.throws(()=>plan(db,{...body,format:{definition:define()}}),/This is not a Tradovate/);
  save(db,body);
  assert.equal((listGenericAccounts(db,'owner').accounts[0] as any).provider,'apex_trader_funding');
  assert.deepEqual(listGenericFormats(db,'owner').formats,[],'a provider report is not shown as a user format');
@@ -272,4 +272,27 @@ test('a wrong time zone is corrected without recreating the account',()=>withDb(
  history(db,null,'exclude');
  save(db,{profile:'owner',accountId:id,file:body.file});
  assert.deepEqual(trades(db).map((t:any)=>t.enter_time),['2026-12-18T14:30:00.000Z','2026-12-18T14:35:00.000Z']);
+}));
+test('NinjaTrader exports import with their own costs, renumbered overlaps and equal fills, also for a prop firm',()=>withDb(db=>{
+ const {suggestedMapping,parseGenericCsv}=require('../../../client/utils/genericCsvPreview.js');
+ const {createDefinition}=require('../../../client/utils/genericCsvFormats.js');
+ const head='Trade number,Instrument,Account,Strategy,Market pos.,Qty,Entry price,Exit price,Entry time,Exit time,Entry name,Exit name,Profit,Cum. net profit,Commission,Clearing Fee,Exchange Fee,IP Fee,NFA Fee,MAE,MFE,ETD,Bars,';
+ const line=(n:number,minute:number,name='MES 12-26')=>`${n},${name},APEX-1,,Long,1,6000.25,6001.25,12/18/2026 9:${minute}:00 AM,12/18/2026 9:${minute+1}:00 AM,E,X,$3.76,$0.00,$0.62,$0.10,$0.35,$0.15,$0.02,$0.00,$0.00,$0.00,1,`;
+ const export_=(rows:string[],name='NinjaTrader Grid.csv')=>({name,base64:Buffer.from([head,...rows].join('\n')).toString('base64')});
+ const rows=[line(1,30),line(2,30),line(3,40)],table=parseGenericCsv([head,...rows].join('\n'));
+ const definition=createDefinition(table,suggestedMapping(table),{decimal:'dot',dateFormat:'auto',costSign:'auto',zone:'America/New_York'});
+ for(const provider of ['ninjatrader','apex_trader_funding','tradovate'])saveCsvProvider(db,'owner',{profile:'owner',provider,enabled:true});
+ const body={profile:'owner',newAccount:{id,name:'Eval',currency:'USD',provider:'ninjatrader'},format:{definition},file:export_(rows)};
+ assert.throws(()=>plan(db,{...body,newAccount:{...body.newAccount,provider:'tradovate'}}),/not a Tradovate/);
+ assert.equal(plan(db,{...body,newAccount:{...body.newAccount,provider:'apex_trader_funding'}}).newTrades,3);
+ const preview=plan(db,body);
+ assert.deepEqual([preview.newTrades,preview.identicalTrades],[3,0],'numbered rows prove two separate fills');
+ save(db,body);
+ assert.deepEqual(trades(db).map((t:any)=>[t.ticker,t.gross_pl,t.fees,t.commissions,t.manual_pl]),Array(3).fill(['MESZ6',5,0.62,0.62,3.76]));
+ const watchBody={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+ setGenericFolderMode(db,'owner',{...watchBody,mode:'browser'});startGenericBrowserWatch(db,'owner',watchBody);
+ // A later report starts numbering again and can use the newer contract name.
+ const later=export_([line(1,30,'MES DEC26'),line(2,30,'MES DEC26'),line(3,40,'MES DEC26'),line(4,50,'MES DEC26')],'later.csv');
+ assert.equal(ingestGenericBrowserFiles(db,'owner',{...watchBody,files:[later]}).imported,true);
+ assert.equal(trades(db).length,4);
 }));

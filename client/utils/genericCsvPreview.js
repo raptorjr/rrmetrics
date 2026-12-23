@@ -36,18 +36,22 @@ function parseGenericCsv(text){
  if(typeof text!=='string'||text.length>MAX_BYTES||text.includes('\0')||text.includes('\uFFFD'))throw Error('Choose a valid UTF-8 CSV file of at most 8 MB.');
  const result=Papa.parse(text.replace(/^\uFEFF/,''),{skipEmptyLines:'greedy',delimitersToGuess:[',',';','\t']});
  if(result.errors.length||![',',';','\t'].includes(result.meta.delimiter))throw Error('Could not read the CSV structure. Use comma, semicolon or tab-separated columns.');
- const [rawHeaders,...rawRows]=result.data;
+ let [rawHeaders,...rawRows]=result.data;
+ // Some platforms end every line with a separator: an unnamed, empty column.
+ if(rawHeaders?.length>2&&!rawHeaders.at(-1).trim()&&rawRows.every(r=>r.length===rawHeaders.length-1||r.length===rawHeaders.length&&!r.at(-1).trim())){
+  const width=rawHeaders.length-1;rawHeaders=rawHeaders.slice(0,width);rawRows=rawRows.map(r=>r.slice(0,width));
+ }
  if(!rawHeaders||rawHeaders.length<2||rawHeaders.length>128||!rawRows.length||rawRows.length>50000)throw Error('Choose a file with 2–128 columns and 1–50,000 completed-trade rows.');
  const headers=rawHeaders.map(h=>h.trim());
  if(headers.some(h=>!h)||new Set(headers).size!==headers.length||rawRows.some(r=>r.length!==headers.length))throw Error('Check for duplicate or missing headers and rows with the wrong number of columns.');
  const {adapters}=require('./topstepCsvAdapter');
  if(adapters.some(a=>a.detect(headers)))throw Error('This is a recognized TopstepX export. Use the TopstepX account tile instead.');
- const {convertTradovate}=require('./tradovateCsvAdapter');
- return convertTradovate({headers,rows:rawRows.map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]]))),delimiter:result.meta.delimiter});
+ const {convertReport}=require('./csvProviders');
+ return convertReport({headers,rows:rawRows.map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]]))),delimiter:result.meta.delimiter});
 }
 // A recognized report knows what its columns mean; others are matched by name.
 function suggestedMapping(table){
- if(table.report==='tradovate')return structuredClone(require('./tradovateCsvAdapter').TRADOVATE_MAPPING);
+ if(table.report)return structuredClone(require('./csvProviders').REPORTS[table.report].mapping);
  return initialMapping(table.headers);
 }
 async function inspectGenericFile(file){
@@ -366,4 +370,4 @@ function previewGeneric(table,mapping,settings,collectTrade){
  for(const key of Object.keys(totals))if(errorCount||known[key]!==validCount||!Number.isFinite(totals[key]))totals[key]=null;
  return {account,currency:currency||hints.currency||null,sourceRows:table.rows.length,validCount,errorCount,errors,results,totals,known};
 }
-module.exports={FIELD_DEFS,initialMapping,suggestedMapping,parseGenericCsv,inspectGenericFile,columnHints,numberValue,fixedNumberValue,dateParser,sourceFormats,previewGeneric,marketRateKeys,discoverMarkets,validateMarketRates};
+module.exports={FIELD_DEFS,initialMapping,suggestedMapping,parseGenericCsv,inspectGenericFile,columnHints,numberCandidate,numberValue,fixedNumberValue,dateParser,sourceFormats,previewGeneric,marketRateKeys,discoverMarkets,validateMarketRates};

@@ -86,7 +86,7 @@ export function normalizeGenericFile(file:unknown,config:unknown){
  });
  if(report.errorCount||records.length!==report.sourceRows)
   throw Error('Row '+(report.errors[0]?.row??'?')+': '+(report.errors[0]?.message??'Incomplete source validation.')+' No trades saved.');
- return {reportType:(table.report??null) as string|null,filename,byteCount:bytes.length,contentSha256:sha(bytes),sourceRows:records.length,
+ return {reportType:(table.report??null) as string|null,distinctRows:table.distinctRows===true,filename,byteCount:bytes.length,contentSha256:sha(bytes),sourceRows:records.length,
   sourceAccountName:(columnHints(table).account as string)||null,normalizedSha256:hash(records.map(r=>[r.sourceRow,r.payloadSha256])),
   mappingSha256:genericMappingDigest(definition,fixed,currency,usedRates),records,report,definition};
 }
