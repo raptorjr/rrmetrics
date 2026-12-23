@@ -1,3 +1,43 @@
+## CSV import — TopstepX file provenance and account workspace
+
+- Generic CSV review fixes (2026-12-23, no schema change): journal edits and deletions no longer lock an account; a removed file can be imported again with a corrected mapping; broker corrections show current and new values with an Update or Keep choice; identical ID-less fills can be confirmed; automatic import continues after a rate change; AM/PM times, currency symbols and accounting negatives are read. Adding a note to an imported trade no longer alters its times, ticker or zero P/L. CSV-first linked Topstep trades can be deleted. See [csv-import.md](csv-import.md).
+
+- Generic CSV account gear now supports previewed renaming and protected permanent removal. An approved additive nullable source-account name preserves broker matching independently of the RR display name; row IDs, history and annotations survive renaming. Removal verifies all source evidence and blocks annotated or independently supported trades, revokes monitoring and deletes only the confirmed account scope. See `docs/csv-import.md`.
+
+- Generic CSV account gear can preview and adopt the latest active revision of its existing saved format. Compatible defaults, stable identity, previous journal trades and batch evidence are retained; incompatible defaults are cleared, changed mapping pauses automatic monitoring, and potentially ambiguous revision overlap requires manual review. No schema migration or other provider changes. See `docs/csv-import.md`.
+
+- Generic CSV supports independently mapped, explicit round-trip fee and commission rates per exact instrument and account. Discovered markets appear in the mapping wizard and saved account gear. The approved additive migration stores rates separately; reported costs and previous trades remain unchanged. Unknown rates and changed-rate ID-less overlaps require review, including automatic folder imports. See `docs/csv-import.md`.
+
+- Owner-approved reusable generic CSV format versions: explicit save after valid preview, exact structural recognition across accounts, reuse of mappings and source conventions without storing fixed account values, saved format management (inspect, rename, archive/restore). One additive profile-scoped format table; generic account/trade persistence and import provenance remain future work.
+
+- Generic CSV has its own provider tile and profile-scoped Enable CSV import checkbox (default off). Tools → CSV import appears only when at least one CSV provider is enabled; only enabled providers are shown or offered for routing. Reuses the existing CSV preference table; TopstepX accounts, folder opt-in and imports are unchanged by generic preference changes. Generic remains a read-only mapping preview.
+
+- Generic CSV format questions are now inferred from mapped file values; actual source examples appear only for ambiguous number/date interpretation, mixed cost signs or missing source time zone. Correctly grouped thousands are supported; incompatible conventions and unsafe mixed costs block a valid preview. Fixed numeric values are independent of source conventions. No persistence, schema or TopstepX changes.
+
+- Generic CSV first slice: peer new-account tile, file-first completed-trade mapping and read-only preview, explicit generic fallback for single unknown workspace drops. No saved generic accounts/templates/trades or changes to existing import/reconciliation contracts. See `docs/csv-import.md`.
+
+- Add compact question-mark help beside the CSV import workspace heading for dropping CSV files onto existing and new account tiles or elsewhere in the view. No import behavior changes.
+
+- API-linked CSV accounts are grouped in an initially collapsed provider subsection, with an attention count when review is needed. The original tiles and all actions remain available on expansion; the normal grid contains new and unlinked accounts. Remove duplicate API link status from Account details. Uses existing server binding metadata, not API online status; no data, monitoring or reconciliation changes.
+
+- Owner-approved saved-file removal simplification: default checked **Retain existing trading costs** preserves only exact reported historical totals for independently reconstructed Orders trades in their existing CSV journal links, without new schema or market rates. Fresh Trades and independently reported API costs retain precedence, no unrelated trade inherits a cost, and incomplete executions stay blocked. Confirming removal persists the totals and file state atomically; unchecking reopens the existing missing-cost flow if needed.
+
+- Saved CSV removal now asks inline for historical Orders costs when surviving evidence reconstructs the exact position but loses its fee/commission evidence. Existing cost normalization, full before/after proof, explicit impact confirmation and transactional settings/file status write remain mandatory; incomplete executions, protected journal data or missing independent API costs receive specific instructions instead of a dead-end retry. No schema or reconciliation-rule changes.
+
+- Account-centered TopstepX CSV workspace: provider settings have an Enable CSV import checkbox (owner-approved, persistent profile/provider preference shared across devices); the separate Tools → CSV import view shows provider-grouped icon/account tiles, last file import and actionable status. Scoped CSV positions, tracked files, source date range and link status are in the account gear popup; new versus already-saved files are shown in the server-verified import preview; unresolved fee interpretation is inline and unchanged applied staging is marked saved. Account changes pause the prior device-local folder, protect unsaved staging, and switch retained file history. Folder handles are exact profile/account-scoped; reselect legacy unscoped folders once. No new trades, cost, reconciliation or deletion rule. Only an additive CSV-specific preference table, approved by the owner. Saved file history shows the newest file, with older files in a bounded expandable list refreshed on open; account link status is explicit and Close is bottom-right. Workspace and new-account tile accept drag-and-drop; single-account Orders route by exact name, while Trades/multiple accounts require a deliberate destination. No permanent drop area.
+
+- TopstepX import guidance is available through a compact question mark beside the provider title. The optional modal compares Orders and Trades, recommends Trades for routine journal imports and both matching exports for fuller source evidence, and preserves acknowledgement and folder guidance.
+
+- Optional process-owned background folder imports per existing TopstepX CSV account. Owner-approved additive watch/pending tables retain unresolved original bytes across restart; automatic clean imports reuse the original-byte preview/provenance transaction, while pending cases open the normal wizard. Explicit opt-in, generated server-accessible folders, provider pause, bounded queue/reader, no source mutations and no automatic restore. Browser folder monitoring remains available.
+- Account gear → Import folder now offers a read-only **Test folder access** check for the browser and RR backend separately: permission/mount problems, empty folders, visible CSV counts and up to three recently modified readable/unreadable file samples. No staging, file changes, new permissions or automatic import from a check. See [CSV import](csv-import.md).
+- Supersedes independent browser/background controls with one account-scoped Manual, Browser or Background method in the owner-approved existing watch-table migration. Choose/connect, test selected access, then explicitly start; pause/disconnect before switching. Background folder choices are restricted to approved dedicated profile subfolders. Browser read-only monitoring has a renewable exclusive browser lease. Manual Downloads workflow and existing queued evidence are preserved. No native desktop helper or deployment.
+- Owner-directed simplification: Manual or Browser import only. Choose a read-only device folder and RR automatically checks it whenever the app is open, regardless of selected page/account. No access-test/start/pause/backend setup controls; Manual is the pause. Complete recognized exports reuse transactional provenance import, unanswered files remain queued for the existing wizard. Retire previously configured backend watches at startup without deleting pending evidence; no schema changes or desktop helper.
+- CSV account settings now have one Enable automatic browser import checkbox. Manual selection and drag/drop are always available; uncheck to pause without forgetting the device-local folder, recheck to resume when browser permission is retained (including after reload). No server or schema change.
+
+- Production TopstepX preview/import now receives original CSV bytes, derives its records with the existing server-side CSV adapters, and stores per-account SHA-256 batches and source-row memberships atomically with journal changes.
+- Identical bytes (even renamed) reuse the existing batch; overlapping distinct files can support the same record. Existing pre-tracking source records are protected, not assigned invented file histories.
+- Existing trade identities, exact execution matching and fees remain unchanged. A verified CSV-first exact API match now records an identity alias; subsequent full and append-only journal projection resolves the canonical API key to the original journal row, preserving annotations and blocking conflicting native rows. See [CSV import](csv-import.md) for limits and current behavior. The internal read-only TopstepX batch evidence planner now verifies memberships and reconstructs surviving canonical records for a proposed exclusion or restore, without changing journal rows or batch status. Transactional TopstepX exclusion/restore endpoints now re-prove journal effects, preserve independent API rows, refuse ambiguous or protected changes, and apply status plus journal updates atomically. Saved CSV files now shows persistent, selected-account file history in the TopstepX CSV provider panel. The themed Remove/Restore dialog displays the server-proved journal impact, requires explicit confirmation (including remembered fee interpretation when requested), and refreshes journal/history after success. Staged-only history is labelled separately. Stale or failed actions require fresh preview; originals, independently supported records and protected legacy history remain safe. TradeZella and legacy import behavior are unchanged.
+
 ## PERF-07: versioned app bundle may be cached under device access
 
 - Owner decision (2026-12-19): keep everything secure that needs to be, but let the app code be cached. With passkey device access enabled, the device gate still sets `no-store, private` on every response except one: a `200` response created by `staticAssets` for an exact `?v=<content hash>` match of `/assets/*.js|css`, which keeps `private, max-age=31536000, immutable`.
@@ -1799,6 +1839,46 @@ A stop dragged to the wrong side of the market on the phone was rejected by the 
 - **Server-verified release.** The reservation route releases a lock when it is at least 2 minutes old and the latest complete server account read (started at least 30 s after the lock was taken, received within the last 30 s, full order coverage, no read error) shows no open position and no working or suspended order on the locked contract. Read-only, no provider call; it runs when any RR device checks the lock. Any incomplete, stale or non-flat read keeps the lock. Constants are in `server/src/db/practice-reservation.ts`.
 - **Visible reasons.** Verify/Recover errors and results now appear inside the "Practice submissions locked" box instead of below the order buttons, and a button that cannot run says why. The other-device banner explains the automatic release.
 - **Not changed:** no extra pre-send provider read before a drag (it would delay every modify); a rejected change to an ended order now clears automatically instead. `server/src/db/*.test.ts` is now part of `npm test`.
+
+
+### TopstepX CSV new-account wizard (2026-12-21)
+
+Owner-directed focused UI iteration: start with a dedicated New CSV account tile and file picker. A modal wizard uses the exact existing TopstepX file parser and read-only server preview to ask account identity and only unresolved cost questions, then creates the account on the explicit token-bound import. Cancelling or rejected files cannot write new journal data; existing selected account and folder staging remain separate. Synthetic browser coverage includes Trades-only and Orders-only questions, invalid/cancelled inputs, exact original bytes, stale preview retry, account selection, duplicate refusal, and prior saved-file controls. No drag-and-drop for this tile yet; existing-account wizard and Tools drop area are follow-ups. See `docs/csv-import.md` for scope and checkpoint.
+
+
+### CSV wizard supplemental Trades (2026-12-21)
+
+Owner-requested refinement: add matching Trades CSV directly in the new-account wizard when Orders costs are missing. Preserve the original files, exact account and valid entered rates, use the existing read-only preview on the combined batch, and ask only the remaining questions. Invalid, repeated, or rejected files do not reset the wizard. Original-byte transactional save remains unchanged. Extended the synthetic Chromium acceptance path; see `docs/csv-import.md`.
+
+
+### Compact CSV account tiles (2026-12-21)
+
+Owner-directed layout refinement: responsive narrow account tiles with accent selection (no Selected label), top-right gear popup for all settings/review/history, direct CSV selection or drop for existing accounts, and compact actionable status. Closing preserves staging and folder monitoring; account switching and file history confirmation remain guarded. New-account wizard and all backend contracts unchanged. See `docs/csv-import.md`.
+
+### Separate CSV account settings and import review (2026-12-21)
+
+The gear now opens only account-scoped folder/cost settings and saved file history, with section help behind question marks and one account heading. File selection/drop on the tile opens the separate import review, where missing fee/cost questions and diagnostics belong. Pending/rejected staging remains reopenable via the tile's review action; close preserves staging and monitoring. No importer, journal, server endpoint or provider rules changed. See `docs/csv-import.md`.
+
+### Existing-account CSV question-only imports (2026-12-21)
+
+The existing-account import uses the server's combined-history preview to skip answered questions and display only missing fee interpretation or market costs. Users can add a matching Trades CSV to the same open import; supplemental staging is adopted only after content validation and successful combined preview. Rejected files, failed previews and concurrent staging changes preserve existing files and answers. Explicit journal confirmation remains required. New-account wizard, settings layout, file history, provider and backend contracts are unchanged. See `docs/csv-import.md`.
+
+### Quiet CSV import review (2026-12-21)
+
+Existing-account reviews prioritize authoritative new-position/file status, resulting journal totals, relevant estimated costs and actionable warnings. The repeated account name, redundant zero metrics and local-only technical details no longer dominate. One subdued, initially closed Advanced details disclosure contains optional cost settings, execution diagnostics, staged totals and file history. Existing questions, journal confirmation, settings and backend rules are unchanged.
+
+- Advanced CSV review subsections now share the same compact disclosure styling; staged history has no extra frame within Advanced details. No behavior changes.
+
+
+### Generic CSV automatic browser import
+
+Generic account settings now mirror the CSV settings layout with account details, an opt-in read-only browser folder monitor, pending review and file history. The pinned mapping and existing transactional file provenance verify automatic imports; ambiguous or missing fields require manual review. No schema change or server filesystem watcher; Topstep import remains independent.
+
+
+### Generic CSV remembered fixed values
+
+Owner-approved additive account-only JSON column and idempotent migration. The import wizard can remember values on confirmation; gear settings allow explicit edit/clear. Automatic browser imports reuse saved values, with pending review for missing values or potentially overlapping ID-less exports after changes. No prior trade economics or provider settings are rewritten.
+
 
 ## Close all and ORDER-11 independent-order tests (2026-12-23)
 

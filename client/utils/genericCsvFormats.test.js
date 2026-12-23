@@ -1,0 +1,42 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {initialMapping,previewGeneric}=require('./genericCsvPreview');
+const {createDefinition,validateDefinition,matchingFormats,templateMapping,templateDifferences}=require('./genericCsvFormats');
+const headers=['Symbol','OpenDate','CloseDate','OpenPrice','ClosePrice','Qty','Side','Gross P/L','Fees','Commissions','Account','Currency'];
+const table=(over={},h=headers,delimiter=';')=>({headers:h,delimiter,rows:[{Symbol:'MES',OpenDate:'13/04/2026 10:00Z',CloseDate:'13/04/2026 11:00Z',OpenPrice:'100,50',ClosePrice:'101,50',Qty:'2',Side:'Long','Gross P/L':'20,00',Fees:'-1,20',Commissions:'-0,80',Account:'Private account',Currency:'USD',...over}]});
+const settings={account:'Private account',currency:'USD',decimal:'auto',dateFormat:'auto',costSign:'auto',zone:''};
+const mapping={...initialMapping(headers),fees:{mode:'column',column:'Fees'}};
+test('generic format keeps structural evidence and never stores account-specific fixed values',()=>{
+ const m={...mapping,commissions:{mode:'fixed',value:'0.80'},notes:{mode:'fixed',value:'private note'}};
+ const t=table();
+ assert.equal(previewGeneric(t,m,settings).errorCount,0);
+ const def=createDefinition(t,m,settings);
+ assert.deepEqual(def.conventions,{decimal:'comma',dateFormat:'dmy',costSign:'negative',zone:''});
+ assert.deepEqual(def.mapping.commissions,{mode:'fixed'});
+ assert.deepEqual(templateMapping(def).commissions,{mode:'fixed',value:''});
+ assert.ok(!JSON.stringify(def).includes('Private account'));
+ assert.ok(!JSON.stringify(def).includes('private note'));
+ assert.ok(!JSON.stringify(def).includes('0.80'));
+ assert.throws(()=>validateDefinition({...def,account:'Private account'}),/Unsupported/);
+ assert.throws(()=>validateDefinition({...def,mapping:{...def.mapping,commissions:{mode:'fixed',value:'0.80'}}}),/Invalid mapping/);
+ assert.throws(()=>validateDefinition({...def,mapping:{...def.mapping,fees:{mode:'column',column:'missing'}}}),/Invalid mapping/);
+});
+test('generic format recognizes exact headers irrespective of order, not names or changed delimiters',()=>{
+ const t=table(),def=createDefinition(t,mapping,settings),first={id:'a',name:'One',definition:def,archived:false},second={...first,id:'b',name:'Two'};
+ assert.deepEqual(matchingFormats(table({},[...headers].reverse()),[first,second]),[first,second]);
+ assert.deepEqual(matchingFormats(table({},headers,','),[first]),[]);
+ assert.deepEqual(matchingFormats(table({},[...headers,'Another column']),[first]),[]);
+ assert.deepEqual(matchingFormats(table({},headers.map(h=>h==='Fees'?'Fee':h)),[first]),[]);
+ assert.deepEqual(matchingFormats(t,[{...first,archived:true}]),[]);
+});
+test('generic format keeps ambiguous conventions unanswered until evidence or a user choice exists',()=>{
+ const t=table({OpenDate:'03/03/2026 10:00Z',CloseDate:'03/03/2026 11:00Z',OpenPrice:'100',ClosePrice:'101','Gross P/L':'20',Fees:'0',Commissions:'0'});
+ const def=createDefinition(t,mapping,settings);
+ assert.deepEqual(def.conventions,{decimal:'auto',dateFormat:'auto',costSign:'auto',zone:''});
+ const old=createDefinition(table(),mapping,settings);
+ const next=table({OpenDate:'04/13/2026 10:00Z',CloseDate:'04/13/2026 11:00Z',OpenPrice:'100.50',ClosePrice:'101.50','Gross P/L':'20.00',Fees:'1.20',Commissions:'0.80'});
+ assert.deepEqual(templateDifferences(next,mapping,{...settings,...old.conventions},old),['Number format','Date order','Trading cost sign']);
+ const ambiguous=table({OpenDate:'03/04/2026 10:00Z',CloseDate:'03/04/2026 11:00Z',OpenPrice:'1,234',ClosePrice:'1,235','Gross P/L':'20',Fees:'-1',Commissions:'-1'});
+ assert.equal(previewGeneric(ambiguous,templateMapping(old),{...settings,...old.conventions}).results[0].entryPrice,1.234);
+ assert.equal(previewGeneric(ambiguous,templateMapping(old),{...settings,...old.conventions}).results[0].entryTime,'2026-04-03T10:00:00.000Z');
+});

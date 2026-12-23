@@ -32,6 +32,8 @@ Do not deploy to the user's running Unraid installation unless the user explicit
 
 ## Parallel development — CSV import ownership and review (owner direction 2026-12-18)
 
+**Superseded 2026-12-23:** the owner handed CSV import to Claude to finish, fix and merge. The ChatGPT ownership, integration-branch and hand-over steps below are history; new CSV work uses the ordinary branch and PR workflow into `development`. The import data safety and test rules below still apply.
+
 ChatGPT owns CSV import work in parallel with Claude's work elsewhere in RR Metrics. This section overrides any conflicting older workflow, auto-merge or release-handoff instructions for ChatGPT's CSV work.
 
 ### Synchronization and PRs
@@ -41,7 +43,8 @@ ChatGPT owns CSV import work in parallel with Claude's work elsewhere in RR Metr
 - When every CI job on such a PR has passed on its exact head and no shared-contract approval is pending, ChatGPT merges it into `feature/csv-import-chatgpt` itself (merge commit, no squash), so the owner can test it on the isolated RR Metrics test instance, which runs that branch. Do not ask the owner or Claude to merge these intermediate PRs.
 - Keep the integration branch current by merging `development` into it periodically (never rebase or force-push the integration branch), and keep its CI green. Re-check overlapping work in `development` before each PR; do not rely on an earlier observation.
 - Only when the owner says the CSV feature is finished and tested is one final PR opened from `feature/csv-import-chatgpt` into `development`. Claude then reviews the complete diff and all CSV PRs merged into the integration branch, and merges into `development` only after the owner's go-ahead.
-- Never commit/push directly to `development`, merge anything into `development`, deploy, publish a Babylon Deploy approval, push Docker images or change the running server.
+- Never commit/push directly to `development`, merge anything into `development`, publish a production Babylon Deploy approval, push release Docker images, or change the production RR Metrics server.
+- **Isolated test deployments (owner clarification 2026-12-18):** Develop and verify CSV work in the isolated test workflow. After each focused PR is merged and every required push CI job is green on the exact current `feature/csv-import-chatgpt` head, notify Stefan of the verified commit, CI results and what to test; **Stefan deploys the isolated test instance himself** at `https://rrmetrics-test.babylon.home/trades`. ChatGPT does not deploy or run the production update script, use the production database/container/release channel, publish release approvals, add deployment infrastructure or expand access. Preserve test data and keep real broker credentials/order endpoints out of automated acceptance. Do not claim installation or practical acceptance unless verified. Claude reviews the final development PR only after Stefan confirms the CSV feature is finished and tested.
 - The first coordination PR changes only `AGENTS.md`. Before implementing account tiles, per-account folders or file history, present a written import-batch/source-record membership design to the owner and Claude. Do not implement a schema change before explicit approval.
 
 ### CSV scope

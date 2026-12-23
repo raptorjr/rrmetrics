@@ -3,6 +3,7 @@ const { useState, useRef, useEffect, useCallback } = React;
 const {createPortal}=require('react-dom');
 const Icons = require('./shared/Icons');
 const AccountSwitcher = require('./shared/AccountSwitcher');
+const {useCsvImportAvailability}=require('./settings/CsvSandbox');
 const { cn } = require('../lib/utils');
 
 const {MIN_WIDTH,COLLAPSE_THRESHOLD,MAX_WIDTH,readSidebarLayout,saveSidebarLayout,toggleSidebarLayout,snapWidth,sidebarPreviewRect}=require('../utils/sidebarLayout');
@@ -52,6 +53,7 @@ function SidebarLink({item,active,collapsed,expandedWidth,onNavigate}){
 }
 
 const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, trades, selectedAccounts, setSelectedAccounts, accountBrokers, accountMode, onAccountModeChange, replayAccounts, accountLoading, pendingDeviceRequests=0 }) => {
+  const csvImport=useCsvImportAvailability();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [width,setWidth]=useState(()=>readSidebarLayout(localStorage).width);
   const expandedWidth=useRef(readSidebarLayout(localStorage).expandedWidth);
@@ -210,7 +212,8 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
             <div className="space-y-1">
               <SidebarLink item={{id:'live',label:'Live',icon:Icons.BarChart}} active={currentPage==='live'} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>
               <SidebarLink item={{id:'backtesting',label:'Virtual Trading',icon:Icons.FlaskConical}} active={currentPage==='backtesting'} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>
-               <SidebarLink item={{id:'trading-diagnostics',label:'Trading Diagnostics',icon:Icons.List}} active={currentPage==='trading-diagnostics'} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>
+              {csvImport?.enabled&&<SidebarLink item={{id:'csv-import',label:'CSV import',icon:Icons.FileText}} active={currentPage==='csv-import'} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>}
+              <SidebarLink item={{id:'trading-diagnostics',label:'Trading Diagnostics',icon:Icons.List}} active={currentPage==='trading-diagnostics'} collapsed={isCollapsed} expandedWidth={expandedWidth.current} onNavigate={handleNav}/>
             </div>
           </div>
 

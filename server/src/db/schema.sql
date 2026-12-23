@@ -894,6 +894,201 @@ CREATE TABLE IF NOT EXISTS csv_provider_help (
  PRIMARY KEY(user_id,provider)
 );
 
+-- Owner-approved provider visibility preferences. Separate from help
+-- acknowledgment, journal data, connection settings and import evidence.
+-- Profile-owned Generic CSV mapping definitions. Versions are immutable; the
+-- latest revision is used for recognition and earlier revisions remain auditable.
+CREATE TABLE IF NOT EXISTS csv_generic_formats (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ format_id TEXT NOT NULL CHECK(length(format_id)=36),
+ version INTEGER NOT NULL CHECK(typeof(version)='integer' AND version BETWEEN 1 AND 100),
+ name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
+ definition_json TEXT NOT NULL CHECK(length(definition_json) BETWEEN 2 AND 65536),
+ archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ PRIMARY KEY(user_id,format_id,version)
+);
+
+-- CSV-only account identity. Pin the precise reviewed format revision; the
+-- stable account UUID, not its display name or format, will scope file evidence.
+-- No existing journal or managed broker account is migrated/backfilled.
+CREATE TABLE IF NOT EXISTS csv_generic_accounts (
+ id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36),
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 250 AND name=trim(name)),
+ source_account_name TEXT CHECK(source_account_name IS NULL OR (length(source_account_name) BETWEEN 1 AND 250 AND source_account_name=trim(source_account_name))),
+ currency_code TEXT NOT NULL CHECK(length(currency_code)=3 AND currency_code NOT GLOB '*[^A-Z]*'),
+ format_id TEXT NOT NULL,
+ format_version INTEGER NOT NULL CHECK(typeof(format_version)='integer' AND format_version BETWEEN 1 AND 100),
+ fixed_values_json TEXT NOT NULL DEFAULT '{}' CHECK(length(fixed_values_json)<=65536 AND json_valid(fixed_values_json) AND json_type(fixed_values_json)='object'),
+ market_rates_json TEXT NOT NULL DEFAULT '{}' CHECK(length(market_rates_json)<=65536 AND json_valid(market_rates_json) AND json_type(market_rates_json)='object'),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ FOREIGN KEY(user_id,format_id,format_version)
+   REFERENCES csv_generic_formats(user_id,format_id,version)
+);
+CREATE INDEX IF NOT EXISTS idx_csv_generic_accounts_user ON csv_generic_accounts(user_id,id);
+
+CREATE TABLE IF NOT EXISTS csv_provider_settings (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL,
+ enabled INTEGER NOT NULL CHECK (enabled IN (0,1)),
+ PRIMARY KEY(user_id,provider)
+);
+
+-- CSV PROVENANCE SCHEMA BEGIN (TopstepX production, phase 1)
+-- Storage only. Existing journals are not backfilled or modified here.
+-- The source account key is the adapter's existing immutable source identity
+-- (TopstepX: exact source_name, scoped to the profile). The importer must
+-- validate/pin the current physical account using its existing binding rules.
+CREATE TABLE IF NOT EXISTS csv_import_batches (
+ id TEXT PRIMARY KEY NOT NULL,
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL CHECK(length(provider)>0),
+ source_account_key TEXT NOT NULL CHECK(length(source_account_key)>0),
+ format TEXT NOT NULL CHECK(length(format)>0),
+ filename TEXT NOT NULL CHECK(length(filename) BETWEEN 1 AND 255
+   AND instr(filename,'/')=0 AND instr(filename,char(92))=0 AND instr(filename,char(0))=0),
+ content_sha256 TEXT NOT NULL CHECK(length(content_sha256)=64 AND content_sha256 NOT GLOB '*[^0-9a-f]*'),
+ byte_count INTEGER NOT NULL CHECK(typeof(byte_count)='integer' AND byte_count>0),
+ normalized_sha256 TEXT NOT NULL CHECK(length(normalized_sha256)=64 AND normalized_sha256 NOT GLOB '*[^0-9a-f]*'),
+ adapter_version TEXT NOT NULL CHECK(length(adapter_version)>0),
+ mapping_sha256 TEXT NOT NULL CHECK(length(mapping_sha256)=64 AND mapping_sha256 NOT GLOB '*[^0-9a-f]*'),
+ source_row_count INTEGER NOT NULL CHECK(typeof(source_row_count)='integer' AND source_row_count>0),
+ status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','excluded')),
+ imported_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ excluded_at TEXT,
+ CHECK((status='active' AND excluded_at IS NULL) OR (status='excluded' AND excluded_at IS NOT NULL)),
+ -- Excluded files keep the same identity, so automatic scanning cannot create
+ -- another batch for a removed file. A deliberate restore uses the same batch.
+ UNIQUE(user_id,provider,source_account_key,content_sha256),
+ UNIQUE(id,user_id,provider,source_account_key,format)
+);
+CREATE INDEX IF NOT EXISTS idx_csv_import_batches_scope
+ ON csv_import_batches(user_id,provider,source_account_key,status,imported_at);
+
+-- A provider record identity is not a file fingerprint or a new trade identity.
+-- Retain distinct accepted observations (e.g. Working then Filled) so exclusion
+-- can later replay the existing adapter precedence from surviving evidence.
+-- A protected version represents pre-provenance history, not an invented file.
+CREATE TABLE IF NOT EXISTS csv_source_record_versions (
+ id TEXT PRIMARY KEY NOT NULL,
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL CHECK(length(provider)>0),
+ source_account_key TEXT NOT NULL CHECK(length(source_account_key)>0),
+ format TEXT NOT NULL CHECK(length(format)>0),
+ record_key TEXT NOT NULL CHECK(length(record_key)>0),
+ payload_sha256 TEXT NOT NULL CHECK(length(payload_sha256)=64 AND payload_sha256 NOT GLOB '*[^0-9a-f]*'),
+ payload_json TEXT NOT NULL CHECK(json_valid(payload_json) AND json_type(payload_json)='object'),
+ protected_pre_provenance INTEGER NOT NULL DEFAULT 0 CHECK(protected_pre_provenance IN (0,1)),
+ UNIQUE(user_id,provider,source_account_key,format,record_key,payload_sha256),
+ UNIQUE(id,user_id,provider,source_account_key,format)
+);
+
+-- Every logical source row (CSV header = row 1) has one normalized version.
+-- The redundant scope columns enable composite foreign keys: an owner,
+-- account, provider or format cannot borrow another scope's evidence.
+CREATE TABLE IF NOT EXISTS csv_batch_records (
+ batch_id TEXT NOT NULL,
+ source_record_version_id TEXT NOT NULL,
+ user_id TEXT NOT NULL,
+ provider TEXT NOT NULL,
+ source_account_key TEXT NOT NULL,
+ format TEXT NOT NULL,
+ source_row INTEGER NOT NULL CHECK(typeof(source_row)='integer' AND source_row>=2),
+ PRIMARY KEY(batch_id,source_row),
+ FOREIGN KEY(batch_id,user_id,provider,source_account_key,format)
+   REFERENCES csv_import_batches(id,user_id,provider,source_account_key,format) ON DELETE CASCADE,
+ FOREIGN KEY(source_record_version_id,user_id,provider,source_account_key,format)
+   REFERENCES csv_source_record_versions(id,user_id,provider,source_account_key,format)
+);
+CREATE INDEX IF NOT EXISTS idx_csv_batch_records_version
+ ON csv_batch_records(source_record_version_id);
+
+-- Composite parent keys are required by SQLite to enforce alias ownership and
+-- connection scoping. Both include an already-unique primary key, so no existing
+-- row can conflict with these additive indexes.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_csv_alias_broker_owner
+ ON broker_connections(owner,id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_csv_alias_trade_owner_connection
+ ON trades(user_id,broker_connection_id,id,projectx_trade_id);
+
+-- For a CSV-first journal row later matched with API evidence. The API key is
+-- the exact existing ProjectXSync projectionId (px:<connection>:px:<account>:
+-- <contract>:<first trade id>). Its FK also verifies the target row's stored
+-- ProjectX ID, so an alias cannot claim a different matched account or position.
+-- No new match is implied solely by an alias candidate. Future import/sync code
+-- must verify existing reconciliation evidence before writing/using an alias.
+-- Never cascade-delete a journal trade from an alias or a batch. An alias
+-- cannot disappear just because a batch was excluded; deleting the referenced
+-- trade or connection requires explicit resolution of the alias first.
+CREATE TABLE IF NOT EXISTS csv_projectx_position_aliases (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ broker_connection_id TEXT NOT NULL,
+ account_id INTEGER NOT NULL CHECK(typeof(account_id)='integer' AND account_id>0),
+ api_projection_id TEXT NOT NULL CHECK(
+   substr(api_projection_id,1,length('px:'||broker_connection_id||':px:'||account_id||':'))=
+     'px:'||broker_connection_id||':px:'||account_id||':'
+   AND length(api_projection_id)>length('px:'||broker_connection_id||':px:'||account_id||':')),
+ journal_trade_id TEXT NOT NULL CHECK(substr(journal_trade_id,1,4)='tsx:' AND length(journal_trade_id)>4),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ PRIMARY KEY(user_id,broker_connection_id,account_id,api_projection_id),
+ UNIQUE(journal_trade_id),
+ FOREIGN KEY(user_id,broker_connection_id)
+   REFERENCES broker_connections(owner,id),
+ FOREIGN KEY(user_id,broker_connection_id,journal_trade_id,api_projection_id)
+   REFERENCES trades(user_id,broker_connection_id,id,projectx_trade_id)
+);
+-- CSV PROVENANCE SCHEMA END
+
+-- CSV FOLDER MONITORING SCHEMA BEGIN (owner-approved 2026-12-21)
+-- Independent of saved import evidence. No enrollment/backfill on upgrade.
+-- One configured method per account. Backend folder keys are restricted to the
+-- approved profile root; browsers cannot supply arbitrary filesystem paths.
+CREATE TABLE IF NOT EXISTS csv_folder_watches (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL CHECK(length(provider)>0),
+ source_account_key TEXT NOT NULL CHECK(length(source_account_key) BETWEEN 1 AND 250),
+ folder_key TEXT CHECK(folder_key IS NULL OR (length(folder_key) BETWEEN 1 AND 100 AND folder_key NOT GLOB '*[^a-zA-Z0-9_-]*')),
+ root_key TEXT CHECK(root_key IS NULL OR (length(root_key)=64 AND root_key NOT GLOB '*[^0-9a-f]*')),
+ mode TEXT NOT NULL DEFAULT 'background' CHECK(mode IN ('manual','browser','background')),
+ enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+ browser_owner TEXT CHECK(browser_owner IS NULL OR (length(browser_owner)=32 AND browser_owner NOT GLOB '*[^0-9a-f]*')),
+ last_scan_at TEXT,
+ last_error TEXT CHECK(last_error IS NULL OR length(last_error)<=500),
+ CHECK((folder_key IS NULL) = (root_key IS NULL)),
+ CHECK(mode<>'manual' OR enabled=0),
+ CHECK(mode<>'background' OR enabled=0 OR folder_key IS NOT NULL),
+ CHECK((browser_owner IS NOT NULL) = (mode='browser' AND enabled=1)),
+ PRIMARY KEY(user_id,provider,source_account_key),
+ UNIQUE(user_id,folder_key)
+);
+-- Keep only unresolved snapshots and explicit ignore tombstones here.
+-- Successful imports are proved by the existing csv_import_batches table.
+-- No file or journal row is cascade-deleted when pending evidence is cleared.
+CREATE TABLE IF NOT EXISTS csv_folder_pending_files (
+ user_id TEXT NOT NULL,
+ provider TEXT NOT NULL,
+ source_account_key TEXT NOT NULL,
+ content_sha256 TEXT NOT NULL CHECK(length(content_sha256)=64 AND content_sha256 NOT GLOB '*[^0-9a-f]*'),
+ filename TEXT NOT NULL CHECK(length(filename) BETWEEN 1 AND 255
+  AND instr(filename,'/')=0 AND instr(filename,char(92))=0 AND instr(filename,char(0))=0),
+ byte_count INTEGER NOT NULL CHECK(typeof(byte_count)='integer' AND byte_count BETWEEN 1 AND 8388608),
+ payload BLOB,
+ kind TEXT NOT NULL CHECK(kind IN ('candidate','manual','invalid')),
+ status TEXT NOT NULL CHECK(status IN ('queued','review','ignored')),
+ message TEXT CHECK(message IS NULL OR length(message)<=500),
+ attempt_key TEXT CHECK(attempt_key IS NULL OR (length(attempt_key)=64 AND attempt_key NOT GLOB '*[^0-9a-f]*')),
+ first_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+ CHECK((status='ignored' AND payload IS NULL) OR
+       (status IN ('queued','review') AND typeof(payload)='blob' AND length(payload)=byte_count)),
+ PRIMARY KEY(user_id,provider,source_account_key,content_sha256),
+ FOREIGN KEY(user_id,provider,source_account_key)
+  REFERENCES csv_folder_watches(user_id,provider,source_account_key) ON DELETE CASCADE
+);
+-- CSV FOLDER MONITORING SCHEMA END
+
+
 CREATE TABLE IF NOT EXISTS economic_calendar_preferences (
  user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
  filters_json TEXT NOT NULL, feed_enabled INTEGER NOT NULL DEFAULT 0

@@ -249,6 +249,12 @@ If a check cannot run in the available environment, state that clearly and do no
 
 ## 7. Unraid deployment
 
+### Isolated CSV test instance
+
+Latest owner direction (2026-12-18): ChatGPT develops on dedicated CSV branches, merges green intermediate PRs into `feature/csv-import-chatgpt`, and notifies Stefan after all required push CI jobs succeed on the exact integration commit. Stefan deploys the isolated test instance himself at `https://rrmetrics-test.babylon.home/trades`. ChatGPT never deploys to production or test, publishes a production release approval, uses real broker credentials in automated tests, or modifies deployment infrastructure/CI/access. Claude reviews the complete final CSV PR and merges into `development` only after the owner's explicit acceptance.
+
+### Production deployment (owner-controlled)
+
 The user's known deployment directory is:
 
 `/mnt/user/appdata/RRMetrics`

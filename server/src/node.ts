@@ -21,6 +21,7 @@ import {backgroundProjectXImports} from './services/ProjectXBackgroundImport';
 import {establishStreamBaseline,hasUnverifiedStreamLegs} from './services/ProjectXStreamImport';
 import {chartViewLeases} from './services/chart-view-leases';
 import {pollEconomicCalendar} from './services/EconomicCalendar';
+import {retireTopstepBackgroundWatches} from './services/CsvFolderMonitor';
 
 const BROKER_REFRESH_INTERVAL_MS = 60 * 60 * 1000; // hourly
 const PROJECTX_AUTO_SYNC_POLL_INTERVAL_MS = 15 * 1000;
@@ -38,6 +39,9 @@ const main = async () => {
   getSecretKey();
   initDb();
   await ensureLocalUser(getDb());
+
+  // Retire old backend watches before serving requests. Pending evidence remains available.
+  retireTopstepBackgroundWatches(getDb());
 
   const env = getEnv();
   const port = getPort();

@@ -12,7 +12,7 @@ const useDisplayPreferences=require('./utils/useDisplayPreferences');
 const {filterAccountDomain,filterReplayAccounts,splitReplayAccounts,analyticsPage,tradingPage}=require('./utils/accountScope');
 const { createRoot } = require('react-dom/client');
 const { ConfirmationProvider }=require('./components/shared/AppModal');
-const {CsvSandboxProvider}=require('./components/settings/CsvSandbox');
+const {CsvSandboxProvider,CsvImportPage,useCsvImportRevision}=require('./components/settings/CsvSandbox');
 require('./styles/globals.css');
 
 // Context
@@ -168,6 +168,9 @@ const App = () => {
   },[scope.ready,trades,accountBrokers,selectedAccounts]);
 
   const triggerReload = React.useCallback(() => setReloadTrades(nextReloadRevision), []);
+  // Browser CSV imports can complete while any RR page is open.
+  const csvRevision=useCsvImportRevision(),lastCsvRevision=React.useRef(csvRevision);
+  useEffect(()=>{if(lastCsvRevision.current!==csvRevision){lastCsvRevision.current=csvRevision;triggerReload();}},[csvRevision,triggerReload]);
 
   useThemeFavicon(appearance.theme.mode,appearance.theme.colors);
   // Onboarding and appearance use independent profile-scoped preferences.
@@ -496,6 +499,8 @@ const App = () => {
         return null; // Stable Virtual host is rendered independently below.
       case 'settings':
         return <SettingsPage onSyncComplete={triggerReload} onNavigate={navigate} appearance={appearance} displayPreferences={displayPreferences} tags={tags} triggerReload={triggerReload} />;
+      case 'csv-import':
+        return <CsvImportPage triggerReload={triggerReload} />;
       case 'trading-diagnostics':
         return <TradingDiagnosticsPage />;
       case 'syncer':

@@ -1,0 +1,64 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {normalizeGenericFile} from './GenericCsvSource';
+const {initialMapping}=require('../../../client/utils/genericCsvPreview.js');
+const {validateDefinition}=require('../../../client/utils/genericCsvFormats.js');
+const headers=['Symbol','EntryTime','ExitTime','EntryPrice','ExitPrice','Qty','Side','GrossPL','NetPL','ExchangeFees','Commission','TradeID'];
+const definition=validateDefinition({schemaVersion:1,headers,delimiter:',',mapping:initialMapping(headers),conventions:{decimal:'auto',dateFormat:'auto',costSign:'auto',zone:''}});
+const config={account:'Fixture',currency:'USD',definition};
+const row=(id:string,net='8',fees='1',commission='1')=>['MGC','2026-12-01T10:00:00Z','2026-12-01T10:05:00Z','10','11','1','Long','10',net,fees,commission,id].join(',');
+const file=(rows:string[],columns=headers)=>({name:'fixture.csv',base64:Buffer.from([columns.join(','),...rows].join('\n')).toString('base64')});
+test('validates every original row, stable exported IDs, fees and completed trades without writes',()=>{
+ const rows=Array.from({length:12},(_,i)=>row('id'+i));
+ const first=normalizeGenericFile(file(rows),config);
+ assert.equal(first.sourceRows,12);
+ assert.equal(first.records.length,12);
+ assert.equal(first.records[11].sourceRow,13);
+ assert.equal(first.report.results.length,10,'preview is still bounded');
+ assert.equal(JSON.parse(first.records[11].payloadJson).fees,1);
+ assert.equal(normalizeGenericFile(file(rows),config).contentSha256,first.contentSha256);
+ const reordered=normalizeGenericFile(file([...rows].reverse()),config);
+ assert.notEqual(reordered.contentSha256,first.contentSha256);
+ assert.equal(reordered.records[11].recordKey,first.records[0].recordKey);
+ assert.throws(()=>normalizeGenericFile(file([...rows,row('bad','20')]),config),/Row 14/);
+});
+test('rejects ambiguous or conflicting identities and incomplete cost evidence',()=>{
+ const identical=normalizeGenericFile(file([row('same'),row('same')]),config);
+ assert.equal(identical.records[0].recordKey,identical.records[1].recordKey);
+ assert.throws(()=>normalizeGenericFile(file([row('same'),row('same','7','2','1')]),config),/Conflicting rows/);
+ assert.equal(normalizeGenericFile(file([row(''),row('')]),config).records.length,2); // import asks for confirmation
+ assert.throws(()=>normalizeGenericFile(file([row('one'),row('')]),config),/with and without an exported ID/);
+ assert.throws(()=>normalizeGenericFile(file([row('one','8','','')]),config),/must be known/);
+ const derived=normalizeGenericFile(file([row('one','8','1','')]),config);
+ assert.equal(JSON.parse(derived.records[0].payloadJson).commissions,1);
+ const zero=normalizeGenericFile(file([row('one','10','','')]),config);
+ assert.equal(JSON.parse(zero.records[0].payloadJson).fees,0);
+ assert.throws(()=>normalizeGenericFile(file([row('one')]),{...config,currency:''}),/currency/);
+ assert.throws(()=>normalizeGenericFile({name:'fixture.csv',base64:Buffer.from([0xff,0xfe]).toString('base64')},config),/UTF-8/);
+ const fixedDefinition=validateDefinition({...definition,mapping:{...definition.mapping,commissions:{mode:'fixed'}}});
+ const fixed=normalizeGenericFile(file([row('one','8','1','')]),{...config,definition:fixedDefinition,fixedValues:{commissions:'1'}});
+ assert.equal(JSON.parse(fixed.records[0].payloadJson).commissions,1);
+ assert.throws(()=>normalizeGenericFile(file([row('one')]),{...config,definition:fixedDefinition}),/fixed mapping value/);
+ assert.throws(()=>normalizeGenericFile(file([row('one')]),{...config,fixedValues:{quantity:'10'}}),/Unexpected fixed/);
+ assert.throws(()=>normalizeGenericFile({...file([row('one')]),base64:'!!!!'},config),/valid original/);
+ assert.throws(()=>normalizeGenericFile(file([row('one')],[...headers.slice(0,-1),'Different']),config),/headers/);
+});
+
+test('market rates are explicit round-trip costs per unit, exact-symbol and independent of reported costs',()=>{
+ const marketDefinition=validateDefinition({...definition,mapping:{...definition.mapping,fees:{mode:'market'}}});
+ const marketRates={MGC:{fees:'0.25'},MES:{fees:'0'}};
+ const costs={...config,definition:marketDefinition,marketRates};
+ const trade=row('market','8.5','','1').replace(',1,Long,',',2,Long,');
+ const parsed=normalizeGenericFile(file([trade,trade.replace('MGC','MES').replace('8.5','9').replace('market','zero')]),costs);
+ assert.deepEqual(parsed.records.map(r=>JSON.parse(r.payloadJson).fees),[0.5,0]);
+ assert.deepEqual(parsed.records.map(r=>JSON.parse(r.payloadJson).commissions),[1,1]);
+ assert.throws(()=>normalizeGenericFile(file([trade]),{...costs,marketRates:{}}),/rate for MGC/);
+ assert.throws(()=>normalizeGenericFile(file([trade.replace('MGC','MGCG7')]),costs),/rate for MGCG7/);
+ assert.throws(()=>normalizeGenericFile(file([trade]),{...costs,marketRates:{MGC:{fees:'-1'}}}),/nonnegative/);
+ assert.throws(()=>normalizeGenericFile(file([trade]),{...costs,marketRates:{MGC:{commissions:'1'}}}),/Unexpected/);
+ assert.throws(()=>normalizeGenericFile(file([trade.replace('8.5','8')]),costs),/disagree/);
+ assert.throws(()=>validateDefinition({...definition,mapping:{...definition.mapping,quantity:{mode:'market'}}}),/Invalid mapping/);
+ const single=normalizeGenericFile(file([trade]),costs);
+ assert.equal(single.mappingSha256,normalizeGenericFile(file([trade]),{...costs,marketRates:{MGC:{fees:'0.25'},OTHER:{fees:'50'}}}).mappingSha256);
+ assert.notEqual(single.mappingSha256,normalizeGenericFile(file([trade.replace('8.5','8')]),{...costs,marketRates:{MGC:{fees:'0.5'}}}).mappingSha256);
+});

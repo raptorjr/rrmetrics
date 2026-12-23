@@ -1,4 +1,5 @@
 import {syncTopstepCsv,hasCsvBinding,linkedMessage} from './TopstepJournal';
+import {readTopstepPositionAliases,missingAliasMessage,staleAliasMessage} from './TopstepPositionAliases';
 import type { Db } from '../db/connection';
 import type { ProjectXTradeLeg, ReconstructedPosition } from './ProjectXReconstruction';
 import { reconstructProjectXPositions } from './ProjectXReconstruction';
@@ -114,15 +115,31 @@ export function reconcileProjectXHistory(
     const csv = appendOnly?{ids:new Set<string>(),matched:new Set<string>(),warnings:[] as string[]}:syncTopstepCsv(db,userId,connectionId,allLegs,reinstatedVoidedOrderKeys,multiplier);
     if(appendOnly&&reconstruction.warnings.length)throw Error('Incomplete stream reconstruction');
     reconstruction.warnings.push(...csv.warnings);
-    const existingPositionIds = new Set(
-      (db.prepare(`SELECT id FROM trades WHERE user_id = ? AND broker_connection_id = ? AND projectx_source = 'projectx'`).all(userId, connectionId) as Array<{ id: string }>).map(row => row.id),
-    );
+    // Resolve aliases only after CSV reconciliation has had a chance to record
+    // a freshly verified exact match. The canonical provider key stays unchanged.
+    const aliases=readTopstepPositionAliases(db,userId,connectionId);
+    const aliasByJournalId=new Map([...aliases.values()].map(a=>[a.journalTradeId,a]));
+    const existingRows=db.prepare(`SELECT id,projectx_trade_id FROM trades WHERE user_id = ? AND broker_connection_id = ? AND projectx_source = 'projectx'`)
+      .all(userId,connectionId) as Array<{id:string;projectx_trade_id:string|null}>;
+    const existingPositionIds = new Set(existingRows.map(row=>row.id));
+    // Older CSV-first rows may already carry an exact API key but lack the
+    // newly introduced alias. Do not infer a match or generate a duplicate:
+    // a complete reconciliation must prove the match and record the alias.
+    const unaliasedKeys=new Set(existingRows.filter(r=>r.id.startsWith('tsx:')&&r.projectx_trade_id&&!aliasByJournalId.has(r.id))
+      .map(r=>r.projectx_trade_id));
     let newTradesImported = 0;
     const currentPositionIds = new Set(csv.ids);
     clearCurrentIds.run();
 
     for (const position of reconstruction.positions) {
-      if (csv.matched.has(position.positionKey)) continue;
+      const projectionId = `px:${connectionId}:${position.positionKey}`;
+      const alias=aliases.get(projectionId);
+      if(unaliasedKeys.has(projectionId))throw Error(missingAliasMessage);
+      if (csv.matched.has(position.positionKey)) {
+        if(alias&&!csv.ids.has(alias.journalTradeId))throw Error(missingAliasMessage);
+        continue;
+      }
+      const rowId=alias?.journalTradeId??projectionId;
       const accountName = accountNames.get(position.accountId) || `ProjectX ${position.accountId}`;
       const ticker = contractNames[position.contractId] || position.contractId;
       const scaled: ReconstructedPosition = {
@@ -134,19 +151,18 @@ export function reconcileProjectXHistory(
         netPL: position.netPL * multiplier,
       };
 
-      const projectionId = `px:${connectionId}:${position.positionKey}`;
-      rememberCurrentId.run(projectionId);
-      currentPositionIds.add(projectionId);
-      if(appendOnly&&existingPositionIds.has(projectionId)){
-        const old=db.prepare('SELECT enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions FROM trades WHERE id=?').get(projectionId) as Record<string,unknown>;
+      rememberCurrentId.run(rowId);
+      currentPositionIds.add(rowId);
+      if(appendOnly&&existingPositionIds.has(rowId)){
+        const old=db.prepare('SELECT enter_time,exit_time,enter_price,exit_price,quantity,manual_pl,gross_pl,fees,commissions FROM trades WHERE id=?').get(rowId) as Record<string,unknown>;
         const expected={enter_time:position.enterTime,exit_time:position.exitTime,enter_price:position.enterPrice,exit_price:position.exitPrice,quantity:scaled.quantity,manual_pl:scaled.netPL,gross_pl:scaled.grossPL,fees:scaled.fees,commissions:scaled.commissions};
         if(Object.entries(expected).some(([k,v])=>old[k]!==v))throw Error('Stream event would revise existing journal position');
         continue;
       }
       if(appendOnly&&!trades.some(leg=>leg.accountId===position.accountId&&position.tradeIds.includes(leg.id)))throw Error('Stream event would backfill unrelated history');
-      if (!existingPositionIds.has(projectionId)) newTradesImported += 1;
+      if (!existingPositionIds.has(rowId)) newTradesImported += 1;
       insertPosition.run(
-        projectionId,
+        rowId,
         userId,
         ticker,
         position.enterTime,
@@ -180,7 +196,9 @@ export function reconcileProjectXHistory(
     for (const existingId of existingPositionIds) {
       if (currentPositionIds.has(existingId)) continue;
       if(appendOnly)throw Error('Stream event would remove existing journal position');
-      if (unsafePrefixes.some(prefix => existingId.startsWith(prefix))) continue;
+      const alias=aliasByJournalId.get(existingId);
+      if (unsafePrefixes.some(prefix => (alias?.apiProjectionId??existingId).startsWith(prefix))) continue;
+      if(alias)throw Error(staleAliasMessage);
       deleteStaleProjectionById.run(existingId, userId, connectionId);
     }
     return { ...reconstruction, newTradesImported, rawLegCount: allLegs.length };

@@ -84,7 +84,8 @@ test('folder scanner discards a file changed during read or reset',async()=>{
 test('CSV import UI renders all timestamps through shared display helpers',()=>{
  const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/settings/CsvSandbox.jsx'),'utf8');
  assert.doesNotMatch(source,/\.toLocale(?:DateString|TimeString|String)\(\)/);
- assert.match(source,/formatTimeEST\(s\.status\.at\)/);
+ // Browser import now exposes no scan timestamp; journal timestamps still use shared helpers.
+ assert.doesNotMatch(source,/Last browser check|Last backend check/);
  for(const instant of ['p.exitTime','h.at','v.warningAt'])assert.ok(source.includes('formatDateTimeEST('+instant+')'));
 });
 
@@ -240,4 +241,44 @@ test('overlapping exports advance working orders once and reject conflicting ter
  assert.equal(add({...working,Status:'Cancelled'}).status,'Needs review');
  assert.equal(stage.snapshot().records.length,1);
  assert.equal(stage.snapshot().records[0].status,'Filled');
+});
+
+
+test('original file bytes are staged only after successful recognition and retained across overlapping file versions',async()=>{
+ const {readCsvFile}=require('./csvImportSandbox');
+ const stage=createStaging(),source=csv(th,tradeRows);
+ const raw=await readCsvFile(new File([source+'\r\n'],'history.csv'));
+ assert.equal(Buffer.from(raw.base64,'base64').toString('utf8'),source+'\r\n');
+ assert.equal(stage.import(raw.text,'waiting.csv',adapters,{},raw).status,'Awaiting account');
+ assert.equal(stage.snapshot().files.length,0);
+ assert.equal(stage.import(raw.text,'history.csv',adapters,config,raw).status,'Imported');
+ assert.equal(stage.import(raw.text,'renamed.csv',adapters,config,raw).status,'Imported');
+ assert.equal(stage.snapshot().files.length,1);
+ const changed=await readCsvFile(new File([source],'history.csv'));
+ assert.equal(stage.import(changed.text,'history.csv',adapters,config,changed).status,'Imported');
+ assert.equal(stage.snapshot().files.length,2);
+ const invalid=await readCsvFile(new File(['a,b\n1,2'],'bad.csv'));
+ assert.equal(stage.import(invalid.text,'bad.csv',adapters,config,invalid).status,'Needs review');
+ assert.equal(stage.snapshot().files.length,2);
+ assert.equal(stage.snapshot().records.length,tradeRows.length);
+ stage.clear();
+ assert.equal(stage.snapshot().files.length,0);
+});
+
+test('supplemental staging fork preserves the original history, bytes and records until adopted',async()=>{
+ const {readCsvFile}=require('./csvImportSandbox');
+ const original=createStaging(),orders=await readCsvFile(new File([csv(oh,orderRows)],'orders.csv'));
+ const trades=await readCsvFile(new File([csv(th,tradeRows)],'trades.csv'));
+ assert.equal(original.import(orders.text,'orders.csv',adapters,config,orders).status,'Imported');
+ original.reject('bad.csv','Invalid file');
+ const before=original.snapshot(),candidate=original.fork();
+ assert.deepEqual(candidate.snapshot(),before);
+ assert.equal(candidate.import(trades.text,'trades.csv',adapters,config,trades).status,'Imported');
+ assert.equal(candidate.snapshot().files.length,2);
+ assert.equal(candidate.snapshot().records.length,orderRows.length+tradeRows.length);
+ assert.deepEqual(original.snapshot(),before);
+ assert.equal(candidate.import(trades.text,'renamed.csv',adapters,config,trades).status,'Imported');
+ assert.equal(candidate.snapshot().files.length,2);
+ candidate.clear();
+ assert.deepEqual(original.snapshot(),before);
 });

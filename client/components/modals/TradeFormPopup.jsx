@@ -474,23 +474,23 @@ const TradeFormPopup = ({ isOpen, onClose, onBack, triggerReload, editingTrade, 
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label htmlFor="enterPrice" className={labelClass}>Enter Price <span className="text-text-muted font-normal normal-case">(or use P/L)</span></label>
-                <input id="enterPrice" type="number" step="0.01" min="0" name="enterPrice" placeholder="0.00" defaultValue={isEditing ? editingTrade.enterPrice || '' : ''} className={inputClass} />
+                <input id="enterPrice" type="number" step="any" min="0" name="enterPrice" placeholder="0.00" defaultValue={isEditing ? editingTrade.enterPrice || '' : ''} className={inputClass} />
               </div>
               <div>
                 <label htmlFor="exitPrice" className={labelClass}>Exit Price <span className="text-text-muted font-normal normal-case">(or use P/L)</span></label>
-                <input id="exitPrice" type="number" step="0.01" min="0" name="exitPrice" placeholder="0.00" defaultValue={isEditing ? editingTrade.exitPrice || '' : ''} className={inputClass} />
+                <input id="exitPrice" type="number" step="any" min="0" name="exitPrice" placeholder="0.00" defaultValue={isEditing ? editingTrade.exitPrice || '' : ''} className={inputClass} />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label htmlFor="quantity" className={labelClass}>Quantity</label>
-                <input id="quantity" type="number" step="0.01" name="quantity" placeholder="1" defaultValue={isEditing ? editingTrade.quantity : ''} className={inputClass} />
+                <input id="quantity" type="number" step="any" name="quantity" placeholder="1" defaultValue={isEditing ? editingTrade.quantity : ''} className={inputClass} />
                 <p className="text-text-muted text-xs mt-0.5">Use negative for short trades</p>
               </div>
               <div>
                 <label htmlFor="manualPL" className={labelClass}>P/L <span className="text-text-muted font-normal normal-case">(or use prices)</span></label>
-                <input id="manualPL" type="number" step="0.01" name="manualPL" placeholder="Required if no prices" defaultValue={isEditing && editingTrade.manualPL ? editingTrade.manualPL : ''} className={inputClass} />
+                <input id="manualPL" type="number" step="any" name="manualPL" placeholder="Required if no prices" defaultValue={isEditing && editingTrade.manualPL != null ? editingTrade.manualPL : ''} className={inputClass} />
               </div>
             </div>
 

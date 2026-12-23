@@ -205,6 +205,14 @@ export async function updateTrade(
   );
 
   const run = db.transaction(() => {
+    // The edit form shows whole seconds and upper-cases the ticker. Keep the
+    // stored value when that is the only difference, so adding a note cannot
+    // alter an imported trade.
+    const stored = db.prepare('SELECT ticker, enter_time, exit_time FROM trades WHERE id = ? AND user_id = ?')
+      .get(data._id, userId) as { ticker: string; enter_time: string; exit_time: string } | undefined;
+    const second = (value: string) => Math.floor(Date.parse(value) / 1000);
+    const keepTime = (next: string, old?: string) => (old && second(old) === second(next) ? old : next);
+    const keepTicker = stored && stored.ticker.toUpperCase().trim() === data.ticker ? stored.ticker : data.ticker;
     const result = db.prepare(
       `UPDATE trades SET
          ticker = ?, enter_time = ?, exit_time = ?, enter_price = ?,
@@ -212,9 +220,9 @@ export async function updateTrade(
          comments = ?, is_eval = ?, account = ?
        WHERE id = ? AND user_id = ?`,
     ).run(
-      data.ticker,
-      data.enterTime,
-      data.exitTime,
+      keepTicker,
+      keepTime(data.enterTime, stored?.enter_time),
+      keepTime(data.exitTime, stored?.exit_time),
       data.enterPrice,
       data.exitPrice,
       data.quantity,
@@ -250,7 +258,7 @@ export async function deleteTrade(
   userId: string,
   tradeId: string,
 ): Promise<void> {
-  db.prepare('DELETE FROM trades WHERE id = ? AND user_id = ?').run(tradeId, userId);
+  await bulkDeleteTrades(db, userId, [tradeId]);
 }
 
 export async function bulkInsertTrades(
@@ -478,7 +486,13 @@ export async function bulkDeleteTrades(
   tradeIds: string[],
 ): Promise<number> {
   let deleted = 0;
-  for (const group of chunk(tradeIds)) {
+  const run = db.transaction(() => { for (const group of chunk(tradeIds)) {
+    // A CSV-first Topstep trade has a mapping to its API identity. The mapping
+    // goes with the trade; a later full sync then treats it like any API trade.
+    db.prepare(
+      `DELETE FROM csv_projectx_position_aliases
+       WHERE user_id = ? AND journal_trade_id IN (${placeholders(group.length)})`,
+    ).run(userId, ...group);
     const result = db
       .prepare(
         `DELETE FROM trades
@@ -486,6 +500,7 @@ export async function bulkDeleteTrades(
       )
       .run(userId, ...group);
     deleted += result.changes;
-  }
+  } });
+  run();
   return deleted;
 }
