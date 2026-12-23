@@ -2,6 +2,10 @@ const tradingTrace=require('../../utils/tradingDiagnostics');
 const {createAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
 const {parsePracticeTest,createAutomatedSuite,readOnlyFlatRecovery}=require('../../utils/practiceAutomatedSuite');
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
+const PracticeIndependentOrdersPanel=require('./PracticeIndependentOrdersPanel');
+const {createPracticeDirectIo,createPracticeCloseAll}=require('../../utils/practiceCloseAll');
+const {createIndependentOrderTests,RESULT_SCHEMA:INDEPENDENT_SCHEMA}=require('../../utils/practiceIndependentOrders');
+const {createPracticeRequestTrace}=require('../../utils/practiceNativeOrderReads');
 const {useDeveloperTools}=require('../../utils/developerTools');
 const {streamAuthorityActive,refreshStreamAuthority,useStreamAuthority}=require('../../utils/streamAuthority');
 const {liveRequest}=require('../../utils/liveAccess');
@@ -35,6 +39,10 @@ const {authFetch}=require('../../helper');
 const {captureLiveEntryDrawings,saveLiveEntryDrawings}=require('../../utils/liveDrawingEvidence');
 const {captureLiveEntryStrategy,saveLiveEntryStrategy}=require('../../utils/liveStrategyEvidence');
 const {PRESET_MAX,validPresets,restoredLiveTicket,restoredNativeEntry,restoredPracticeScenario,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
+// Last independent-order result on this device (no account or order numbers),
+// so a phone that reloads the page does not lose it before it is copied.
+const INDEPENDENT_KEY='rr:practice-independent-result:v1';
+const savedIndependentResult=()=>{try{const r=JSON.parse(window.localStorage.getItem(INDEPENDENT_KEY));return r?.schema===INDEPENDENT_SCHEMA&&Array.isArray(r.tests)&&r.tests.every(t=>Array.isArray(t?.steps)&&t.steps.every(x=>Array.isArray(x?.orders)))?r:null;}catch{return null;}};
 const noop=()=>{};
 const field='w-full rounded border border-border bg-bg-input px-3 py-2 text-sm';
 const button='rounded border border-border px-3 py-2 text-xs disabled:opacity-40';
@@ -55,6 +63,9 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  useEffect(()=>{if(!streamAuthority.enabled)return;let stop=false;const tick=()=>{if(!stop)void refreshStreamAuthority(()=>liveRequest('stream-shadow',null,{}));};tick();const t=setInterval(tick,60000);return()=>{stop=true;clearInterval(t);};},[streamAuthority.enabled,streamAuthority.since]);
  const session=useRef(null),controller=useRef(null),scope=useRef(null),running=useRef(false),traceOperation=useRef(null);
  const scenarioRun=useRef(null),scenarioLate=useRef(null),[scenarioActive,setScenarioActive]=useState(false),[scenarioResult,setScenarioResult]=useState(null),[scenarioSource,setScenarioSource]=useState(SAMPLE);
+ const [independentActive,setIndependentActive]=useState(false),[independentResult,setIndependentResult]=useState(savedIndependentResult);
+ const directRef=useRef(null),[closingAll,setClosingAll]=useState(false),[closeAllArmed,setCloseAllArmed]=useState(false),[closeAllResult,setCloseAllResult]=useState(null);
+ useEffect(()=>{if(!closeAllArmed)return;const t=setTimeout(()=>setCloseAllArmed(false),4000);return()=>clearTimeout(t);},[closeAllArmed]);
  const bindingListeners=useRef(new Set()),manualActionTiming=useRef(null);
  const autoBindAttempt=useRef(false),previewDuration=useRef(null),chartMenuState=useRef(null),streamViewRef=useRef(streamComparisonView),streamReport=useRef(null),streamAtAction=useRef(null);
  useLayoutEffect(()=>{streamViewRef.current=streamComparisonView;},[streamComparisonView]);
@@ -318,6 +329,44 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
    if(controller.current===c&&!c.signal.aborted){setScenarioActive(false);setBusy(false);setReconcileDetails(s.diagnostic());refresh?.();}
   }
  }
+ // Direct provider access for Close all and the independent-order tests. It
+ // needs neither the trading session, the mirror nor RR's stored order state.
+ function directTools(){
+  if(directRef.current?.deviceAuth===deviceAuth&&directRef.current.accountId===accountId)return directRef.current;
+  const io=createPracticeDirectIo({accountId,getToken:()=>deviceAuth.get({secure}),authorize:()=>deviceAuth.authorize(),fetcher:createPracticeRequestTrace((...a)=>fetch(...a),Date.now,deviceAuth.recordTraffic).fetch});
+  return directRef.current={deviceAuth,accountId,io,closeAll:createPracticeCloseAll({io})};
+ }
+ async function closeEverything(){
+  if(!deviceAuth||!secure||closingAll)return;
+  if(!closeAllArmed){setCloseAllArmed(true);setCloseAllResult(null);return;}
+  setCloseAllArmed(false);setClosingAll(true);scenarioRun.current?.stop();
+  // Hold new ticket actions while closing, without waiting for a stuck one.
+  const hold=!running.current;if(hold)running.current=true;
+  try{const r=await directTools().closeAll.run();if(scope.current)setCloseAllResult(r);refresh?.();}
+  finally{if(hold)running.current=false;if(scope.current)setClosingAll(false);}
+ }
+ async function runIndependent({side,tests}){
+  if(!canManage||running.current||settlingRef.current||position||orders.length||instrument!=='MGC'||compactMode||!workspaceVisible||document.visibilityState!=='visible')return;
+  let run,awake=null;
+  const show=value=>{try{window.localStorage.setItem(INDEPENDENT_KEY,JSON.stringify(value));}catch{}if(scope.current)setIndependentResult(value);};
+  running.current=true;setIndependentActive(true);setBusy(true);setError('');setResult('');
+  try{
+   const tools=directTools();
+   run=createIndependentOrderTests({io:tools.io,closeAll:tools.closeAll,contractId,tickSize:spec.tickSize,side,tests,onProgress:show,
+    active:()=>{const s=scope.current;return !!s&&s.workspaceVisible&&s.accountId===accountId&&s.contractId===contractId&&deviceAuth.has()&&document.visibilityState==='visible';},
+    // The tests read the account directly; only the price comes from the stream.
+    mark:()=>{const s=scope.current;return s&&s.contractId===contractId&&practiceMarketReadiness(true,s.series,s.instrument,contractId).ready?s.series.price:null;}});
+   scenarioRun.current={stop:run.stop,canSend:()=>false};
+   // A phone that locks its screen would stop the run.
+   try{awake=await navigator.wakeLock?.request('screen');}catch{}
+   await guard.runNew(run.run);
+  }catch{show({schema:INDEPENDENT_SCHEMA,name:'Independent orders',side,status:'stopped',message:'The tests could not start or finish. Check TopstepX; use Close all if anything is open.',tests:[],durationMs:0});}
+  finally{
+   try{await awake?.release();}catch{}
+   scenarioRun.current=null;running.current=false;
+   if(scope.current){setIndependentActive(false);setBusy(false);refresh?.();}
+  }
+ }
  async function coordinatedClose(request,gesture){
   const s=session.current,c=controller.current;
   if(!s||!c||running.current||settlingRef.current||s.locked()||!isReady({accountId,contractId}))return;
@@ -539,6 +588,8 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
    {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:!connected&&busy?<span className="text-text-secondary">Connecting…</span>:null}
   </div>}
   {!connected&&!busy&&!blocked&&!ready&&<p role="status" className="text-xs text-text-secondary">Connect unavailable · waiting for synchronized account data.</p>}
+  <div className="space-y-1 text-xs"><button type="button" className={button+(closeAllArmed?' border-accent text-accent':'')} disabled={!deviceAuth||!secure||closingAll} onClick={()=>void closeEverything()}>{closingAll?'Closing everything…':closeAllArmed?'Tap again to close all':'Close all (Practice)'}</button>{closeAllArmed&&<p className="text-warning">Closes every position and cancels every order in {accountLabel}, in all markets.</p>}{closeAllResult&&<p role="status" className={closeAllResult.status==='flat'?'text-text-secondary':'text-warning'}>{closeAllResult.message}{closeAllResult.status==='flat'&&blocked?' RR still has an unresolved order: use the recovery buttons below to unlock trading.':''}</p>}</div>
+  {(developerTools||independentActive)&&<PracticeIndependentOrdersPanel enabled={canManage&&ticketPrefsReady&&workspaceVisible&&instrument==='MGC'&&!compactMode&&!position&&!orders.length&&!closingAll} blockedReason={instrument!=='MGC'?'Select Micro Gold (MGC).':position||orders.length?'The account must be flat with no working orders. Use Close all first.':compactMode?'Turn off compact position brackets.':!canManage?'Trading controls are not ready yet.':''} active={independentActive} result={independentResult} onRun={options=>void runIndependent(options)} onStop={()=>scenarioRun.current?.stop()}/>}
   {(developerTools||scenarioActive)&&<PracticeAutomatedScenarioPanel blockedReason={tradingTrace.isRecording()?'Stop the trace recording first. The test records its own trace; export it from Trading Diagnostics afterwards.':position||orders.length?'The account must be flat with no working orders. Close everything in TopstepX and wait for RR to update.':compactMode?'Turn off compact position brackets.':!canManage?'Trading controls are not ready yet.':''} accountLabel={accountLabel} contractId={contractId} enabled={canManage&&ticketPrefsReady&&workspaceVisible&&!compactMode&&!position&&!orders.length&&!tradingTrace.isRecording()} nativeReady={instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed} nativeEnabled={nativeEnabled} active={scenarioActive} result={scenarioResult} source={scenarioSource} onSourceChange={setScenarioSource} sourceReady={ticketPrefsReady} onRun={runScenario} onStop={()=>scenarioRun.current?.stop()} onContinue={()=>scenarioRun.current?.resume?.()}/>}
   <fieldset disabled={!ticketPrefsReady||busy||settling||blocked||!!ticket} className="rounded border border-border p-2 text-xs space-y-2">
    {compactAvailable&&(developerTools||compactMode)&&<label className="flex items-start gap-2"><input type="checkbox" disabled={!!position||orders.length>0} checked={compactMode} onChange={e=>{setNativeEntryConfirmed(false);onCompactMode?.(e.target.checked);}}/> Compact position brackets · Practice experiment (MGC)</label>}
