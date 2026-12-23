@@ -205,3 +205,26 @@ Status: **passed 2026-12-21**, all four cases recorded (buy/sell × fixed/traili
 - ORDER-04 Trailing re-test, revision 07479a0 (December 18, after the stable-review correction): passed all three operations. Step 1 placed one unfilled trailing entry, 101 expected and 101 observed ticks; step 2 amended the same order to 150 expected and 150 observed ticks (provider stop level moved accordingly); step 3 cancelled it with terminal zero-fill evidence. One verification attempt each, one provider mutation per operation, 14 provider calls per step and 4.232 s complete run. The final independent account-wide read was flat and order-free, which also closes the earlier post-cleanup confirmation. No trace events were dropped and no order or position was rejected. This run observed no trigger movement during its confirmation reads, so it accepts the lifecycle but does not by itself exercise the moving-trigger correction; keep that regression covered by the local tests and treat a future movement during confirmation as new evidence.
 
 ORDER-08 attempt 1 (2026-12-21, release 23af92a): step 1 passed (two-contract market entry filled at one price, one pair with TP and SL both size 2, TP→SL linked one way). Step 2 stopped at preview with zero requests: the guarded device session's preview allowlist did not include the leg discovery kinds (the earlier fixture tests used the engine directly). Fixed by admitting `nativeLegResize`/`nativeLegExit` there (they still require the exact scenario book key) and adding `practiceLegEngine.test.js`, which runs the whole scenario through the guarded session against a fake gateway. No provider evidence on leg resizing yet.
+
+## ORDER-11 — Independent TP/SL orders beside Position Brackets (discovery, 2026-12-23)
+
+Status: tests 1–4 passed at the provider for Buy and Sell on 2026-12-23 (release 9e863ba); test 5 is fixture-tested only. Decides whether a client-managed Dynamic OCO with an automatic Position Bracket as safety net is viable (proposal, not decided).
+
+Setup: Practice, MGC, flat. TopstepX in Position Brackets mode with the automatic bracket on and Risk well beyond the 100-tick test orders (suggested $500). Developer tools → Independent order tests. Entry side is selectable. RR must stay in the foreground; leaving it stops the test and closes everything.
+
+1. **TP closes the position:** 2 contracts, separate SL and TP; the TP is moved through the market. Does the separate SL disappear?
+2. **Reduce, then close:** do the separate orders shrink or cancel after a partial close and after a full close?
+3. **Automatic stop beside separate orders:** does the native stop stay, and match 2 → 1 → 2 → flat?
+4. **Leftover order opens a reverse position:** the separate TP left after a close is filled. Does the reverse position get a native stop of the right size?
+
+RR only observes; it does not coordinate the orders. "Still working" is concluded after a 5-second watch, so slower provider changes would be missed. Every test starts from a verified flat account and ends with Close all; an unverified flat account stops the run.
+
+5. **Native stop when scaling to 10:** no separate orders. Open 1, add to 2, 5 and 10, recording the native stop distance; ask to move that stop to 150 ticks (200 if it is already there); reduce to 5, add 1, close. Where does the stop go, can RR move it, and does it stay?
+
+Results, tests 1–4 (Risk $500; identical for Buy and Sell):
+
+- Separate orders are never managed by TopstepX: they kept their size after a reduction and kept working after the position closed. RR must resize and cancel them itself.
+- The native bracket stayed beside them, matched 2 → 1 → 2 and was cancelled at the close.
+- A leftover TP opened a reverse position, which got its own native stop of size 1. The leftover SL was still working and could have added to that position.
+- The amount is for the whole position at opening: 250 ticks for 2 contracts, 500 for 1. It stayed at 250 ticks after reducing to 1. 20 contracts opened at once would therefore be about 25 ticks (calculated, not observed).
+- Close all reached a verified flat account in one round all eight times.
