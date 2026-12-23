@@ -1,0 +1,103 @@
+// Independent-order tests and Close all against an offline fake gateway.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {createPracticeDirectIo,createPracticeCloseAll}=require('./practiceCloseAll');
+const {createIndependentOrderTests}=require('./practiceIndependentOrders');
+const accountId=77,contractId='CON.F.US.MGC.G27',tick=.1,mark=3642.4;
+const round=v=>Number(v.toPrecision(14));
+// net: automatic position bracket. linked: provider also manages separate orders.
+function gateway({net=true,linked=false,netOnReverse=true,practice=true,failFirstClose=false,stuckOrder=false,limitReads=0,orders=[],positions=[]}={}){
+ let next=100,closeFailures=failFirstClose?1:0,reads=limitReads,at=0;const calls=[];
+ const mine=new Set();
+ const native=o=>!mine.has(o.id);
+ const sync=(opened=false)=>{
+  const p=positions[0];
+  if(!p){orders=orders.filter(o=>!native(o)&&!linked);return;}
+  if(opened&&net&&(netOnReverse||p.type===1))orders.push({id:next++,accountId,contractId,type:4,side:p.type===1?1:0,size:p.size,status:1,stopPrice:round(p.averagePrice-(p.type===1?1:-1)*250*tick),limitPrice:null});
+  orders=orders.map(o=>native(o)||linked?{...o,size:p.size}:o);
+ };
+ const trade=(side,size,price)=>{
+  const p=positions[0],signed=(p?(p.type===1?1:-1)*p.size:0)+(side===0?1:-1)*size;
+  positions=signed?[{id:5,accountId,contractId,type:signed>0?1:2,size:Math.abs(signed),averagePrice:p?.averagePrice??price}]:[];sync(!p&&!!signed);
+ };
+ const fetcher=async(url,opts)=>{
+  const route=url.split('/api/')[1],b=JSON.parse(opts.body);calls.push({route,b});
+  let payload={},ok=true;
+  if(route==='Account/search')payload={accounts:[{id:accountId,name:practice?'PRAC-V2-1':'50KTC-1',simulated:true,canTrade:true,isVisible:true}]};
+  else if(route==='Order/v2/query'){if(reads-->0)return {ok:false,status:429,json:async()=>({})};payload={orders,totalCount:orders.length};}
+  else if(route==='Position/searchOpen')payload={positions};
+  else if(route==='Order/place'){const id=next++;payload={orderId:id};if(b.type===2)trade(b.side,b.size,mark);else{mine.add(id);orders.push({id,accountId,contractId,type:b.type,side:b.side,size:b.size,status:1,limitPrice:b.limitPrice,stopPrice:b.stopPrice});}}
+  else if(route==='Order/modify'){const o=orders.find(x=>x.id===b.orderId);orders=orders.filter(x=>x!==o);assert.ok(o.side===1?b.limitPrice<mark:b.limitPrice>mark);trade(o.side,o.size,mark);}
+  else if(route==='Order/cancel'){if(!stuckOrder)orders=orders.filter(o=>o.id!==b.orderId);}
+  else if(route==='Position/partialCloseContract')trade(positions[0].type===1?1:0,b.size,mark);
+  else if(route==='Position/closeContract'){if(closeFailures-->0)ok=false;else{positions=positions.filter(p=>p.contractId!==b.contractId);sync();}}
+  else throw Error('unexpected '+route);
+  return {ok:true,status:200,json:async()=>({success:ok,errorCode:ok?0:2,...payload})};
+ };
+ const delay=async ms=>{at+=ms;},clock=()=>at;
+ const io=createPracticeDirectIo({accountId,getToken:async()=>'t',authorize:async()=>true,fetcher});
+ return {io,delay,clock,calls,closeAll:createPracticeCloseAll({io,delay,clock}),state:()=>({orders,positions}),sent:()=>calls.filter(c=>/^(Order\/(place|modify|cancel)|Position\/(close|partial))/.test(c.route)).map(c=>c.route)};
+}
+const run=(g,extra={})=>createIndependentOrderTests({io:g.io,closeAll:g.closeAll,contractId,tickSize:tick,mark:()=>mark,delay:g.delay,clock:g.clock,...extra});
+
+test('all four tests are answered, for buys and sells, and end verified flat',async()=>{
+ for(const side of ['buy','sell']){
+  const g=gateway(),r=await run(g,{side}).run();
+  assert.equal(r.status,'passed',JSON.stringify(r));
+  const [a,b,c,d]=r.tests;
+  assert.deepEqual(a.answer,{separateSl:2,nativeStop:'none'});
+  assert.deepEqual(b.answer.afterReduce,{nativeStop:1,separateSl:2,separateTp:2});
+  assert.match(c.conclusion,/always matched/);
+  assert.deepEqual(d.answer,{leftover:'opened reverse',reverseSize:1,nativeStop:1});
+  assert.deepEqual(g.state(),{orders:[],positions:[]});
+  assert.ok(!/"(id|orderId|accountId)":\d/.test(JSON.stringify(r).replace(/"id":"/g,'')));
+ }
+});
+test('a provider that manages separate orders is reported as such',async()=>{
+ const r=await run(gateway({linked:true})).run();
+ assert.match(r.tests[0].conclusion,/cancelled the separate SL/);
+ assert.match(r.tests[1].conclusion,/shrank with the position.*Both were cancelled/);
+ assert.deepEqual(r.tests[3].answer,{leftover:'none'});
+});
+test('a reverse position without a native stop is a clear negative answer',async()=>{
+ const r=await run(gateway({netOnReverse:false}),{tests:['reverse']}).run();
+ assert.equal(r.tests[0].answer.nativeStop,'none');assert.match(r.tests[0].conclusion,/did not get/);
+});
+test('missing automatic bracket stops tests 3 and 4 before separate orders and still closes',async()=>{
+ const g=gateway({net:false}),r=await run(g,{tests:['native-net','reverse']}).run();
+ assert.equal(r.status,'finished');assert.ok(r.tests.every(t=>/automatic bracket/.test(t.reason)));
+ assert.deepEqual(g.sent(),['Order/place','Position/closeContract','Order/place','Position/closeContract']);
+});
+test('an account that is not flat is never touched by the tests',async()=>{
+ const g=gateway({positions:[{id:5,accountId,contractId,type:1,size:1,averagePrice:mark}]});
+ const r=await run(g).run();assert.equal(r.status,'stopped');assert.deepEqual(g.sent(),[]);
+});
+test('stopping during a test sends nothing new except the final close',async()=>{
+ const g=gateway();const t=run(g,{onProgress:p=>{if(p.message.includes('separate SL and TP placed'))t.stop();}});
+ const r=await t.run();assert.equal(r.status,'stopped');assert.equal(r.tests.length,1);
+ assert.equal(g.sent().filter(x=>x==='Order/place').length,3);assert.ok(!g.sent().includes('Order/modify'));
+ assert.deepEqual(g.state(),{orders:[],positions:[]});
+});
+test('Close all handles every market, closes positions before orders and never places an order',async()=>{
+ const other='CON.F.US.MNQ.H27',g=gateway({positions:[{id:5,accountId,contractId,type:1,size:3,averagePrice:mark},{id:6,accountId,contractId:other,type:2,size:1,averagePrice:21000}],orders:[{id:1,accountId,contractId:other,type:99,side:0,size:1,status:1}]});
+ const r=await g.closeAll.run();assert.equal(r.status,'flat');assert.deepEqual(g.sent(),['Position/closeContract','Position/closeContract','Order/cancel']);
+});
+test('Close all retries from a fresh read after a refused close and waits out a rate limit',async()=>{
+ const g=gateway({failFirstClose:true,limitReads:2,positions:[{id:5,accountId,contractId,type:1,size:1,averagePrice:mark}]});
+ const r=await g.closeAll.run();assert.equal(r.status,'flat');assert.equal(r.rounds,2);
+});
+test('Close all reports a stuck order instead of claiming flat',async()=>{
+ const r=await gateway({stuckOrder:true,orders:[{id:1,accountId,contractId,type:1,side:0,size:1,status:1}]}).closeAll.run();
+ assert.equal(r.status,'not-flat');assert.equal(r.rounds,3);
+});
+test('Close all refuses a non-Practice account and a locked device without sending',async()=>{
+ const p={positions:[{id:5,accountId,contractId,type:1,size:1,averagePrice:mark}]};
+ const g=gateway({...p,practice:false});assert.equal((await g.closeAll.run()).status,'refused');assert.deepEqual(g.sent(),[]);
+ const h=gateway(p),locked=createPracticeCloseAll({io:{...h.io,authorize:async()=>false},delay:h.delay});
+ assert.equal((await locked.run()).status,'refused');assert.deepEqual(h.sent(),[]);
+});
+test('a second Close all press joins the running one',async()=>{
+ const g=gateway({positions:[{id:5,accountId,contractId,type:1,size:1,averagePrice:mark}]});
+ const [a,b]=await Promise.all([g.closeAll.run(),g.closeAll.run()]);
+ assert.equal(a,b);assert.deepEqual(g.sent(),['Position/closeContract']);
+});
