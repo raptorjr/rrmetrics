@@ -80,6 +80,7 @@ const ReplayTradeCanvasGrid = ({
   position, closedTrades=[],
   pendingOrder,
   onActiveChartChange, onGoTo, onLayoutPreferenceChange, jumpRevision=0, compactLiveHeader=false, mobileToolbarExpanded, chartAlertSourceId=null, chartAlertsVisible=false, showChartAlertControls=false, onManageChartAlerts,
+  chartFull=false, onToggleChartFull, statusInfo=null,
   onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
@@ -916,6 +917,8 @@ const ReplayTradeCanvasGrid = ({
   }));
   const statusWidget=historyWidgets[Math.min(activeChart,historyWidgets.length-1)];
   const historySlot=statusWidget?.getSlot('statusBar.right');
+  // Outermost left of the shared status bar; empty in the phone layout.
+  const infoSlot=statusInfo?(marketWidgets[Math.min(activeChart,marketWidgets.length-1)]?.getSlot('statusBar.left')??null):null;
   const sessionRows=statusWidget?liveSessionIndicators(marketFor(statusWidget.getSymbol()),hostStatusAt||Date.now(),providerTradingHours):[];
   const historyDetails=historySummary.issues.map(p=>'Chart '+p.pane+' · '+p.symbol+' '+p.timeframe+': '+p.details.join('; ')).join('\n');
   const mobileWidget=mobile?marketWidgets[Math.min(activeChart,marketWidgets.length-1)]:null;
@@ -934,6 +937,8 @@ const ReplayTradeCanvasGrid = ({
     <>
       {/* Shared toolbar/status bar leave the widget's feature-scoped root. Keep replay-only visibility rules on the workspace. */}
       <style>{`
+        /* Full screen belongs to the workspace, never to one chart cell. */
+        [data-live-workspace] .tcw-toolbar [data-role="fullscreen"] { display: none !important; }
         ${!liveMode?`
         [data-replay-workspace] .tcw-toolbar [data-role="fullscreen"],
         [data-replay-workspace] .tcw-statusbar .tcw-range-bar,
@@ -968,9 +973,10 @@ const ReplayTradeCanvasGrid = ({
       `}</style>
       {sharedDrawings.ui}
       {drawingAlerts.ui}
-      {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} onOpenMarket={openMobileMarket} onOpenNotifications={mobileHostNotifications?()=>drawingAlerts.openNotifications(mobileWidget,true):undefined} notificationsEnabled={chartAlertsVisible} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} revision={gridRevision}/>}
-      <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
+      {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} onOpenMarket={openMobileMarket} onOpenNotifications={mobileHostNotifications?()=>drawingAlerts.openNotifications(mobileWidget,true):undefined} notificationsEnabled={chartAlertsVisible} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} fullScreen={chartFull} onToggleFullScreen={onToggleChartFull} revision={gridRevision}/>}
+      <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-status-info={infoSlot?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {!compactLiveHeader&&marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
+      {infoSlot&&createPortal(statusInfo,infoSlot,'chart-status-info')}
       {historySlot&&(historySummary.issues.length>0||accountNotice||sessionRows.length>0||economicNewsNotice)&&createPortal(
         <span data-rr-live-status-group className="inline-flex items-center shrink-0" style={{gap:'inherit'}}>
         {historySummary.issues.length>0&&<span className="relative inline-flex items-center group" data-rr-history-status>

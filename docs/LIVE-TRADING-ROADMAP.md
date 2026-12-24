@@ -33,7 +33,7 @@ Pending public distribution licensing and market-data rights; not validated by p
 
 ### Live chart control refinement
 
-Stored-provider connection confirmed by the user. Native fullscreen, range navigation, Go to Date and clock are enabled in Live only; do not turn on range-driven timeframe switching beyond the bounded supplied data, native market/connection status without a native feed, depth or broker execution. Display formatting now follows the server-backed profile date/time settings, retaining chart-specific time-zone overrides. Actual browser rendering and native clock format need acceptance testing.
+Stored-provider connection confirmed by the user. Range navigation, Go to Date and clock are enabled in Live only; do not turn on range-driven timeframe switching beyond the bounded supplied data, native market/connection status without a native feed, depth or broker execution. Display formatting now follows the server-backed profile date/time settings, retaining chart-specific time-zone overrides. Actual browser rendering and native clock format need acceptance testing.
 
 
 ### Streaming acceptance issue

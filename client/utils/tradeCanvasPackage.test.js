@@ -143,8 +143,8 @@ test('replay host disables native chart fullscreen in initial and future grid ce
   assert.match(source,/workspaceChartFeatures\(liveMode,!!practiceSession\?\.mask\?\.hideDates,hostStatus\)/);
   assert.equal(workspaceChartFeatures(false).fullscreen,false);
   assert.equal(workspaceChartFeatures(false)['toolbar.fullscreen'],false);
-  assert.equal(workspaceChartFeatures(true).fullscreen,true);
-  assert.equal(workspaceChartFeatures(true)['toolbar.fullscreen'],true);
+  assert.equal(workspaceChartFeatures(true).fullscreen,false);
+  assert.equal(workspaceChartFeatures(true)['toolbar.fullscreen'],false);
   assert.ok(source.includes('[data-replay-workspace] .tcw-toolbar [data-role="fullscreen"]'));
 });
 

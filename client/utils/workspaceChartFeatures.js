@@ -1,10 +1,12 @@
 // RR owns execution and replay in both workspaces. Only restore native
 // controls whose data is present: the live adapter has bounded history and
-// its own connection status; it is not a native TradeCanvas feed.
+// its own connection status; it is not a native TradeCanvas feed. Full screen
+// belongs to the workspace: the native button would expand one cell without
+// the shared toolbar and the ticket.
 function workspaceChartFeatures(liveMode=false,hideDates=false,hostStatus=false){
  return {
   indicatorValueLabels:true,
-  replay:false,'toolbar.replay':false,fullscreen:liveMode,'toolbar.fullscreen':liveMode,'dock.watchlist':false,
+  replay:false,'toolbar.replay':false,fullscreen:false,'toolbar.fullscreen':false,'dock.watchlist':false,
   depthLadder:false,symbolSearch:true,symbolTyping:false,'hotkeys.symbolSearch':true,'toolbar.compare':false,dragDropImport:false,
   'statusBar.range':liveMode,'statusBar.rangeTimeframe':false,'statusBar.goToDate':liveMode,
   'statusBar.market':liveMode&&hostStatus,'statusBar.connection':liveMode&&hostStatus,'statusBar.clock':liveMode,

@@ -1120,3 +1120,16 @@
 .rr-live-desktop-gear{width:34px;height:34px}
 [data-rr-daily-percent],.rr-mobile-daily-change{display:inline-block;width:9ch;flex:none;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rr-mobile-daily-change{width:7.5ch}
+
+/* Phone full screen: the chart alone. The ticket, header and history stay
+   mounted, so orders, drags and streams are untouched; only space changes. */
+[data-mobile-trading][data-rr-chart-full] :is(.rr-live-mobile-header,.rr-mobile-header,.rr-mobile-ticket,.rr-mobile-history,.rr-mobile-demo-scenario){display:none}
+[data-mobile-trading][data-rr-chart-full] .rr-mobile-scroll{display:flex;flex-direction:column;overflow:hidden;container-type:normal}
+[data-mobile-trading][data-rr-chart-full] .rr-mobile-body{display:flex;flex:1;min-height:0}
+[data-mobile-trading][data-rr-chart-full] .rr-mobile-chart{position:relative;flex:1;align-self:auto;height:auto;min-height:0;border-right:0}
+/* Keep the market name readable beside the extra button on the narrowest phones. */
+@media (max-width:359px){.rr-mobile-chart-controls .rr-mobile-daily-change{display:none}}
+/* Market status and warnings on the right keep their room; the info shrinks. */
+[data-rr-compact-chart][data-rr-status-info] .tcw-grid-shared-statusbar{display:flex!important}
+[data-rr-compact-chart][data-rr-status-info] .tcw-statusbar>.tcw-status-host{flex:0 1 auto;min-width:0;overflow:hidden;margin-inline-end:8px}
+[data-rr-compact-chart][data-rr-status-info] .tcw-status-right{flex-shrink:0}
