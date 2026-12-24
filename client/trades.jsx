@@ -50,6 +50,7 @@ const DotGrid = require('./components/shared/DotGrid');
 const OnboardingFlow = require('./components/OnboardingFlow');
 const { useThemeFavicon } = require('./components/shared/LogoIcon');
 
+const {reportStartup}=require('./utils/liveStartup');
 const {mobileTradingView,initialTradingPage}=require('./utils/mobileTrading');
 const App = () => {
   const [mobileView]=useState(()=>mobileTradingView(window.location.search,window.matchMedia('(max-width: 767px), (max-width: 1024px) and (pointer: coarse)').matches));
@@ -511,6 +512,9 @@ const App = () => {
         return <DashboardPage key={mode} {...dashboardProps} {...filterProps} />;
     }
   };
+
+  // Live reports its own progress; every other page is usable from here.
+  useEffect(()=>{if(currentPage!=='live'&&!displayPreferences.loading)reportStartup('done');},[currentPage,displayPreferences.loading]);
 
   const dashboardSyncVisible=currentPage==='dashboard'&&!isBacktesting&&scope.ready&&!displayPreferences.loading&&brokerStatuses.length>0;
   return (
