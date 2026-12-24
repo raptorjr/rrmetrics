@@ -106,7 +106,9 @@ Code: `client/utils/practiceBracketTrading.js` (trading), `PracticeBracketTradin
 - At most 20 contracts. The SL and TP fields apply on opening; adding contracts never moves the existing lines.
 - Every action reads the account first, sends once, and reads until the result is visible. An unclear answer is reported and never sent again. If the position differs from what was on screen, an entry is not sent. A close still is, because it cannot open the other side.
 - "None" is `FAR_TICKS` (20,000) from the average price. Lines at least 10,000 ticks away are hidden on the chart, marked "hidden" in the order list, and the position label says "No SL".
-- Dragging a line past the market closes the position at market.
+- SL and TP buttons on the chart's position line, one for each side without a line. Drag the button to a price to add the line; tapping it does nothing. The X on a line removes it. The ticket has no buttons for this.
+- Dragging an existing line past the market closes the position at market. A line that is only being added is refused there instead, because its button starts at the entry price, often already past the market.
+- No split or merge yet (build order step 3).
 - Selling more than the open quantity closes the position, and the button shows "Close n"; there are no flips.
 - An entry is refused while other working orders exist in the market.
 
