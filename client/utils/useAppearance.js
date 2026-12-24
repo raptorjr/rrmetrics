@@ -19,6 +19,8 @@ function useAppearance(){
  const saving=useRef(false);
  const theme=useMemo(()=>preview||activeTheme(settings),[preview,settings]);
  useLayoutEffect(()=>applyTheme(document.documentElement,theme),[theme]);
+ // The start screen has these before the app and the server answer.
+ useEffect(()=>{if(preview)return;try{localStorage.setItem('rr:startup-colors',JSON.stringify({page:theme.colors.bgPage,text:theme.colors.textPrimary,accent:theme.colors.accent}));}catch{}},[theme,preview]);
  useEffect(()=>{
   let alive=true;setReady(false);setError('');
   request().then(value=>{if(alive){setSettings(value);setReady(true);try{localStorage.setItem(KEY,JSON.stringify(value));}catch{}}})

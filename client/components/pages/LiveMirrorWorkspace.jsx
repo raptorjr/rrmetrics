@@ -39,6 +39,7 @@ const LiveManagementPanel=require('../shared/LiveManagementPanel');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const LiveTradeReview=require('../shared/LiveTradeReview');
+const {chartProblem}=require('../../utils/liveStartup');
 const {liveHistoryRows,friendlyContract}=require('../../utils/liveTradeHistory');
 const {projectLiveExecutionHistory,mergeLiveExecutionHistory}=require('../../utils/liveChartExecutions');
 const {liveTodayStatistics,liveAccountSummary,livePositionPnl}=require('../../utils/liveAccountStatistics');
@@ -48,7 +49,7 @@ const money=(v,currency)=>Number.isFinite(v)?v.toLocaleString(undefined,{minimum
 const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3';
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
-function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,resumeRevision=0,selected,setSelected,group,refresh,busy,stale=false,displayStale=stale,advisories,onAdvisory,left,status,locked,notice,accountNotice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,releaseMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,onMonitorSettings,monitorSettingsDisabled,mobile=false}){
+function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,resumeRevision=0,selected,setSelected,group,refresh,busy,stale=false,displayStale=stale,advisories,onAdvisory,left,status,locked,notice,accountNotice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,releaseMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,onMonitorSettings,monitorSettingsDisabled,mobile=false}){
  const cameraSide=useMobileCameraSide(mobile),[notificationsOpen,setNotificationsOpen]=useState(false),[scannerOpen,setScannerOpen]=useState(false),[liveSettingsOpen,setLiveSettingsOpen]=useState(false),[tradingDiagnosticsOpen,setTradingDiagnosticsOpen]=useState(false);
  const [mobileToolbarExpanded,setMobileToolbarExpanded]=useState(false);
  const [marketByAccount,setMarketByAccount]=useState({});
@@ -140,6 +141,8 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
  const primary=selectLiveStartupMarket(chartData.markets,layout);
  const chartReady=chartEnabled&&layout!==undefined&&!!primary&&!!chartData.series[primary.displaySymbol];
  useEffect(()=>{if(chartReady)chartLoadDiagnostics.mark('base candles and layout available',{symbol:primary.displaySymbol,count:chartData.series[primary.displaySymbol].candles.length});},[chartReady,chartLoadDiagnostics]);
+ const chartLoading=restoring||chartEnabled&&!layoutError&&!chartProblem(chartStatus);
+ useEffect(()=>{onStartup?.({chartReady,gridReady:chartReady&&gridReady,problem:!!layoutError||chartEnabled&&!chartReady&&chartProblem(chartStatus)});},[onStartup,chartReady,gridReady,layoutError,chartEnabled,chartStatus]);
  useEffect(()=>{if(gridReady&&chartReady)chartLoadDiagnostics.mark('grid ready');},[gridReady,chartReady,chartLoadDiagnostics]);
  const activeMarket=chartData.markets.find(m=>m.key===chartFocus)??primary;
  const focused=chartReady&&activeMarket?{id:activeMarket.key,label:activeMarket.displaySymbol,root:activeMarket.instrument}:selectMirrorMarket(view,marketByAccount[selectedKey]);
@@ -210,7 +213,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
 
  useEffect(()=>{if(!chartEnabled)return;setSessionClock(Date.now());const timer=setInterval(()=>setSessionClock(Date.now()),1000);return()=>clearInterval(timer);},[chartEnabled]);
  useEffect(()=>{onChartDetails?.(chartEnabled?{connectionId,contractId:activeMarket?.key??null,bars:currentSeries?.receivedAt?formatDateTimeEST(currentSeries.receivedAt):null,last:currentSeries?.candles.length?formatDateTimeEST(currentSeries.candles.at(-1).time*1000):null,market:activeMarket?.displaySymbol??null,continuousHistory:activeMarket?.continuousHistory??null,archiveStatus:currentSeries?.archiveStatus??null,archiveProgress:archiveProgress??null}:null);},[chartEnabled,connectionId,activeMarket?.key,currentSeries?.receivedAt,currentSeries?.candles.at(-1)?.time,activeMarket?.displaySymbol,activeMarket?.continuousHistory,currentSeries?.archiveStatus,archiveProgress,onChartDetails]);
- useEffect(()=>{if(!chartActionsRef)return;const actions={reconnect:()=>sourceRef.current?.reconnect?.(),drawingDetails:()=>drawingDiagnosticsRef.current?.(),dailyCandleDetails:()=>dailyCandleDiagnosticsRef.current?.(),holidayDetails:()=>holidayDiagnosticsRef.current?.(),dailySessionDetails:date=>dailySessionDiagnosticsRef.current?.(date),chartLoadDetails:()=>chartEnabled?chartLoadDiagnostics.snapshot():null,refresh};chartActionsRef.current=actions;return()=>{if(chartActionsRef.current===actions)chartActionsRef.current=null;};},[chartActionsRef,refresh,chartEnabled,chartLoadDiagnostics]);
+ useEffect(()=>{if(!chartActionsRef)return;const actions={reconnect:()=>sourceRef.current?.reconnect?.(),drawingDetails:()=>drawingDiagnosticsRef.current?.(),dailyCandleDetails:()=>dailyCandleDiagnosticsRef.current?.(),holidayDetails:()=>holidayDiagnosticsRef.current?.(),dailySessionDetails:date=>dailySessionDiagnosticsRef.current?.(date),chartLoadDetails:()=>chartEnabled?{...chartLoadDiagnostics.snapshot(),startup:window.rrStartup?.times?.()??null}:null,refresh};chartActionsRef.current=actions;return()=>{if(chartActionsRef.current===actions)chartActionsRef.current=null;};},[chartActionsRef,refresh,chartEnabled,chartLoadDiagnostics]);
  const overlays=useMemo(()=>projectLiveAccountOverlays({active:!!account&&!stale,state:{selected,accounts:snapshot?.accounts??[],snapshot:rows[0]?.available?rows[0].current:null,sync:'current',stream:'idle',accountFresh:!stale},markets:chartData.markets}),[account,stale,selected,snapshot,chartData.markets]);
  const position=positions.length===1?positions[0]:null;
  const [bracketNotice,setBracketNotice]=useState(null),closeBracketNotice=React.useCallback(()=>setBracketNotice(null),[]),[bracketMode,setBracketMode]=useState(false),[splitPresets,setSplitPresets]=useState(null),practiceActionRef=useRef(null),[practiceAccess,setPracticeAccess]=useState(null);
@@ -268,7 +271,7 @@ function LiveMirrorWorkspace({snapshot,journalStatistics,journalStatisticsStatus
     <ChartNotice notice={practiceEnabled?bracketNotice:null} onClose={closeBracketNotice}/>
     {!gridReady&&<div className="absolute inset-0 z-40 flex items-center justify-center bg-bg-page p-6 text-center"><div role="status" className="space-y-2 text-sm text-text-secondary">{layoutError?<><p>{layoutError}</p><button type="button" className="underline" onClick={()=>setChartRevision(n=>n+1)}>Retry chart layout</button></>:<><div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-accent border-t-transparent"/><p>{layout?"Restoring chart layout…":"Loading charts…"}</p></>}</div></div>}
    </div>:<>
-    <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center"><div className="space-y-2"><p className="text-sm font-semibold text-text-secondary">{locked?'Unlock Live':layoutError||chartStatus}</p>{!locked&&chartEnabled&&<button type="button" className="text-xs underline" onClick={()=>setChartRevision(n=>n+1)}>Retry charts</button>}</div></div>
+    <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center"><div role="status" className="space-y-2">{chartLoading&&<div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-accent border-t-transparent"/>}<p className="text-sm font-semibold text-text-secondary">{restoring?'Checking access…':locked?'Unlock Live':layoutError||chartStatus}</p>{!locked&&chartEnabled&&<button type="button" className="text-xs underline" onClick={()=>setChartRevision(n=>n+1)}>Retry charts</button>}</div></div>
    </>}
    {chartReady&&gridReady&&(layoutError||(layout&&!compatibleLiveLayout(layout,chartData.markets))||/disconnected|unavailable|revoked|failed/i.test(chartStatus))&&<div role="status" className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-warning">
     {/disconnected|unavailable|revoked|failed/i.test(chartStatus)&&<><span>Market data unavailable</span>{isStreamingMode(transport)&&<button type="button" className="underline" onClick={()=>sourceRef.current?.reconnect?.()}>Reconnect charts</button>}</>}

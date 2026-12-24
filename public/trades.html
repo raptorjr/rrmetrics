@@ -7,18 +7,26 @@
   <link rel="apple-touch-icon" href="/assets/img/icon-192.png"/>
   <link rel="icon" type="image/svg+xml" href="/assets/img/logo.svg"/>
   <link rel="shortcut icon" href="/assets/img/favicon.png"/>
-  <link rel="stylesheet" type="text/css" href="/assets/app.css"/>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Never wait for the font: the page stayed black until Google had answered. -->
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('theme')==='light'?'light':'dark')}catch(e){document.documentElement.setAttribute('data-theme','dark')}</script>
+  <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('theme')==='light'?'light':'dark')}catch(e){document.documentElement.setAttribute('data-theme','dark')}
+  // The colours of the user's own theme, saved by the app at the last visit.
+  try{var c=JSON.parse(localStorage.getItem('rr:startup-colors')),hex=/^#[0-9a-f]{6}$/i;if(c&&hex.test(c.page)&&hex.test(c.text)&&hex.test(c.accent))['page','text','accent'].forEach(function(k){document.documentElement.style.setProperty('--start-'+k,c[k])})}catch(e){}</script>
   <style>
-    html{background:#101419;color:#e7ebf0}html[data-theme="light"]{background:#f5f7fa;color:#202733}
-    #rr-startup{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:20px;background:#101419;color:#e7ebf0;font:15px/1.5 system-ui,sans-serif;box-sizing:border-box;overflow:auto}
-    html[data-theme="light"] #rr-startup{background:#f5f7fa;color:#202733}
+    html{--start-page:#050505;--start-text:#ffffff;--start-accent:#bfff00;background:var(--start-page);color:var(--start-text)}html[data-theme="light"]{--start-page:#f5f5f5;--start-text:#1a1a1a;--start-accent:#10b981}
+    #rr-startup{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:20px;background:var(--start-page);color:var(--start-text);font:15px/1.5 system-ui,sans-serif;box-sizing:border-box;overflow:auto}
     #rr-startup[hidden],#rr-startup-actions[hidden]{display:none!important}
-    #rr-startup-card{width:100%;max-width:420px;border:1px solid #697584;border-radius:12px;padding:24px;box-sizing:border-box}
+    #rr-startup-card{width:100%;max-width:320px;text-align:center}
+    #rr-startup[data-startup-code] #rr-startup-card{max-width:420px;text-align:left;border:1px solid #697584;border-radius:12px;padding:24px;box-sizing:border-box}
+    #rr-startup-bar{height:4px;border-radius:2px;margin:18px 0 14px;overflow:hidden;position:relative;background:rgba(127,127,127,.28)}#rr-startup[data-startup-code] #rr-startup-bar{display:none}
+    #rr-startup-fill{height:100%;width:8%;border-radius:2px;background:var(--start-accent);transition:width .35s ease-out}
+    #rr-startup-bar:after{content:'';position:absolute;inset:0;width:35%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:rr-startup-run 1.4s linear infinite}
+    @keyframes rr-startup-run{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+    @media (prefers-reduced-motion:reduce){#rr-startup-fill{transition:none}#rr-startup-bar:after{animation:none;display:none}}
+    #rr-startup-message{opacity:.75}
     #rr-startup h1{font-size:21px;margin:0 0 12px}#rr-startup p{margin:8px 0}
     #rr-startup-actions a{display:inline-block;margin:10px 10px 0 0;padding:8px 12px;border:1px solid currentColor;border-radius:6px;color:inherit;text-decoration:none}
     #rr-startup-actions small{display:block;margin-top:12px}
@@ -28,7 +36,8 @@
   <section id="rr-startup" aria-label="RR Metrics startup">
     <div id="rr-startup-card">
       <h1>RR Metrics</h1>
-      <p id="rr-startup-message" role="status" aria-live="polite">Starting RR Metrics…</p>
+      <div id="rr-startup-bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="5" aria-valuenow="1"><div id="rr-startup-fill"></div></div>
+      <p id="rr-startup-message" role="status" aria-live="polite">Loading the app…</p>
       <div id="rr-startup-actions" hidden>
         <p>If you have open orders or positions, check them in TopstepX. Reloading does not cancel orders.</p>
         <a href="/trades" id="rr-startup-reload">Reload</a>
@@ -43,7 +52,12 @@
   <script>
     (function(){
       var shell=document.getElementById('rr-startup'),message=document.getElementById('rr-startup-message'),actions=document.getElementById('rr-startup-actions'),app=document.getElementById('app');
-      var state='loading',timer=null;
+      var fill=document.getElementById('rr-startup-fill'),bar=document.getElementById('rr-startup-bar');
+      var state='loading',timer=null,release=null,slow=null,done=false,shown=1,times={};
+      var clock=function(){return Math.round(performance.now());};
+      // Real steps, not a guessed percentage. 1 app, 2 access, 3 account,
+      // 4 charts, 5 layout. A step never goes back.
+      var steps={2:'Checking access…',3:'Connecting to your account…',4:'Loading charts…',5:'Preparing your charts…'};
       var messages={
         'RR-BOOT-ASSET':'The application files could not be loaded.',
         'RR-BOOT-SCRIPT':'The application could not initialize.',
@@ -53,14 +67,27 @@
       function show(code,fatal){
         if(state==='failed'||(!fatal&&state==='ready'))return;
         if(fatal){state='failed';clearTimeout(timer);app.style.display='none';}
-        shell.hidden=false;actions.hidden=false;
+        clearTimeout(slow);shell.hidden=false;actions.hidden=false;
         message.setAttribute('role',fatal?'alert':'status');
         message.textContent=messages[code]+' ('+code+')';
         shell.setAttribute('data-startup-code',code);
       }
+      function step(n){
+        if(state==='failed'||done||!steps[n]||n<=shown)return;
+        shown=n;times['step'+n]=clock();fill.style.width=n*18+'%';bar.setAttribute('aria-valuenow',n);message.textContent=steps[n];
+      }
+      function finish(){
+        if(state!=='ready'||done)return;
+        done=true;clearTimeout(release);times.done=clock();shell.hidden=true;
+      }
+      // The app runs. The page that opens says when it is usable (finish).
+      // Never cover trading controls for long: after 10 seconds the page is
+      // shown as it is, with its own loading messages.
       function ready(){
-        if(state==='failed')return;
-        state='ready';clearTimeout(timer);shell.hidden=true;
+        if(state!=='loading')return;
+        state='ready';clearTimeout(timer);clearTimeout(slow);times.app=clock();
+        shell.removeAttribute('data-startup-code');actions.hidden=true;message.setAttribute('role','status');message.textContent=steps[shown]||'Starting…';
+        release=setTimeout(function(){times.released=true;finish();},10000);
       }
       function onError(event){
         if(state!=='loading')return;
@@ -70,13 +97,20 @@
       window.addEventListener('error',onError,true);
       // Rejections may come from optional background work. Only a failed
       // render or a bundle error is fatal; the watchdog covers a stalled boot.
-      window.rrStartup={ready:ready,fail:function(){show('RR-BOOT-RENDER',true);}};
+      window.rrStartup={ready:ready,step:step,finish:finish,times:function(){
+        var nav=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0],paint=performance.getEntriesByName&&performance.getEntriesByName('first-contentful-paint')[0];
+        return Object.assign({pageReceived:nav?Math.round(nav.responseEnd):null,firstPaint:paint?Math.round(paint.startTime):null},times);
+      },fail:function(){show('RR-BOOT-RENDER',true);}};
+      slow=setTimeout(function(){if(state==='loading')message.textContent='Loading the app… This takes longer after an update.';},4000);
       timer=setTimeout(function(){show('RR-BOOT-TIMEOUT',false);},20000);
       document.getElementById('rr-startup-reload').addEventListener('click',function(event){
         event.preventDefault();window.location.reload();
       });
     })();
   </script>
+  <!-- Here, not in the head: the start screen is drawn before it has arrived.
+       The app still waits for it. -->
+  <link rel="stylesheet" type="text/css" href="/assets/app.css"/>
   <script id="rr-app-bundle" src="/assets/appBundle.js" defer></script>
 </body>
 </html>

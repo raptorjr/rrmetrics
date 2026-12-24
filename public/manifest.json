@@ -4,7 +4,7 @@
   "description": "Track, analyze, and improve your trades",
   "start_url": "/trades",
   "display": "standalone",
-  "background_color": "#000000",
+  "background_color": "#050505",
   "theme_color": "#000000",
   "icons": [
     {
