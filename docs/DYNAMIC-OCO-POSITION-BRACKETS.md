@@ -1,6 +1,6 @@
 # Dynamic OCO on Position Brackets — design
 
-Status: **design decided with the owner, 2026-12-23.** Simple mode and split and merge are built for Practice Micro Gold and first tried against TopstepX on 2026-12-24. The Auto OCO version stays until this one is proven on Practice.
+Status: **design decided with the owner, 2026-12-23.** Simple mode and split and merge were built for Practice Micro Gold and first tried against TopstepX on 2026-12-24. The owner then asked for all markets; see "All markets" below. The Auto OCO version stays until this one is proven on Practice.
 
 ## Idea
 
@@ -94,7 +94,7 @@ Distance for "none": 20,000 ticks. TopstepX accepted it for both orders (ORDER-1
 2. **Position & Order Monitor** on Babylon with messages to the phone. Read-only. Must not open its own market data stream.
 3. **Split and merge.** Reuse the Virtual Trading allocation in `dynamicPositionBrackets.js`. Cover partial fills, interruption between steps and rejected changes with a fake provider first.
 4. **Restore** after reload and on another device.
-5. Other markets and account types, each with its own approval.
+5. Other markets (built for Practice, 2026-12-24) and account types, each with its own approval.
 
 The monitor is also useful for ordinary trading and with the current Auto OCO version.
 
@@ -102,7 +102,7 @@ The monitor is also useful for ordinary trading and with the current Auto OCO ve
 
 Code: `client/utils/practiceBracketTrading.js` (trading), `PracticeBracketTradingPanel.jsx` (ticket section), `PracticeEntryTicket.jsx` (routing).
 
-- Switch in the Practice order ticket, Micro Gold only, and only changeable when flat. Off by default. The switch and the SL and TP fields are saved per market.
+- Switch in the Practice order ticket, in every market, and only changeable when flat. Off by default. The switch and the SL and TP fields are saved per market.
 - At most 20 contracts. The SL and TP fields apply on opening; adding contracts never moves the existing lines.
 - Every action reads the account first, sends once, and reads until the result is visible. An unclear answer is reported and never sent again. If the position differs from what was on screen, an entry is not sent. A close still is, because it cannot open the other side.
 - "None" is `FAR_TICKS` (20,000) from the average price. Lines at least 10,000 ticks away are hidden on the chart, marked "hidden" in the order list, and the position label says "No SL".
@@ -134,3 +134,14 @@ In the same run every attempt to drag SL or TP out of a short's position line se
 Second recording the same day (Sell 6): TP and SL dragged out of a short to the correct sides worked at once, as did three splits (3, 1 and 2 contracts), three closes by dragging an SL past the market, and the final full close. TopstepX rejected nothing and no order was left behind. Two display faults were found. During a close by drag the chart fell back to TopstepX's half-finished book as soon as the position size changed; it now shows the whole expected result, both sides at the new size, until TopstepX has all of it. And a whole-line drag was thrown away when the finger was lifted over the price axis, or just after passing another line; the chart now takes both. The recording does not show which of these stopped the owner's last drag (outer SL of 2 across an SL of 1 and the market); that move itself is supported and closes the 2 and keeps the 1. Drags RR ignores are now recorded. RR's own tidy check waits until a state has lasted 1.2 seconds.
 
 Not confirmed at TopstepX yet: changing the size of a separate exit order, and partial fills of one. A partly filled order is replaced instead of resized.
+
+## All markets (2026-12-24)
+
+RR's charts already list every contract TopstepX reports as active. What was limited to a few markets was trading:
+
+- **Hours.** RR knows all products on [Topstep's list](https://help.topstep.com/en/articles/8284206-when-and-what-products-can-i-trade). Grains (19:00-07:45 and 08:30-13:20 Chicago) and livestock (08:30-13:05) have their own hours. A product Topstep adds later follows the general hours until RR's list has it; a fresh price is still required.
+- **"None" per market.** 20,000 ticks would put an SL below zero in oil or grains. The distance is now 20,000 ticks or 55 % of the entry price, whichever is less. That is about the share TopstepX accepted for Micro Gold. Half of it or more counts as "none", so an SL or TP that far away is refused with the largest allowed distance.
+- **Size.** Dynamic OCO keeps its limit of 20 contracts, 15 for full-size products. Other Practice orders: 150 standard micros, 75 Micro Silver, 15 for the rest. TopstepX's own limits still apply; at times it sets a product to 0, and then it refuses the order.
+- **Markets not on screen.** RR also tidies split lines there: it cancels its own leftovers after a close and trims lines that cover too much. This works on the same rules and needs RR open.
+
+Tested offline only: entry, none, set, split, merge, reduce and close in 15 products from E-mini S&P to yen and corn, long and short, and in a real browser for ES, CL, 6J and ZC. **Not yet known:** whether TopstepX accepts the "none" distance outside Micro Gold. If it refuses, the bracket stays at TopstepX's own distance and RR says so.

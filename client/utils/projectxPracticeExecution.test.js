@@ -982,13 +982,14 @@ test('multi-contract protected close sends one close request and verifies both e
 
 test('Practice quantity ceiling distinguishes supported standard micros from other exact deliveries',()=>{
  const {practiceQuantityCeiling}=require('./projectxPracticeExecution');
- for(const root of ['MGC','MNQ','MES']){
+ for(const root of ['MGC','MNQ','MES','M2K','MCLE']){
   const id='CON.F.US.'+root+'.G27',state={...context(),contractId:id};
   assert.equal(practiceQuantityCeiling(id),150);
   assert.equal(preparePracticeCommand({...place,type:'market',quantity:150},state).body.size,150);
   assert.throws(()=>preparePracticeCommand({...place,type:'market',quantity:151},state),/Invalid/);
  }
- for(const root of ['GC','NQ','ES','SIL','MBT','UNKNOWN']){
+ assert.equal(practiceQuantityCeiling('CON.F.US.SIL.H27'),75);
+ for(const root of ['GC','ENQ','EP','MBT','UNKNOWN']){
   const id='CON.F.US.'+root+'.G27',state={...context(),contractId:id};
   assert.equal(practiceQuantityCeiling(id),15);
   assert.equal(preparePracticeCommand({...place,type:'market',quantity:15},state).body.size,15);
