@@ -1,3 +1,7 @@
+const { dateParser } = require('../../../client/utils/genericCsvPreview.js') as {
+  dateParser: (settings: { zone: string; dateFormat?: string }) => (value: string) => string;
+};
+
 export interface TradeZellaRow {
   sourceRow: number;
   sourceAccount: string;
@@ -12,6 +16,7 @@ export interface TradeZellaRow {
   fees: number;
   commissions: number;
   sourceFingerprint: string;
+  legacyFingerprint?: string;
 }
 
 export interface ExistingTrade {
@@ -36,19 +41,39 @@ export interface MatchResult {
   reason: string;
 }
 
-const num = (value: unknown): number | null => {
+const legacyNum = (value: unknown): number | null => {
   if (value == null || String(value).trim() === '') return null;
   const parsed = Number(String(value).replace(/[$,]/g, '').trim());
   return Number.isFinite(parsed) ? parsed : null;
 };
+/** Also reads accounting negatives such as ($12.50). */
+const num = (value: unknown): number | null => {
+  const text = String(value ?? '').trim();
+  const negative = text.match(/^\((.*)\)$/);
+  const parsed = legacyNum(negative ? negative[1] : text);
+  return negative && parsed != null ? -Math.abs(parsed) : parsed;
+};
+const BLANK = /^(?:|-|--|—|n\/a)$/i;
 const ticker = (value: unknown) => String(value || '').trim().toUpperCase().replace(/[FGHJKMNQUVXZ]\d{1,2}$/, '');
 const near = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance;
 const epoch = (value: string) => new Date(value).getTime() / 1000;
 
-export function parseTradeZellaTimestamp(dateValue: unknown, timeValue: unknown): string | null {
+// Offsets for the abbreviations a TradeZella export can carry. CST, IST and
+// similar names mean different zones in different countries, so rows using them
+// need the owner's chosen zone instead of a guess.
+const ZONE_OFFSETS: Record<string, string> = {
+  UTC: 'Z', GMT: 'Z', Z: 'Z', WET: 'Z', WEST: '+01:00', BST: '+01:00', CET: '+01:00', CEST: '+02:00',
+  EET: '+02:00', EEST: '+03:00', EST: '-05:00', EDT: '-04:00', CDT: '-05:00', MST: '-07:00', MDT: '-06:00',
+  PST: '-08:00', PDT: '-07:00', AKST: '-09:00', AKDT: '-08:00', HST: '-10:00', JST: '+09:00', KST: '+09:00',
+  SGT: '+08:00', HKT: '+08:00', AEST: '+10:00', AEDT: '+11:00', NZST: '+12:00', NZDT: '+13:00',
+};
+const TIME = /^(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)\s*(.*)$/i;
+class NeedsTimeZone extends Error {}
+
+/** The original importer's reading: only CET/CEST, and CET when the file names no zone. */
+function legacyTimestamp(dateValue: unknown, timeValue: unknown): string | null {
   const date = String(dateValue || '').trim();
-  const time = String(timeValue || '').trim();
-  const match = time.match(/^(\d{1,2}:\d{2}:\d{2})(?:\s+(CET|CEST))?$/i);
+  const match = String(timeValue || '').trim().match(/^(\d{1,2}:\d{2}:\d{2})(?:\s+(CET|CEST))?$/i);
   if (!date || !match) return null;
   const [hour, minute, second] = match[1].split(':').map(Number);
   const [year, month, day] = date.split('-').map(Number);
@@ -57,45 +82,113 @@ export function parseTradeZellaTimestamp(dateValue: unknown, timeValue: unknown)
   return new Date(Date.UTC(year, month - 1, day, hour, minute, second) - offset * 60_000).toISOString();
 }
 
-export function parseTradeZellaRows(rows: Array<Record<string, unknown>>): TradeZellaRow[] {
-  const result: TradeZellaRow[] = [];
-  const fingerprintOccurrences = new Map<string, number>();
-  rows.forEach((row, index) => {
-    const sourceAccount = String(row['Account Name'] || '').trim();
-    const symbol = ticker(row.Instrument || row.Symbol);
-    const enterTime = parseTradeZellaTimestamp(row['Open Date'], row['Open Time']);
-    const exitTime = parseTradeZellaTimestamp(row['Close Date'], row['Close Time']);
-    const enterPrice = num(row['Entry Price']);
-    const exitPrice = num(row['Exit Price']);
-    const quantity = num(row.Quantity);
-    const side = String(row.Side || '').toLowerCase().trim();
-    if (!sourceAccount || !symbol || !enterTime || !exitTime || enterPrice == null || exitPrice == null || quantity == null || quantity <= 0 || !['long', 'short'].includes(side)) return;
-    const signedQuantity = side === 'short' ? -quantity : quantity;
-    const manualPL = num(row['Net P&L']);
-    const fingerprintBase = [
-      symbol,
-      enterTime,
-      exitTime,
-      enterPrice.toFixed(6),
-      exitPrice.toFixed(6),
-      signedQuantity.toFixed(6),
-      manualPL == null ? '' : manualPL.toFixed(2),
-    ].join('|');
+function readTimestamp(dateValue: unknown, timeValue: unknown, parse: ((text: string) => string) | null): string {
+  const date = String(dateValue ?? '').trim();
+  const match = String(timeValue ?? '').trim().match(TIME);
+  if (!date || !match) throw Error('is missing or not a time RR can read');
+  const zone = match[2].trim().replace(/^(?:UTC|GMT)\s*(?=[+-])/i, '');
+  const numeric = zone.match(/^([+-])(\d{1,2})(?::?(\d{2}))?$/);
+  const offset = numeric ? `${numeric[1]}${numeric[2].padStart(2, '0')}:${numeric[3] || '00'}` : ZONE_OFFSETS[zone.toUpperCase()];
+  if (zone && !offset && !/^[A-Z]{2,5}$/i.test(zone)) throw Error('is missing or not a time RR can read');
+  if (!offset && !parse) throw new NeedsTimeZone();
+  return (offset ? offsetParser : parse!)(`${date} ${match[1]}${offset || ''}`);
+}
+const offsetParser = dateParser({ zone: '' });
+
+export function parseTradeZellaTimestamp(dateValue: unknown, timeValue: unknown, timeZone = ''): string | null {
+  try { return readTimestamp(dateValue, timeValue, timeZone ? dateParser({ zone: timeZone }) : null); } catch { return null; }
+}
+
+export interface TradeZellaFile {
+  rows: TradeZellaRow[];
+  skipped: Array<{ sourceRow: number; sourceAccount: string; reason: string }>;
+  /** Rows whose time zone the file does not say; nothing is imported until the owner chooses it. */
+  needsTimeZone: number;
+  /** Rows without a fee or commission value, saved as 0. */
+  missingCosts: number;
+}
+
+export function readTradeZellaFile(rows: Array<Record<string, unknown>>, timeZone = ''): TradeZellaFile {
+  const result: TradeZellaFile = { rows: [], skipped: [], needsTimeZone: 0, missingCosts: 0 };
+  const parse = timeZone ? dateParser({ zone: timeZone }) : null;
+  const occurrences = new Map<string, number>();
+  const legacyOccurrences = new Map<string, number>();
+  const fingerprint = (seen: Map<string, number>, account: string, parts: unknown[]) => {
+    const base = parts.join('|');
     // Identical fills can legitimately appear more than once in an export.
     // Preserve each occurrence while keeping the fingerprint stable on re-export.
-    const occurrenceKey = sourceAccount + '|' + fingerprintBase;
-    const occurrence = (fingerprintOccurrences.get(occurrenceKey) || 0) + 1;
-    fingerprintOccurrences.set(occurrenceKey, occurrence);
-    const sourceFingerprint = fingerprintBase + '#' + occurrence;
-    result.push({
-      sourceRow: index + 2, sourceAccount, ticker: symbol, enterTime, exitTime,
-      enterPrice, exitPrice, quantity: signedQuantity,
-      manualPL, grossPL: num(row['Gross P&L']),
-      fees: num(row.Fee) || 0, commissions: num(row.Commission) || 0,
+    const count = (seen.get(account + '|' + base) || 0) + 1;
+    seen.set(account + '|' + base, count);
+    return base + '#' + count;
+  };
+  rows.forEach((row, index) => {
+    const sourceRow = index + 2;
+    const sourceAccount = String(row['Account Name'] || '').trim();
+    const problems: string[] = [];
+    let zoneNeeded = false;
+    const required = (key: string) => {
+      const value = num(row[key]);
+      if (value == null) problems.push(`${key} is missing or not a number`);
+      return value;
+    };
+    const amount = (key: string) => {
+      const value = num(row[key]);
+      if (value == null && !BLANK.test(String(row[key] ?? '').trim())) problems.push(`${key} is not a number`);
+      return value;
+    };
+    const time = (name: 'Open' | 'Close') => {
+      try { return readTimestamp(row[name + ' Date'], row[name + ' Time'], parse); } catch (error) {
+        if (error instanceof NeedsTimeZone) zoneNeeded = true;
+        else {
+          const text = (error as Error).message;
+          problems.push(text.startsWith('is ') ? `${name} time ${text}` : `${name} time: ${text}`);
+        }
+        return '';
+      }
+    };
+    if (!sourceAccount) problems.push('Account Name is missing');
+    const symbol = ticker(row.Instrument || row.Symbol);
+    if (!symbol) problems.push('Instrument is missing');
+    const side = String(row.Side || '').toLowerCase().trim();
+    if (!['long', 'short'].includes(side)) problems.push('Side is not long or short');
+    const quantity = required('Quantity');
+    if (quantity != null && quantity <= 0) problems.push('Quantity is not above 0');
+    const enterPrice = required('Entry Price');
+    const exitPrice = required('Exit Price');
+    const enterTime = time('Open');
+    const exitTime = time('Close');
+    const manualPL = amount('Net P&L');
+    const grossPL = amount('Gross P&L');
+    const fees = amount('Fee');
+    const commissions = amount('Commission');
+    if (problems.length) { result.skipped.push({ sourceRow, sourceAccount, reason: problems.join('. ') }); return; }
+    if (zoneNeeded) { result.needsTimeZone += 1; return; }
+    if (fees == null || commissions == null) result.missingCosts += 1;
+    const signedQuantity = side === 'short' ? -quantity! : quantity!;
+    const parts = (open: string, close: string, net: number | null) => [
+      symbol, open, close, enterPrice!.toFixed(6), exitPrice!.toFixed(6), signedQuantity.toFixed(6),
+      net == null ? '' : net.toFixed(2),
+    ];
+    const sourceFingerprint = fingerprint(occurrences, sourceAccount, parts(enterTime, exitTime, manualPL));
+    // A row imported before time zones could be chosen was stored under the
+    // original reading. Keep that name so it is still recognised.
+    const oldOpen = legacyTimestamp(row['Open Date'], row['Open Time']);
+    const oldClose = legacyTimestamp(row['Close Date'], row['Close Time']);
+    const legacyFingerprint = oldOpen && oldClose
+      ? fingerprint(legacyOccurrences, sourceAccount, parts(oldOpen, oldClose, legacyNum(row['Net P&L']))) : sourceFingerprint;
+    result.rows.push({
+      sourceRow, sourceAccount, ticker: symbol, enterTime, exitTime,
+      enterPrice: enterPrice!, exitPrice: exitPrice!, quantity: signedQuantity,
+      manualPL, grossPL, fees: fees || 0, commissions: commissions || 0,
       sourceFingerprint,
+      ...(legacyFingerprint === sourceFingerprint ? {} : { legacyFingerprint }),
     });
   });
   return result;
+}
+
+export function parseTradeZellaRows(rows: Array<Record<string, unknown>>, timeZone = ''): TradeZellaRow[] {
+  return readTradeZellaFile(rows, timeZone).rows;
 }
 
 export function summarizeTradeZellaAccounts(rows: TradeZellaRow[]) {
