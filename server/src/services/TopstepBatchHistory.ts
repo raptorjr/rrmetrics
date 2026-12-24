@@ -1,3 +1,4 @@
+import {joinMovedTradeZella} from './TradeZellaMove';
 import {createHash} from 'node:crypto';
 import type {Db} from '../db/connection';
 import {provider} from './TopstepFileProvenance';
@@ -40,6 +41,7 @@ export function changeTopstepBatch(db:Db,user:string,id:string,body:any,apply=fa
   if(db.prepare('UPDATE csv_import_batches SET status=?,excluded_at=? WHERE id=? AND user_id=? AND provider=? AND source_account_key=? AND status=?')
    .run(status,excludedAt,id,user,provider,name,evidence.batch.status).changes!==1)
    throw Error('CSV file status changed. Journal unchanged.');
+  if(status==='active')joinMovedTradeZella(db,user);
   return {...summary,batch:{...evidence.batch,status,excludedAt},applied:true};
  });
  return apply?transaction.immediate():transaction();

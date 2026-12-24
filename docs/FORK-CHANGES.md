@@ -1097,6 +1097,14 @@ cd rrmetrics
 - Times are read with AM/PM, UTC offsets and common zone abbreviations. When the file names no zone, or an ambiguous one such as CST or IST, the owner chooses it once; RR no longer assumes CET. Rows imported under the earlier CET reading are still recognised, and their saved times are not changed.
 - Unreadable rows are listed with their reason, losses in parentheses are read, and missing Fee or Commission values are announced before import.
 - Preview and import share one matching pass, refreshed when the selected accounts or the matched RR account change.
+- **Move to provider** (Settings → Account Management → TradeZella): history imported from TradeZella can join the Topstep, broker or CSV account that continues it. It is shown, filtered and counted as part of that account, including its evaluation setting.
+  - Trades in both: the provider's trade stays. Notes, tags, pictures and rule checks move to it, and the TradeZella file stays recognised.
+  - Uncertain trades are never merged without the owner's choice. "Keep both" is remembered.
+  - Every later sync, live update, CSV import or file restoration joins new overlaps the same way, so the move also works before the provider has any history.
+  - **Separate** returns the remaining TradeZella trades to their own account. Trades already replaced by the provider's stay there. Deleting the destination account shows the remaining history under TradeZella again.
+  - A provider file holding joined trades cannot be removed while those trades carry TradeZella evidence or annotations; the existing protection explains this.
+  - Additive migration: `tradezella_accounts.moved_to` and the table `tradezella_kept_trades`. No existing row is changed by the upgrade.
+- Instruments are compared without their contract month (MESZ6 and MES) when TradeZella rows are matched with RR trades.
 
 ## Deployment notes
 

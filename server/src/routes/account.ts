@@ -1,3 +1,4 @@
+import { movedAccounts } from '../services/TradeZellaMove';
 import {hasCsvBinding,linkedMessage} from '../services/TopstepJournal';
 import {listCsvTestAccounts,deleteCsvTestAccount,renameCsvTestAccount} from '../services/CsvTestJournal';
 import { Hono } from 'hono';
@@ -179,6 +180,7 @@ account.get('/api/account/managed-accounts', requiresLogin, async (c) => {
     const accounts: any[] = listCsvTestAccounts(db,user.id).map(a=>({id:'csv-test::'+a.id,provider:'CSV Test',kind:'csv-test',name:a.name,sourceName:a.sourceAccount,currencyCode:'USD',accountType:'other',importedTrades:a.tradeCount,rawExecutions:a.sourceRecords}));
     const tz = db.prepare(`SELECT source_account_name, display_name, currency_code, is_eval, match_account
       FROM tradezella_accounts WHERE user_id = ? ORDER BY source_account_name`).all(user.id) as any[];
+    const moved = movedAccounts(db, user.id);
     for (const row of tz) {
       const counts = db.prepare(`SELECT
         COUNT(DISTINCT CASE WHEN t.tradovate_source = 'tradezella' THEN t.id END) AS imported,
@@ -189,7 +191,8 @@ account.get('/api/account/managed-accounts', requiresLogin, async (c) => {
         kind: 'tradezella', name: row.display_name || row.source_account_name,
         sourceName: row.source_account_name, currencyCode: row.currency_code || 'USD',
         accountType: row.is_eval ? 'evaluation' : 'other',
-        importedTrades: Number(counts?.imported || 0), linkedTrades: Number(counts?.linked || 0) });
+        importedTrades: Number(counts?.imported || 0), linkedTrades: Number(counts?.linked || 0),
+        movedTo: moved.get(row.source_account_name) || null });
     }
 
     const pxRows = db.prepare(`SELECT bc.id AS connection_id, pc.account_settings, pc.selected_accounts
@@ -290,6 +293,8 @@ account.post('/api/account/managed-accounts/action', requiresLogin, async (c) =>
         const managed = db.prepare('SELECT display_name FROM managed_accounts WHERE id = ? AND user_id = ?').get(id, user.id) as any;
         db.prepare('UPDATE trades SET account = ? WHERE user_id = ? AND broker_connection_id = ? AND account = ?').run(displayName, user.id, connectionId, managed?.display_name || oldName);
         db.prepare('UPDATE managed_accounts SET display_name = ? WHERE id = ? AND user_id = ?').run(displayName, id, user.id);
+        db.prepare('UPDATE tradezella_accounts SET moved_to = ? WHERE user_id = ? AND moved_to = ?')
+          .run(`broker::${connectionId}::${displayName}`, user.id, `broker::${connectionId}::${managed?.display_name || oldName}`);
       } else return c.json({ error: 'Unknown account type.' }, 400);
       return c.json({ ok: true, action: 'rename', displayName });
     }

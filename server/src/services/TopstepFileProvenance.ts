@@ -1,3 +1,4 @@
+import {joinMovedTradeZella} from './TradeZellaMove';
 import {createHash,randomUUID} from 'node:crypto';
 import type {Db} from '../db/connection';
 import {validRecord} from './CsvTestJournal';
@@ -127,6 +128,7 @@ export function importTopstepFiles(db:Db,user:string,body:any,apply=false){
    addBatch.run(id,...scope,file.format,file.filename,file.digest,file.bytes,file.normalized,adapterVersion,file.mapping,file.rows.length);
    for(const row of file.rows)addMember.run(id,version(row.record,row.payload,row.digest),...scope,file.format,row.row);
   }
+  joinMovedTradeZella(db,user);
   return {...result,token,fileResults};
  }).immediate();
 }

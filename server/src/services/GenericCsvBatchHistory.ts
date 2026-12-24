@@ -1,3 +1,4 @@
+import {joinMovedTradeZella} from './TradeZellaMove';
 import type {Db} from '../db/connection';
 import {readAccount,requireEnabled,type Account} from './GenericCsvImport';
 import {loadLedger,journalWriter,adapterVersion,hash,projection,journalId,detailsKey,sameProjection} from './GenericCsvLedger';
@@ -75,6 +76,7 @@ export function changeGenericBatch(db:Db,user:string,batchId:string,body:any,app
   const status=exclude?'excluded':'active';
   if(db.prepare(`UPDATE csv_import_batches SET status=?,excluded_at=? WHERE id=? AND user_id=? AND provider=? AND source_account_key=? AND status=?`)
    .run(status,exclude?new Date().toISOString():null,batchId,user,provider,account.id,selected.status).changes!==1)throw invalid();
+  if(status==='active')joinMovedTradeZella(db,user);
   return {...result,saved:true,status};
  }).immediate();
 }

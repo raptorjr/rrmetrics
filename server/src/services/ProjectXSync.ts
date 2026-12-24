@@ -1,3 +1,4 @@
+import {joinMovedTradeZella} from './TradeZellaMove';
 import {syncTopstepCsv,hasCsvBinding,linkedMessage} from './TopstepJournal';
 import {readTopstepPositionAliases,missingAliasMessage,staleAliasMessage} from './TopstepPositionAliases';
 import type { Db } from '../db/connection';
@@ -201,6 +202,7 @@ export function reconcileProjectXHistory(
       if(alias)throw Error(staleAliasMessage);
       deleteStaleProjectionById.run(existingId, userId, connectionId);
     }
+    if(newTradesImported)joinMovedTradeZella(db,userId);
     return { ...reconstruction, newTradesImported, rawLegCount: allLegs.length };
   })();
 
