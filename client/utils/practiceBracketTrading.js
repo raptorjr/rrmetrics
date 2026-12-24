@@ -1,17 +1,22 @@
-// Dynamic OCO on Position Brackets, step 1: one SL and one TP (Practice).
+// Dynamic OCO on Position Brackets (Practice): SL and TP lines, split and merge.
 // Design: docs/DYNAMIC-OCO-POSITION-BRACKETS.md. TopstepX creates the bracket,
 // keeps its size equal to the position and removes it at the close (ORDER-11).
-// RR only sends the entry, moves the two native orders and closes. Nothing has
-// to be coordinated afterwards, so TopstepX's own book is the only truth: every
-// action starts from a fresh read, sends once and then reads until the result
-// is visible. An unclear answer is never sent again.
+// RR sends the entry, moves the two native orders and closes. Only split lines
+// need separate orders, placed inside the native ones and marked with RR's own
+// tag. TopstepX's own book is the only truth: every action starts from a fresh
+// read, sends once and then reads until the result is visible. An unclear
+// answer is never sent again.
 // Runs only on the user's own device, never on Babylon.
 const {practiceQuantityCeiling}=require('./projectxPracticeExecution');
+const {kinds,sideLines,wantedLines,movedLines,ordersFor,innerChanges}=require('./practiceBracketSplit');
 // "No SL" / "No TP" is the native order moved far away, never cancelled: once
 // cancelled it cannot be recreated through the API. TopstepX accepted 20,000
 // ticks for both on MGC (ORDER-11 test 8), the largest distance tried.
 const FAR_TICKS=20000,HIDDEN_TICKS=10000,MAX_TICKS=3000;
 const TAG=/^rrp-[a-zA-Z0-9-]{1,80}$/;
+// Split lines carry their own tag, so they are recognised after a reload, on
+// another device and never confused with an entry order.
+const INNER=/^rrp-in-[a-zA-Z0-9-]{1,70}$/;
 const READ_WAITS=Object.freeze([150,250,350,500,700,1000,1500]);
 const FILL_MS=15000,BRACKET_MS=6000,MOVE_MS=5000;
 const id=n=>Number.isSafeInteger(n)&&n>0;
@@ -27,41 +32,19 @@ const labelOf={stop:'SL',target:'TP'};
 // and are left alone.
 function bracketView(book,contractId){
  const positions=book.positions.filter(p=>p.contractId===contractId),p=positions.length===1?positions[0]:null;
- const orders=book.orders.filter(o=>o.contractId===contractId);
- if(!p)return {position:null,stop:null,target:null,others:orders};
- const exit=p.type===1?1:0,native=o=>o.side===exit&&o.parentOrderId==null&&o.size===p.size&&!TAG.test(o.customTag??'')&&(o.status===undefined||[1,6].includes(o.status));
+ const orders=book.orders.filter(o=>o.contractId===contractId),working=o=>o.status===undefined||[1,6].includes(o.status);
+ const own=orders.filter(o=>INNER.test(o.customTag??''));
+ // Without a position every split line is a leftover. So is one that would
+ // add to a position that has since turned around.
+ if(!p)return {position:null,stop:null,target:null,inner:[],stray:own,others:orders.filter(o=>!own.includes(o)),orders};
+ const exit=p.type===1?1:0,native=o=>o.side===exit&&o.parentOrderId==null&&o.size===p.size&&!TAG.test(o.customTag??'')&&working(o);
  const only=type=>{const rows=orders.filter(o=>o.type===type&&native(o));return rows.length===1?rows[0]:null;};
- const stop=only(4),target=only(1);
- return {position:{id:p.id,side:p.type===1?'long':'short',size:p.size,averagePrice:p.averagePrice},stop,target,others:orders.filter(o=>o!==stop&&o!==target)};
+ const stop=only(4),target=only(1),inner=own.filter(o=>o.side===exit&&[1,4].includes(o.type)&&working(o)),stray=own.filter(o=>o.side!==exit);
+ return {position:{id:p.id,side:p.type===1?'long':'short',size:p.size,averagePrice:p.averagePrice},stop,target,inner,stray,others:orders.filter(o=>o!==stop&&o!==target&&!own.includes(o)),orders};
 }
 // Display rule shared by chart and ticket: a full-size native order this far
 // from the average price is RR's "none". Works after a reload, without memory.
 function hiddenDistance(price,averagePrice,tickSize){return positive(price)&&positive(averagePrice)&&positive(tickSize)&&Math.abs(price-averagePrice)/tickSize>=HIDDEN_TICKS;}
-// Chart only: the order stays in the account list, marked as hidden.
-function hideFarBracketLines(book,tickSize){
- const p=book?.positions?.length===1?book.positions[0]:null;
- if(!p||!positive(tickSize))return book;
- const hidden=o=>o.meta?.parentOrderId==null&&o.side!==p.side&&o.quantity===p.quantity&&['limit','stop'].includes(o.type)&&hiddenDistance(o.price,p.entryPrice,tickSize);
- const far=book.orders.filter(hidden);
- return far.length?{...book,orders:book.orders.filter(o=>!hidden(o)),noStop:far.some(o=>o.type==='stop'),hiddenLines:far}:book;
-}
-// After a drop, show the line where it was dropped until TopstepX's book does.
-function pendingBracketLine(book,{contractId,orderId,price}){
- if(book.contractId!==contractId)return book;
- const added=book.hiddenLines?.find(o=>o.id===orderId);
- if(!added)return {...book,orders:book.orders.map(o=>o.id===orderId?{...o,price}:o)};
- return {...book,orders:[...book.orders,{...added,price,draggable:false}],hiddenLines:book.hiddenLines.filter(o=>o!==added),noStop:book.noStop&&added.type!=='stop'};
-}
-// The position line's SL or TP button was dragged to a price: which hidden
-// native order that brings back. Null when that side has no single hidden one.
-function bracketButtonMove(book,payload){
- const p=book?.positions?.length===1?book.positions[0]:null;
- if(!p||payload?.positionId!==p.id||!book.hiddenLines)return null;
- const fields=['stopLoss','takeProfit'].filter(k=>Object.hasOwn(payload,k));
- if(fields.length!==1||!positive(payload[fields[0]]))return null;
- const kind=fields[0]==='stopLoss'?'stop':'target',rows=book.hiddenLines.filter(o=>o.type===(kind==='stop'?'stop':'limit'));
- return rows.length===1?{kind,order:rows[0],price:payload[fields[0]]}:null;
-}
 // What a Buy or Sell press means for the current position. No flips: more than
 // the open quantity closes the position and the rest is never sent.
 function bracketDraftKind({position,maxQuantity,entryReady},draft){
@@ -70,10 +53,10 @@ function bracketDraftKind({position,maxQuantity,entryReady},draft){
  if(position.direction===draft.direction)return position.quantity+draft.quantity<=maxQuantity?'add':null;
  return draft.quantity<position.quantity?'reduce':'close';
 }
-function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-'+globalThis.crypto.randomUUID(),delay=wait,clock=()=>Date.now()}){
+function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-'+globalThis.crypto.randomUUID(),makeInnerTag=()=>'rrp-in-'+globalThis.crypto.randomUUID(),delay=wait,clock=()=>Date.now()}){
  if(!io||!positive(tickSize)||typeof mark!=='function')throw Error('Trading unavailable.');
  const ceiling=practiceQuantityCeiling(contractId);
- const at=price=>Number((Math.round(price/tickSize)*tickSize).toPrecision(14));
+ const toTicks=price=>Math.round(price/tickSize),at=price=>Number((toTicks(price)*tickSize).toPrecision(14));
  const outcome=(status,message='',extra={})=>({status,message,...extra});
  const read=async()=>bracketView(await io.readBook(),contractId);
  // Reads may fail or lag; only the deadline decides. Never sends anything.
@@ -126,11 +109,87 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   });
   return (await Promise.all(jobs)).filter(Boolean);
  }
+ const field=kind=>kind==='stop'?'stopPrice':'limitPrice',typeOf={stop:4,target:1};
+ // One side of the position as lines, from TopstepX's own orders.
+ function side(view,kind){
+  const p=view.position,row=view[kind];
+  return sideLines({side:p.side,kind,size:p.size,
+   native:row?{id:row.id,ticks:toTicks(row[field(kind)]),hidden:hiddenDistance(row[field(kind)],p.averagePrice,tickSize)}:null,
+   inner:view.inner.filter(o=>o.type===typeOf[kind]).map(o=>({id:o.id,ticks:toTicks(o[field(kind)]),quantity:o.size-(o.fillVolume??0),partial:(o.fillVolume??0)>0})).filter(o=>o.quantity>0)});
+ }
+ const gone=orderId=>v=>!v.orders.some(o=>o.id===orderId);
+ // Sends one group together and reads until every change is visible. A change
+ // on an order that has filled meanwhile counts as finished: the next read
+ // shows a smaller position and the caller stops there.
+ async function group(jobs){
+  if(!jobs.length)return {problems:[],view:null};
+  const sent=await Promise.all(jobs.map(async job=>({job,...await send(job.route,job.body)})));
+  if(sent.every(s=>s.result==='locked'))return {locked:true,problems:[LOCKED.message]};
+  const finished=(v,job)=>job.check(v)||job.orderId!==undefined&&gone(job.orderId)(v);
+  const open=sent.filter(s=>s.result==='sent'||s.result==='unclear');
+  const seen=await until(v=>open.every(s=>finished(v,s.job)),MOVE_MS);
+  return {view:seen.view,problems:sent.filter(s=>!seen.view||!finished(seen.view,s.job)).map(s=>s.result==='refused'?'TopstepX refused to '+s.job.what+'.':'RR could not confirm this change: '+s.job.what+'. Check it in TopstepX.')};
+ }
+ const cancelJob=(orderId,what)=>({route:'Order/cancel',body:{orderId},orderId,check:gone(orderId),what:what??'cancel a split line'});
+ const shrinkJobs=(changes)=>changes.shrink.map(c=>c.cancel?cancelJob(c.id):{route:'Order/modify',body:{orderId:c.id,size:c.quantity},orderId:c.id,check:v=>v.orders.some(o=>o.id===c.id&&o.size===c.quantity),what:'make a split line smaller'});
+ // Turns the wanted lines into order changes, one safe group at a time.
+ // Stops at the first problem; what is left is always covered by the native
+ // orders, never by too many separate ones.
+ async function arrangeLines(view,wants){
+  const size=view.position.size,plans=kinds.filter(kind=>wants[kind]).map(kind=>{
+   const now=side(view,kind),to=ordersFor(now,wants[kind],size),row=view[kind];
+   const level=to.native===undefined?null:to.native===null?(now.native.hidden?null:at(levelFor(view,kind,null))):at(to.native*tickSize);
+   return {kind,row,level:level!==null&&row[field(kind)]!==level?level:null,changes:innerChanges(now,to.inner)};
+  });
+  const label=kind=>labelOf[kind];
+  const steps=[
+   plans.flatMap(p=>shrinkJobs(p.changes)),
+   plans.filter(p=>p.level!==null).map(p=>({route:'Order/modify',body:{orderId:p.row.id,[field(p.kind)]:p.level},orderId:p.row.id,check:v=>v.orders.some(o=>o.id===p.row.id&&o[field(p.kind)]===p.level),what:'move the '+label(p.kind)})),
+   plans.flatMap(p=>p.changes.move.map(c=>({route:'Order/modify',body:{orderId:c.id,[field(p.kind)]:at(c.ticks*tickSize)},orderId:c.id,check:v=>v.orders.some(o=>o.id===c.id&&o[field(p.kind)]===at(c.ticks*tickSize)),what:'move the '+label(p.kind)}))),
+   plans.flatMap(p=>p.changes.grow.map(c=>{
+    if(c.id!==undefined)return {route:'Order/modify',body:{orderId:c.id,size:c.quantity},orderId:c.id,check:v=>v.orders.some(o=>o.id===c.id&&o.size===c.quantity),what:'make a split line larger'};
+    const tag=makeInnerTag(),price=at(c.ticks*tickSize);
+    return {route:'Order/place',body:{contractId,type:typeOf[p.kind],side:view.position.side==='long'?1:0,size:c.quantity,limitPrice:p.kind==='target'?price:null,stopPrice:p.kind==='stop'?price:null,trailPrice:null,customTag:tag},check:v=>v.orders.some(o=>o.customTag===tag)||v.position?.size!==size,what:'place the split '+label(p.kind)};
+   }))
+  ];
+  let changed=false;
+  for(const jobs of steps){
+   if(!jobs.length)continue;
+   const r=await group(jobs);if(r.locked)return changed?outcome('partial',LOCKED.message):LOCKED;
+   changed=true;
+   if(r.problems.length)return outcome('partial',r.problems.join(' '));
+   // A line filled or the size changed: the plan no longer fits.
+   if(r.view?.position?.side!==view.position.side||r.view.position.size!==size)return outcome('changed',r.view?.position?'The position changed while RR moved the lines. Check them.':'The position closed while RR moved the lines.');
+  }
+  return outcome('done');
+ }
+ // RR's own leftovers when flat or on the wrong side. Nothing else is touched.
+ async function clearStray(view){
+  const r=await group(view.stray.map(o=>cancelJob(o.id,'cancel a leftover split order')));
+  return r.problems.length?outcome('partial',r.problems.join(' ')+' It could open a new position. Use Close all if it is still there.'):outcome('done');
+ }
+ // After a fill, a reload or on another device: make the separate orders fit
+ // the position again. Position and orders come from two reads, so nothing is
+ // decided until two in a row agree.
+ async function tidy(){
+  const key=v=>JSON.stringify([v.position,v.orders.map(o=>[o.id,o.size,o.fillVolume??0,o.status??null,o.stopPrice??null,o.limitPrice??null])]);
+  let view=null;
+  for(let i=0,last=null;i<6&&!view;i++){
+   if(i)await delay(500);
+   try{const v=await read(),k=key(v);if(k===last)view=v;last=k;}catch{last=null;}
+  }
+  if(!view)return outcome('unclear','');
+  if(view.stray.length){const r=await clearStray(view);if(r.status!=='done')return r;}
+  if(!view.position||!view.inner.length)return outcome('done');
+  return arrangeLines(view,Object.fromEntries(kinds.map(kind=>[kind,wantedLines(side(view,kind))])));
+ }
  async function enter({direction,quantity,seen,stopTicks=null,targetTicks=null,onSent}){
   if(!['long','short'].includes(direction)||!id(quantity)||!validTicks(stopTicks)||!validTicks(targetTicks))return outcome('blocked','Invalid order. Nothing was sent.');
   let before;try{before=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
   if(!same(before,seen))return CHANGED;
   if(before.position&&before.position.side!==direction)return CHANGED;
+  // Leftover split orders could fill against the new position.
+  if(before.stray.length){const r=await clearStray(before);if(r.status!=='done')return r;}
   // Separate exits cannot follow a changed size; other entries can still fill.
   if(before.others.length)return outcome('blocked','Other working orders exist in this market. Cancel them first. Nothing was sent.');
   const expected=sizeOf(before)+quantity;
@@ -154,19 +213,30 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   if(!view.target&&targetTicks!==null)problems.push('TopstepX did not add a TP. Set Profit in TopstepX.');
   return problems.length?outcome('partial',problems.join(' ')):outcome('done');
  }
- async function closeAt(view,quantity){
+ // Out first: the close is sent before any line is touched. As soon as it is
+ // accepted, split lines that no longer fit are taken away. wants: the lines
+ // to keep, when the closed contracts come from one particular line.
+ async function closeAt(view,quantity,wants={}){
   const all=quantity>=view.position.size,left=all?0:view.position.size-quantity;
   const sent=await send(all?'Position/closeContract':'Position/partialCloseContract',all?{contractId}:{contractId,size:quantity});
   if(sent.result==='locked')return LOCKED;
   if(sent.result==='refused')return outcome('refused','TopstepX refused to close. The position is unchanged.');
-  const done=await until(v=>sizeOf(v)<=left,FILL_MS);
+  const target=Object.fromEntries(kinds.map(kind=>[kind,wants[kind]??(all?new Map():wantedLines(side(view,kind),left))]));
+  const cut=view.inner.length?(all?view.inner.map(o=>cancelJob(o.id)):kinds.flatMap(kind=>{const now=side(view,kind);return shrinkJobs(innerChanges(now,ordersFor(now,target[kind],left).inner));})):[];
+  const [done,trimmed]=await Promise.all([until(v=>sizeOf(v)<=left,FILL_MS),group(cut)]);
   if(!done.ok)return outcome('unclear','RR could not confirm the close. Check TopstepX before trying again.');
   if(all){
    // TopstepX removes its own bracket; anything RR does not know stays.
-   const clean=await until(v=>!!v.position||!v.others.length,3000);
-   if(!clean.ok)return outcome('partial','Position closed, but '+(clean.view?.others.length??'some')+' order(s) are still working. Use Close all if you do not want them.');
+   const clean=await until(v=>!!v.position||!v.others.length&&!v.stray.length,3000);
+   if(!clean.ok){const n=clean.view?clean.view.others.length+clean.view.stray.length:null;return outcome('partial','Position closed, but '+(n??'some')+' order(s) are still working. Use Close all if you do not want them.');}
+   return outcome('done');
   }
-  return outcome('done');
+  if(trimmed.problems.length)return outcome('partial',trimmed.problems.join(' '));
+  if(!view.inner.length)return outcome('done');
+  // The native orders follow the new size a moment later.
+  const fresh=await until(v=>!v.position||v.position.size<=left&&kinds.every(kind=>!view[kind]||!!v[kind]),MOVE_MS);
+  if(!fresh.view?.position||fresh.view.position.size!==left)return outcome('done');
+  return arrangeLines(fresh.view,target);
  }
  async function reduce({quantity,seen}){
   if(!id(quantity)||!seen)return outcome('blocked','Invalid quantity. Nothing was sent.');
@@ -177,23 +247,39 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   // refuse an exit: "everything" stays everything.
   return closeAt(view,quantity>=seen.size?view.position.size:quantity);
  }
- // price: where the line was dropped. ticks: a distance. null: none (far away).
- async function setLine({kind,orderId,price,ticks}){
-  if(!labelOf[kind]||(price===undefined)===(ticks===undefined)||price!==undefined&&!positive(price)||ticks!==undefined&&!validTicks(ticks))return outcome('blocked','Invalid '+(labelOf[kind]??'order')+' level. Nothing was sent.');
+ // One gesture on one line. price: where it was dropped. ticks: a distance.
+ // null: the X. orderId: the line; left out it is TopstepX's own order.
+ // quantity: contracts dragged, out of `shown` on the line. all: every
+ // contract on this side goes to one line (breakeven).
+ async function setLine({kind,orderId,price,ticks,quantity,shown,all=false}){
+  if(!labelOf[kind]||(price===undefined)===(ticks===undefined)||price!==undefined&&!positive(price)||ticks!==undefined&&!validTicks(ticks)||quantity!==undefined&&!id(quantity))return outcome('blocked','Invalid '+(labelOf[kind]??'order')+' level. Nothing was sent.');
   let view;try{view=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
+  // Just after a fill TopstepX's own order still has the old size.
+  if(view.position&&!view[kind]&&view.orders.length)view=(await until(v=>!v.position||!!v[kind],1500)).view??view;
   if(!view.position)return outcome('changed','The position is closed. Nothing was sent.');
-  if(!view[kind])return outcome('blocked','TopstepX has no single '+labelOf[kind]+' for this position. Nothing was sent.');
-  if(orderId!==undefined&&view[kind].id!==orderId)return CHANGED;
-  const level=price!==undefined?at(price):at(levelFor(view,kind,ticks));
-  if(ticks===null)return moveNative(view,kind,level);
-  const m=mark();if(!positive(m))return outcome('blocked','No fresh market price. Nothing was sent.');
-  // Owner decision: dragging a line past the market means get out now, at
-  // market. A line that is only being added has nothing to trigger yet: its
-  // button starts at the entry price, often already past the market.
-  const adding=price!==undefined&&hiddenDistance(view[kind][kind==='stop'?'stopPrice':'limitPrice'],view.position.averagePrice,tickSize);
-  if(crossed(view,kind,level,m))return price!==undefined&&!adding?closeAt(view,view.position.size):outcome('blocked','The price already passed that '+labelOf[kind]+' level. Nothing was sent.');
-  return moveNative(view,kind,level);
+  const own=view.inner.find(o=>o.id===orderId&&o.type===typeOf[kind]);
+  if(!own&&!view[kind])return outcome('blocked','TopstepX has no single '+labelOf[kind]+' for this position. Nothing was sent.');
+  // An order from TopstepX itself: the X still cancels it, nothing else.
+  if(ticks===null&&view.others.some(o=>o.id===orderId)){const r=await group([cancelJob(orderId,'cancel that order')]);return r.locked?LOCKED:r.problems.length?outcome('partial',r.problems.join(' ')):outcome('done');}
+  if(orderId!==undefined&&!own&&view[kind].id!==orderId)return view.others.some(o=>o.id===orderId)?outcome('blocked','That order was not placed by RR here. Change it in TopstepX. Nothing was sent.'):CHANGED;
+  const lines=side(view,kind),level=ticks===null?null:toTicks(price!==undefined?price:levelFor(view,kind,ticks));
+  const from=orderId??view[kind].id;
+  // Changing the native order with no lines inside it needs no split rules.
+  const move=all?{want:new Map([[level,view.position.size]]),adding:true}:movedLines(lines,{id:from,quantity,to:level});
+  if(!move||shown!==undefined&&(lines.lines.find(l=>l.id===from)?.quantity??lines.none)!==shown)return outcome('changed','That line changed just before this action. Nothing was sent.');
+  if(level!==null){
+   const m=mark();if(!positive(m))return outcome('blocked','No fresh market price. Nothing was sent.');
+   // Owner decision: dragging a line past the market means get out now, at
+   // market. A line that is only being added has nothing to trigger yet: its
+   // button starts at the entry price, often already past the market.
+   if(crossed(view,kind,at(level*tickSize),m)){
+    if(price===undefined||move.adding)return outcome('blocked','The price already passed that '+labelOf[kind]+' level. Nothing was sent.');
+    const kept=new Map(move.want),n=kept.get(level)-move.quantity;if(n>0)kept.set(level,n);else kept.delete(level);
+    return closeAt(view,move.quantity,{[kind]:kept});
+   }
+  }
+  return arrangeLines(view,{[kind]:move.want});
  }
- return Object.freeze({enter,reduce,setLine});
+ return Object.freeze({enter,reduce,setLine,tidy});
 }
-module.exports={FAR_TICKS,HIDDEN_TICKS,MAX_TICKS,validBracketEntryPreference,ticksFromField,bracketView,hiddenDistance,hideFarBracketLines,pendingBracketLine,bracketButtonMove,bracketDraftKind,createBracketTrading};
+module.exports={FAR_TICKS,HIDDEN_TICKS,MAX_TICKS,validBracketEntryPreference,ticksFromField,bracketView,hiddenDistance,bracketDraftKind,createBracketTrading};

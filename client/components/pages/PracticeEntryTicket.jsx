@@ -4,7 +4,8 @@ const {parsePracticeTest,createAutomatedSuite,readOnlyFlatRecovery}=require('../
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
 const PracticeIndependentOrdersPanel=require('./PracticeIndependentOrdersPanel');
 const PracticeBracketTradingPanel=require('./PracticeBracketTradingPanel');
-const {createBracketTrading,bracketDraftKind,ticksFromField,hiddenDistance}=require('../../utils/practiceBracketTrading');
+const {createBracketTrading,bracketDraftKind,ticksFromField}=require('../../utils/practiceBracketTrading');
+const {bracketSides:sidesOf,splitOpen,needsTidy}=require('../../utils/practiceBracketDisplay');
 // First Practice scope for Dynamic OCO on Position Brackets.
 const BRACKET_MAX=20;
 const {createPracticeDirectIo,createPracticeCloseAll}=require('../../utils/practiceCloseAll');
@@ -58,7 +59,7 @@ function lockedActionUnavailable(session,controller,running,settling){
  return 'This device has no unresolved order record to verify. If another device shows this lock, use it there.';
 }
 
-function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,refresh,accountAvailable,staleSnapshot}){
+function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,onBracketMode,refresh,accountAvailable,staleSnapshot}){
  // Developer and test controls (Settings → Preferences). A running test or an
  // enabled experiment stays visible so it can always be stopped or turned off.
  const developerTools=useDeveloperTools();
@@ -231,15 +232,18 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  const bracketReady=!!bracketDraft?.confirmed&&!!bracketFields(bracketConfig)&&!position&&!orders.length&&practiceChartDraftAllowed({entryReady:canReview&&!blocked&&!settling&&!protectedReview&&!trailDraft,position,orders,price,spec,maxQuantity},bracketEntry);
  const stop=position&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&!(o.fillVolume>0)&&o.direction!==position.direction&&o.quantity===position.quantity);
  const protectedCandidate=protectedControlCandidate(position,orders);
- const bracketRow=type=>{const rows=bracketMode&&position?orders.filter(o=>o.providerType===type&&o.parentOrderId==null&&o.direction!==position.direction&&o.quantity===position.quantity&&[1,6].includes(o.providerStatus)):[];return rows.length===1?rows[0]:null;};
- const bracketLine=type=>{const o=bracketRow(type);return o?{order:o,price:o.rawPrice,ticks:Math.round((o.rawPrice-position.entryPrice)/spec.tickSize),hidden:hiddenDistance(o.rawPrice,position.entryPrice,spec.tickSize)}:null;};
- const bracketLines={stop:bracketLine(4),target:bracketLine(1)};
- const bracketKindOf=o=>o&&o===bracketLines.stop?.order?'stop':o&&o===bracketLines.target?.order?'target':null;
+ // Dynamic OCO: the exit orders of this position as SL and TP lines.
+ const bracketExit=o=>!!o&&bracketMode&&!!position&&[1,4].includes(o.providerType)&&o.parentOrderId==null&&o.direction!==position.direction&&[1,6].includes(o.providerStatus);
+ const bracketSides=bracketMode&&position&&position.entryPrice>0?sidesOf({side:position.direction,size:position.quantity,averagePrice:position.entryPrice,tickSize:spec.tickSize,rows:orders.filter(bracketExit).map(o=>({id:o.providerId,kind:o.providerType===4?'stop':'target',price:o.rawPrice,quantity:o.quantity-(o.fillVolume>0?o.fillVolume:0)}))}):null;
+ const bracketKindOf=o=>bracketSides&&bracketExit(o)?o.providerType===4?'stop':'target':null;
+ const bracketNative=o=>{const kind=bracketKindOf(o);return !!kind&&bracketSides[kind].native?.id===o.providerId;};
+ const bracketHidden=o=>bracketNative(o)&&bracketSides[bracketKindOf(o)].native.hidden;
+ const splitLines=splitOpen(bracketSides);
  const nativeCloseAction=nativeCloseRequest({position,orders,price,spec});
  const coordinatedFullClose=position?coordinatedNativeRequest({contractId,position,orders,spec},position.quantity):null;
  const closeAllowed=bracketMode||!orders.length||!!coordinatedFullClose||!!nativeCloseAction||protectedCloseAvailable(position,orders);
  const reviewProtected=(kind,amount=position?.quantity)=>{const key=protectedReviewKey(position,orders);if(canManage&&key)setProtectedReview({kind,key,positionId:position.providerId,quantity:amount,originalQuantity:position.quantity});};
- const be=!!(position&&stop?.length===1&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&o.direction!==position.direction).length===1&&Number.isFinite(position.entryPrice)&&Number.isFinite(stop[0].rawPrice));
+ const be=bracketSides?!!bracketSides.stop.native:!!(position&&stop?.length===1&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&o.direction!==position.direction).length===1&&Number.isFinite(position.entryPrice)&&Number.isFinite(stop[0].rawPrice));
  const nativeConfig=compactMode?{enabled:true,stopTicks:STANDBY_TICKS,targetTicks:STANDBY_TICKS}:{enabled:nativeEnabled&&!bracketMode,stopTicks:Number(nativeStop),targetTicks:Number(nativeTarget)};
  const draftState={contractId,entryReady:!unavailable&&!edit&&(!compactMode||price>STANDBY_TICKS*spec.tickSize),position,orders,price,spec,maxQuantity:bracketMode?Math.min(maxQuantity,BRACKET_MAX):maxQuantity,nativeEntry:nativeConfig,nativeEntryConfirmed,bracketMode};
  const saveNativeConfig=cfg=>{if(validNativeEntryPreference(cfg)){saveDraft({nativeEntry:cfg});}};
@@ -303,21 +307,22 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   if(!action){setError('Order context or quantity changed. Review the current working order.');return;}
   setEdit(null);void previewAction(action);
  };
- // SL or TP dragged out of the position line.
- const addBracketLine=({kind,order,price:level})=>{
-  const row=bracketLines[kind]?.order,snapped=Number.isFinite(level)?snapReplayPrice(level,spec):null;
-  if(!bracketMode||!canManage||running.current||!row||order.id!=='provider:'+accountId+':order:'+row.providerId||!(snapped>0))return false;
-  void runBracket(engine=>engine.setLine({kind,orderId:row.providerId,price:snapped}));
+ // A gesture on one SL or TP line in the chart: move, split, merge, add or X.
+ const bracketLine=({kind,orderId,shown,quantity:amount,price:level,ticks})=>{
+  const row=orders.find(o=>'provider:'+accountId+':order:'+o.providerId===orderId),snapped=level===undefined?undefined:Number.isFinite(level)?snapReplayPrice(level,spec):NaN;
+  if(!canManage||running.current||settlingRef.current||guard.blocked()||!row||bracketKindOf(row)!==kind||snapped!==undefined&&!(snapped>0))return false;
+  void runBracket(engine=>engine.setLine({kind,orderId:row.providerId,shown,...(amount===undefined?{}:{quantity:amount}),...(ticks===null?{ticks:null}:{price:snapped})}));
   return true;
  };
- const breakeven=()=>{if(bracketMode&&canManage&&be&&bracketLines.stop){const o=bracketLines.stop.order,ticks=position.entryPrice/spec.tickSize,level=Number(((position.direction==='long'?Math.ceil(ticks-1e-8):Math.floor(ticks+1e-8))*spec.tickSize).toPrecision(14));if(position.direction==='long'?level<price:level>price)void runBracket(engine=>engine.setLine({kind:'stop',orderId:o.providerId,price:level}));else setError('Breakeven is not possible at the current price.');return;}if(canManage&&be)void previewAction({kind:'breakeven',orderId:stop[0].providerId,positionId:position.providerId,marketPrice:price});};
+ const breakeven=()=>{if(bracketSides&&canManage&&be){const ticks=position.entryPrice/spec.tickSize,level=Number(((position.direction==='long'?Math.ceil(ticks-1e-8):Math.floor(ticks+1e-8))*spec.tickSize).toPrecision(14));if(position.direction==='long'?level<price:level>price)void runBracket(engine=>engine.setLine({kind:'stop',price:level,all:true}));else setError('Breakeven is not possible at the current price.');return;}if(canManage&&be)void previewAction({kind:'breakeven',orderId:stop[0].providerId,positionId:position.providerId,marketPrice:price});};
  useLayoutEffect(()=>{
   if(!actionRef)return;
-  chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,openTrail,openBracket,canEditTrail,canClose:closeAllowed,canBreakeven:be,isHidden:o=>!!bracketKindOf(o)&&bracketLines[bracketKindOf(o)].hidden,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close:key=>close(key,'chart-menu-close'),breakeven,reject:setError};
-  const actions={contractId,accountId,modify,cancel,addBracketLine,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||!position)return false;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return false;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return false;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};const exit=coordinatedCrossMarketRequest({contractId,position,orders,spec,price},action);if(exit){if(exit.request){void coordinatedClose(exit.request,'chart-cross-market');return true;}setError(CROSS_MARKET_REJECTIONS[exit.error]);return false;}void previewAction({...action,kind:'nativeUnitMove'});return true;},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
+  chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,openTrail,openBracket,canEditTrail,canClose:closeAllowed,canBreakeven:be,isHidden:bracketHidden,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close:key=>close(key,'chart-menu-close'),breakeven,reject:setError};
+  const actions={contractId,accountId,modify,cancel,bracketLine,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||!position)return false;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return false;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return false;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};const exit=coordinatedCrossMarketRequest({contractId,position,orders,spec,price},action);if(exit){if(exit.request){void coordinatedClose(exit.request,'chart-cross-market');return true;}setError(CROSS_MARKET_REJECTIONS[exit.error]);return false;}void previewAction({...action,kind:'nativeUnitMove'});return true;},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
   actionRef.current=actions;
   return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
  });
+ useLayoutEffect(()=>{onBracketMode?.(bracketMode);return()=>onBracketMode?.(false);},[bracketMode,onBracketMode]);
  useLayoutEffect(()=>{onAvailability?.(canManage);return()=>onAvailability?.(false);},[canManage,onAvailability]);
  // Tell the chart when a gesture has finished, so a pending drag display
  // snaps back at once on a refusal and otherwise waits for the new book.
@@ -375,17 +380,28 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  }
  // Dynamic OCO on Position Brackets. One action at a time under the shared
  // device lock; the engine reads, sends once and reads the result.
- async function runBracket(task,allowed=canManage){
+ async function runBracket(task,allowed=canManage,quiet=false){
   if(!allowed||running.current||settlingRef.current||guard.blocked())return;
-  running.current=true;setBusy(true);setBracketBusy(true);setError('');setResult('');
+  running.current=true;setBusy(true);setBracketBusy(true);if(!quiet){setError('');setResult('');}
   try{
    const tools=directTools(),engine=createBracketTrading({io:tools.io,contractId,tickSize:spec.tickSize,
     mark:()=>{const s=scope.current;return s&&s.contractId===contractId&&practiceMarketReadiness(true,s.series,s.instrument,contractId).ready?s.series.price:null;}});
    const outcome=await guard.runNew(async()=>{await tools.verify();return task(engine);});
-   if(scope.current){if(outcome.status==='done')setResult(outcome.message);else setError(outcome.message);}
-  }catch{if(scope.current)setError('Nothing confirmed. RR could not start or finish this action. Check TopstepX before trying again.');}
+   if(scope.current){if(quiet&&!outcome.message)return;if(outcome.status==='done')setResult(outcome.message);else setError(outcome.message);}
+  }catch{if(scope.current&&!quiet)setError('Nothing confirmed. RR could not start or finish this action. Check TopstepX before trying again.');}
   finally{running.current=false;if(scope.current){setBusy(false);setBracketBusy(false);refresh?.();}}
  }
+ // After a fill, a reload or on another device the separate orders of a split
+ // can cover too much. RR puts that right once per book state, and tries again
+ // a few times if TopstepX's answers do not settle.
+ const tidied=useRef({key:null,tries:0}),[tidyTurn,setTidyTurn]=useState(0);
+ const tidyKey=bracketMode&&(position?needsTidy(bracketSides):orders.some(o=>[1,4].includes(o.providerType)&&o.parentOrderId==null))?JSON.stringify([position?.quantity??0,position?.direction??null,orders.map(o=>[o.providerId,o.quantity,o.rawPrice])]):null;
+ useEffect(()=>{
+  if(!tidyKey||!canManage||staleSnapshot||running.current)return;
+  const last=tidied.current;if(last.key===tidyKey&&last.tries>=3)return;
+  tidied.current={key:tidyKey,tries:last.key===tidyKey?last.tries+1:1};
+  void runBracket(async engine=>{const r=await engine.tidy();if(r.status==='done')tidied.current={key:tidyKey,tries:3};return r;},canManage,true).then(()=>setTimeout(()=>{if(scope.current)setTidyTurn(n=>n+1);},3000));
+ },[tidyKey,canManage,staleSnapshot,tidyTurn]);
  const bracketSeen=()=>position?{side:position.direction,size:position.quantity}:null;
  function bracketEnter(direction,amount){
   const stopTicks=ticksFromField(bracketStop),targetTicks=ticksFromField(bracketTarget);
@@ -654,7 +670,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   <div className="space-y-1 text-xs"><button type="button" className={button+(closeAllArmed?' border-accent text-accent':'')} disabled={!deviceAuth||!secure||closingAll} onClick={()=>void closeEverything()}>{closingAll?'Closing everything…':closeAllArmed?'Tap again to close all':'Close all (Practice)'}</button>{closeAllArmed&&<p className="text-warning">Closes every position and cancels every order in {accountLabel}, in all markets.</p>}{closeAllResult&&<p role="status" className={closeAllResult.status==='flat'?'text-text-secondary':'text-warning'}>{closeAllResult.message}{closeAllResult.status==='flat'&&blocked?' RR still has an unresolved order: use the recovery buttons below to unlock trading.':''}</p>}</div>
   {(developerTools||independentActive)&&<PracticeIndependentOrdersPanel enabled={canManage&&ticketPrefsReady&&workspaceVisible&&instrument==='MGC'&&!compactMode&&!position&&!orders.length&&!closingAll} blockedReason={instrument!=='MGC'?'Select Micro Gold (MGC).':position||orders.length?'The account must be flat with no working orders. Use Close all first.':compactMode?'Turn off compact position brackets.':!marketReady?'Not available: '+readiness.reason+'.':!canManage?'Trading controls are not ready yet.':''} active={independentActive} result={independentResult} onRun={options=>void runIndependent(options)} onStop={()=>scenarioRun.current?.stop()}/>}
   {(developerTools||scenarioActive)&&<PracticeAutomatedScenarioPanel blockedReason={tradingTrace.isRecording()?'Stop the trace recording first. The test records its own trace; export it from Trading Diagnostics afterwards.':position||orders.length?'The account must be flat with no working orders. Close everything in TopstepX and wait for RR to update.':compactMode?'Turn off compact position brackets.':bracketMode?'Turn off Dynamic OCO · Position Brackets.':!marketReady?'Not available: '+readiness.reason+'.':!canManage?'Trading controls are not ready yet.':''} accountLabel={accountLabel} contractId={contractId} enabled={canManage&&ticketPrefsReady&&workspaceVisible&&!compactMode&&!bracketMode&&!position&&!orders.length&&!tradingTrace.isRecording()} nativeReady={instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed} nativeEnabled={nativeEnabled} active={scenarioActive} result={scenarioResult} source={scenarioSource} onSourceChange={setScenarioSource} sourceReady={ticketPrefsReady} onRun={runScenario} onStop={()=>scenarioRun.current?.stop()} onContinue={()=>scenarioRun.current?.resume?.()}/>}
-  {instrument==='MGC'&&!compactMode&&<PracticeBracketTradingPanel enabled={bracketMode} toggleDisabled={!ticketPrefsReady||busy||settling||blocked||!!position||orders.length>0} onToggle={toggleBracketMode} stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} position={position} busy={bracketBusy}/>}
+  {instrument==='MGC'&&!compactMode&&<PracticeBracketTradingPanel enabled={bracketMode} toggleDisabled={!ticketPrefsReady||busy||settling||blocked||!!position||orders.length>0} onToggle={toggleBracketMode} stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} position={position} split={splitLines} busy={bracketBusy}/>}
   {!bracketMode&&<fieldset disabled={!ticketPrefsReady||busy||settling||blocked||!!ticket} className="rounded border border-border p-2 text-xs space-y-2">
    {compactAvailable&&(developerTools||compactMode)&&<label className="flex items-start gap-2"><input type="checkbox" disabled={!!position||orders.length>0} checked={compactMode} onChange={e=>{setNativeEntryConfirmed(false);onCompactMode?.(e.target.checked);}}/> Compact position brackets · Practice experiment (MGC)</label>}
    {compactMode?<><p className="text-warning">Real 10,000-tick TP/SL orders are placed for each unit; they can execute. Chart hides only verified distant legs. Orders remain in account details; reload reveals them. No automatic order movement.</p><label className="flex items-start gap-2"><input type="checkbox" checked={nativeEntryConfirmed} onChange={e=>setNativeEntryConfirmed(e.target.checked)}/>I verified Auto OCO mode and understand these are executable orders.</label></>:<label className="flex items-center gap-2"><input type="checkbox" checked={nativeEnabled} onChange={e=>toggleNativeEntry(e.target.checked)}/> Fixed native TP + SL (Practice)</label>}
@@ -688,7 +704,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   {connected&&!marketReady&&!ownedTarget&&<p role="status" className="text-xs text-warning">Practice entry paused · {readiness.reason}</p>}
   {protectedReview&&<AppModal title={protectedReview.kind==='protectedAdd'?'Add to protected position':protectedReview.kind==='protectedReduce'?'Reduce protected position':'Close protected position'} onCancel={()=>setProtectedReview(false)}><div className="space-y-3 text-sm"><p>Confirm these are native Position Brackets created in TopstepX, not independent orders, and that there are no other orders or positions in this Practice account. {protectedReview.kind==='protectedAdd'?'Add '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity+protectedReview.quantity)+' at unchanged prices.':protectedReview.kind==='protectedReduce'?'Reduce by '+protectedReview.quantity+' contract(s) and verify both existing exits resize to '+(protectedReview.originalQuantity-protectedReview.quantity)+' at unchanged prices.':'Close the position and verify both existing exits are cancelled.'} If the resulting protection is incorrect, manage the remaining position and orders immediately in TopstepX. RR will not retry or send extra cancellations.</p><div className="flex justify-end gap-2"><button className={button} onClick={()=>setProtectedReview(false)}>Cancel</button><button className={button} disabled={!canReview||protectedReview.key!==protectedReviewKey(position,orders)} onClick={()=>{const {kind,positionId,key,quantity:reviewedQuantity}=protectedReview;if(key!==protectedReviewKey(position,orders)||!canReview)return;setProtectedReview(false);void previewAction({kind,positionId,nativeBracketConfirmed:true,...(kind==='protectedClose'?{}:{quantity:reviewedQuantity})});}}>I verified native brackets · Review action</button></div></div></AppModal>}
   {connected&&orders.length>0&&!bracketMode&&<p className="text-xs text-text-secondary">{coordinatedFullClose?'Native OCO: use Market to add or reduce, or close the position. RR verifies the remaining protection.':protectedCandidate?'Native protection: select Market and the quantity to add or reduce, or close the position. RR verifies both existing exits; provider limits still apply.':'Position size changes are unavailable with these working orders.'} Edit working orders using the chart context menu; drag supported price lines.</p>}
-  <OpenTradingPositions positions={position?[{...position,closeDisabled:!canManage||!closeAllowed}]:[]} orders={orders.map(o=>({...o,...(bracketKindOf(o)&&bracketLines[bracketKindOf(o)].hidden?{typeLabel:'hidden · no '+(bracketKindOf(o)==='stop'?'SL':'TP')}:{}),cancelDisabled:bracketKindOf(o)&&bracketLines[bracketKindOf(o)].hidden||!canManage||!continuationAllows('cancel')||![1,4,5].includes(o.providerType)||![1,6].includes(o.providerStatus)||o.providerType===5&&(blocked||settling)}))} readOnly manageProvider={connected} onClose={(_market,id)=>close(id,'position-table-close')} onCancel={(_market,id)=>cancel(id)} available={accountAvailable} staleSnapshot={staleSnapshot} compactMarkDetails liveMarks/>
+  <OpenTradingPositions positions={position?[{...position,closeDisabled:!canManage||!closeAllowed}]:[]} orders={orders.map(o=>({...o,...(bracketNative(o)?{typeLabel:bracketHidden(o)?'hidden · no '+(bracketKindOf(o)==='stop'?'SL':'TP')+(splitLines?' for '+bracketSides[bracketKindOf(o)].none:''):splitLines?'whole position · '+Math.max(0,position.quantity-bracketSides[bracketKindOf(o)].held)+' on this line':'Order'}:{}),cancelDisabled:bracketHidden(o)||!canManage||!continuationAllows('cancel')||![1,4,5].includes(o.providerType)||![1,6].includes(o.providerStatus)||o.providerType===5&&(blocked||settling)}))} readOnly manageProvider={connected} onClose={(_market,id)=>close(id,'position-table-close')} onCancel={(_market,id)=>cancel(id)} available={accountAvailable} staleSnapshot={staleSnapshot} compactMarkDetails liveMarks/>
   {edit&&<AppModal title={edit.quantityOnly?"Change Practice order quantity":"Modify Practice order"} onCancel={()=>setEdit(null)}><form className="space-y-3 text-sm" onSubmit={e=>{
    e.preventDefault();
    if(edit.quantityOnly){applyQuantityEdit(Number(edit.quantity));return;}
