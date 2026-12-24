@@ -2,6 +2,7 @@ const React=require('react');
 const {useState,useEffect,useRef}=React;
 const {authFetch}=require('../../helper');
 const {useConfirm}=require('../shared/AppModal');
+const PositionMonitorSettings=require('./PositionMonitorSettings');
 const btn='rounded-lg border border-border bg-bg-input px-3 py-2 text-sm min-h-[44px] disabled:opacity-40';
 const request=async(action,body={})=>{
  const r=await authFetch('/api/notifications/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -66,7 +67,7 @@ function NotificationSettings(){
   else setError('Test not accepted'+detail+'.');
  });
  return <section className="space-y-3 min-w-0">
-  <p className="text-sm text-text-secondary">Receive RR notifications even when the app is closed. Device registration requires a trusted HTTPS address and a signed-in passkey. Enable background price monitoring separately in the Level Scanner.</p>
+  <p className="text-sm text-text-secondary">Receive RR notifications even when the app is closed. Device registration requires a trusted HTTPS address and a signed-in passkey. Price alerts are set up in the Level Scanner; messages about your positions and orders below.</p>
   {ios&&!standalone&&<p className="rounded border border-border p-3 text-sm text-warning">On iPhone or iPad, add RR Metrics to your Home Screen using Safari’s Share menu, then open the installed app and return here.</p>}
   {!supported&&!ios&&<p className="text-sm text-warning">This browser or connection does not support Web Push. Use a supported browser over trusted HTTPS.</p>}
   {supported&&<div className="border border-border rounded-lg p-3 space-y-2"><label className="block text-xs text-text-secondary">Device name<input aria-label="Device name" maxLength={64} className="block w-full mt-1 rounded border border-border bg-bg-input p-2 text-base text-text-primary" value={name} onChange={e=>setName(e.target.value)}/></label><button type="button" className={btn+' w-full'} disabled={busy||!ready||!data||!name.trim()} onClick={register}>{data?.currentId?'Refresh this device':'Enable notifications on this device'}</button></div>}
@@ -75,6 +76,7 @@ function NotificationSettings(){
   {!data&&!error&&<p role="status" className="text-xs text-text-secondary">Loading notification settings…</p>}
   {data&&!data.devices.length&&<p className="text-sm text-text-secondary">No registered devices.</p>}
   {data?.devices.map(d=><div className="rounded-lg border border-border p-3 space-y-2" key={d.id}><div className="flex flex-wrap items-center gap-2"><strong className="text-sm break-all">{d.name}</strong>{data.currentId===d.id&&<span className="text-xs text-accent">This device</span>}<span className="ml-auto text-xs text-text-secondary">{d.enabled?'Enabled':'Disabled'}</span></div>{d.lastStatus&&<p className="text-xs text-text-secondary">Last test: {d.lastStatus==='accepted'?'accepted by push service':d.lastStatus}{d.lastDetail?' · '+d.lastDetail:''}</p>}<div className="flex flex-wrap gap-2"><button className={btn} disabled={busy||!d.enabled||secondsLeft(d)>0} onClick={()=>sendTest(d.id)}>{secondsLeft(d)>0?'Send test ('+secondsLeft(d)+'s)':'Send test'}</button><button className={btn} disabled={busy} onClick={()=>run(async()=>{await request('enable',{id:d.id,enabled:!d.enabled});await load();})}>{d.enabled?'Disable':'Enable'}</button><button className={btn+' text-negative'} disabled={busy} onClick={()=>remove(d.id)}>Remove</button></div></div>)}
+  <div className="border-t border-border pt-3"><PositionMonitorSettings/></div>
  </section>;
 }
 module.exports=NotificationSettings;

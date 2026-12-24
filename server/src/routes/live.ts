@@ -1,3 +1,5 @@
+import type {AccountSource} from '../services/position-monitor';
+import type {Observation} from '../services/position-monitor-rules';
 import { Hono } from 'hono';
 import {SharedRefresh} from '../services/shared-refresh';
 import {createUserRelayTiming} from '../services/UserRelayTiming';
@@ -530,6 +532,21 @@ async function refreshManagedAccount(db:Db,encryptionKey:string,owner:string,id:
  if(!allowed()||mirrorActive.has(id)||(mirrorNext.get(id)?.until??0)>Date.now())return;
  const flight=refreshAccountMirror(db,encryptionKey,id,owner,px,encryptedToken,monitored,monitorKey,allowed);
  if(flight){const result=await flight.promise;if(result.status===200)await ensureManagedUserHub(db,encryptionKey,owner,id,px);}
+}
+// The Position & Order Monitor's only access: keep the shared account reads
+// going, see the latest one and ask for a fresh one. No trading function.
+export function positionMonitorSource(db:Db,encryptionKey:string):AccountSource{
+ const device='position-monitor';
+ return {
+  retain:(s,until,authorized)=>{accountDemand.retain(s,device,until,authorized,true,()=>refreshManagedAccount(db,encryptionKey,s.owner,s.sourceId));},
+  release:s=>accountDemand.release(s,device),
+  check:s=>wantMirror(db,encryptionKey,s.owner,s.sourceId,'monitor-check'),
+  observe:s=>{
+   const saved=mirrorResponses.get(s.sourceId);if(saved?.owner!==s.owner)return null;
+   const hub=retainedUserHubs.get(s.sourceId),model=hub?.owner===s.owner&&hub.model.matches(saved.response)&&hub.model.safe()?hub.model:null;
+   const view=(model?.project()??saved.response) as unknown as Observation;
+   return {accounts:view.accounts.map(a=>({id:a.id,name:(a as {displayName?:string}).displayName??a.name})),snapshots:view.snapshots,histories:view.histories??[]};
+  }};
 }
 // Stream reliability measurement for Trading Diagnostics (own data, read-only).
 live.post('/api/live/stream-shadow',c=>c.json(readStreamShadow(c.get('db'),c.get('user').id)));
