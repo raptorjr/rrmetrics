@@ -206,3 +206,17 @@ test('enabled ordinary MGC native aggregate exposes position X but not child can
   apply(book,{...series,contract:{...series.contract,id:'OTHER'}});assert.equal(capture.locked,true);assert.deepEqual(capture.config.lineButtons,readOnlyButtons);
  }
 });
+
+test('Dynamic OCO lines offer the slide with the ticket amounts; other books do not',()=>{
+ const {bracketBook}=require('./practiceBracketDisplay');
+ const now=Date.parse('2026-12-09T16:00:00Z'),contractId='CON.F.US.MGC.G27',capture={},chart={setFeatures(){},setTradingLocked:v=>capture.locked=v,setTradingConfig:v=>capture.config=v,setOrders:v=>capture.orders=v,setPositions(){}};
+ const series={status:'Connected',price:3640,market:{instrument:'MGC'},contract:{id:contractId,tickSize:.1,tickValue:1},livePriceObservation:{contractId,price:3640,receivedAt:now,observedAt:now}};
+ const exit=(id,type,price,quantity)=>({id,side:'sell',type,price,quantity,draggable:true,meta:{providerStatus:1,parentOrderId:null,fillVolume:0}});
+ const raw={contractId,fresh:true,practiceEditable:true,positions:[{id:'p',side:'buy',entryPrice:3640,quantity:12}],orders:[exit('S','stop',3630,12),exit('T','limit',3650,12),exit('t','limit',3645,2)]};
+ const apply=b=>applyReadOnlyAccountOverlay(chart,b,series,'right',[],()=>'',undefined,now);
+ const book=bracketBook(raw,.1);apply({...book,splitPresets:[1,4]});
+ assert.equal(capture.locked,false);assert.deepEqual(capture.config.quantityPicker,{presets:[1,4]});assert.equal(capture.config.lineButtons.close,true);assert.equal(capture.config.orderMergeTickSize,.1);
+ const [t,T]=['t','T'].map(id=>capture.orders.find(o=>o.id===id)),S=capture.orders.find(o=>o.id==='S');assert.equal(T.quantity,10);
+ assert.equal(capture.config.orderMergeAllowed(t,T,1),true);assert.equal(capture.config.orderMergeAllowed(t,S,1),false);
+ apply(raw);assert.equal(capture.config.quantityPicker,undefined);assert.equal(capture.config.orderMergeTickSize,undefined);
+});

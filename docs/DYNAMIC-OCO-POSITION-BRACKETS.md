@@ -117,7 +117,7 @@ Limits: limit and stop entries use the older path and keep TopstepX's own Risk a
 
 Code: `practiceBracketSplit.js` (the rules, pure arithmetic in ticks), `practiceBracketDisplay.js` (lines, gestures and preview on the chart), `practiceBracketTrading.js` (order changes). Chart and engine use the same rules.
 
-- **Split:** hold the number on a line and drag. One contract moves, or the amount typed on a keyboard while holding. **Merge:** drop a line, or part of one, on another line of the same kind.
+- **Split:** hold the number on a line. A row of numbers appears above it, clear of the finger. Slide right for more and left for fewer, then drag up or down: the amount locks and that many move (owner's idea, 2026-12-24). Without a slide one contract moves. Letting go on the line does nothing. Up to ten contracts the row has every number; above that, the trader's own ticket amounts and the whole line. Digits typed while holding still work. **Merge:** drop a line, or part of one, on another line of the same kind.
 - **Which order carries what:** if every contract has a line, the native order sits on the outermost one. Otherwise the native order is far away and every visible line is a separate order. Separate orders never cover the whole position, so the native order stays recognisable.
 - **Order of changes:** take away, move the native order, move separate orders, then add. Each group is confirmed before the next. If RR stops in between, too few contracts have an inner line, never too many.
 - **X on an inner line:** its contracts join the outermost line. **X on the outermost line:** only its own contracts lose their line.

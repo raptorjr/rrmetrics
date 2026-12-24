@@ -74,6 +74,9 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  chart.setTradingConfig({lineButtons:editable&&book?.nativeCompact?{...readOnlyButtons,addStops:true,close:true}:editable&&book?.nativeUnitAggregate?{...readOnlyButtons,close:book.nativeCoordinatedClose===true}:editable&&!book?.nativeUnitAggregate?(practice?{...readOnlyButtons,addStops:!!book.bracketMissing?.length,cancel:true,close:book.orders.length===0||!!book.bracketSides||book.practiceProtectedClose===true}:executionButtons):readOnlyButtons,tagSide,pricePrecision:spec.decimals,
   positionColors:palette,
   orderMergeTickSize:editable&&(book?.nativeUnitMoveEditable||book?.bracketSides)&&Number.isFinite(series?.contract?.tickSize)&&series.contract.tickSize>0?series.contract.tickSize:undefined,
+  // Hold the number on a line and slide sideways to choose how many contracts
+  // to split off. Large lines offer the trader's own ticket amounts.
+  quantityPicker:book?.bracketSides?{presets:book.splitPresets}:undefined,
   orderMergeAllowed:(source,destination,quantity)=>!!(editable&&book?.bracketSides&&source.meta?.bracketLine&&source.meta.bracketLine===destination.meta?.bracketLine)||!!(editable&&book?.nativeUnitMoveEditable&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,Date.now()).ready&&book.nativeMergeAllowed?.(source,destination,quantity,mark)),
   orderColor:(order,price)=>{const ctx=exit(order,price);if(!ctx)return undefined;const delta=(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1);return delta<0?palette.loss:delta>0?palette.profit:colors?.info||'#4c8dff';},
   positionLabel:ctx=>{
