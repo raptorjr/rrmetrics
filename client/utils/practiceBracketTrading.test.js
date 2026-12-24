@@ -288,7 +288,36 @@ test('chart: orders become lines, gestures become one intent, and the result sho
 });
 test('adding a line on the wrong side of the market is refused, not a close',async()=>{
  const t=topstep();t.trade(0,1);await t.engine.setLine({kind:'stop',ticks:null});const sent=t.sent.length;
- const wrong=await t.engine.setLine({kind:'stop',price:3700});assert.equal(wrong.status,'blocked');assert.equal(t.sent.length,sent);assert.ok(t.seen());
+ const wrong=await t.engine.setLine({kind:'stop',price:3700});assert.equal(wrong.status,'blocked');assert.equal(wrong.code,'wrong-side');assert.match(wrong.message,/You are long, so SL goes below/);
+ for(const [side,kind,price,word] of [[1,'stop',3600,'above'],[1,'target',3700,'below'],[0,'target',3600,'above']]){const s=topstep();s.trade(side,1);await s.engine.setLine({kind,ticks:null});const o=await s.engine.setLine({kind,price});assert.equal(o.code,'wrong-side');assert.ok(o.message.includes((kind==='stop'?'SL':'TP')+' goes '+word),o.message);assert.ok(s.seen());}
+ assert.equal(t.sent.length,sent);assert.ok(t.seen());
  assert.equal((await t.engine.setLine({kind:'stop',price:3595})).status,'done');
  assert.equal((await t.engine.setLine({kind:'stop',price:3700})).status,'done');assert.equal(t.seen(),null);
+});
+test('a recording says what a drag asked for and why it was refused',()=>{
+ const {createTradingRecorder}=require('./tradingDiagnostics');const r=createTradingRecorder();
+ r.record('bracket-gesture',{bracketLine:'stop',bracketCode:'add',side:'Short',size:6,quantity:6,averagePrice:3664.2,marketPrice:3664.5,stopPrice:3660,accountId:7});r.record('bracket-result',{bracketStatus:'blocked',bracketCode:'wrong-side',message:'x'});
+ const [a,b]=r.report().events.map(({seq,ms,...e})=>e);
+ assert.deepEqual(a,{event:'bracket-gesture',bracketLine:'stop',bracketCode:'add',side:'Short',size:6,quantity:6,averagePrice:3664.2,marketPrice:3664.5,stopPrice:3660});assert.deepEqual(b,{event:'bracket-result',bracketStatus:'blocked',bracketCode:'wrong-side'});
+});
+test('a close by drag shows its whole result until TopstepX has all of it',()=>{
+ // From the owner's recording: short 5, SL 2 + 1 + 2, TP 3 + 2; the SL of 2 nearest is dragged past the market.
+ const o=(id,type,price,quantity)=>({id,side:'buy',type,price,quantity,meta:{providerStatus:1,parentOrderId:null}});
+ const at=(quantity,orders)=>bracketBook({contractId:'C',positions:[{id:'p',side:'sell',entryPrice:3662.3,quantity}],orders},tick);
+ const shown=b=>b.orders.map(x=>[x.type,x.price,x.quantity]).sort((a,b)=>String(a).localeCompare(String(b)));
+ const s1=o('s1','stop',3674.5,1),s2=o('s2','stop',3669.5,2),t3=o('t3','limit',3652.5,3);
+ const book=at(5,[o('S','stop',3678.6,5),o('T','limit',3645.5,5),s1,s2,t3]);
+ const wait=bracketPending(book,bracketGesture(book,'modify',{orderId:'s2',newPrice:3660}),3661.4),want=[['limit',3652.5,3],['stop',3674.5,1],['stop',3678.6,2]];
+ const steps=[book,at(3,[o('S','stop',3678.6,3),o('T','limit',3645.5,3),s1,s2,t3]),at(3,[o('S','stop',3678.6,3),o('T','limit',3645.5,3),s1])];
+ for(const step of steps){assert.equal(bracketPendingOver(step,wait),false);assert.deepEqual(shown(pendingBracketBook(step,wait)),want);}
+ const done=at(3,[o('S','stop',3678.6,3),o('T','limit',3652.5,3),s1]);assert.ok(bracketPendingOver(done,wait));assert.deepEqual(shown(done),want);
+ // The outer SL of 2 across the SL of 1 and the market: the 1 stays.
+ const outer=bracketPending(done,bracketGesture(done,'modify',{orderId:'S',newPrice:3660}),3661);assert.equal(outer.target,1);
+ assert.deepEqual(shown(pendingBracketBook(done,outer)),[['limit',3652.5,1],['stop',3674.5,1]]);
+ const all=bracketPending(done,{kind:'target',orderId:'T',shown:3,price:3663},3661);assert.equal(all.target,0);assert.deepEqual(shown(pendingBracketBook(done,all)),[]);
+ assert.ok(bracketPendingOver(at(4,[]),wait));
+});
+test('the outer SL of 2 past an SL of 1 and the market closes 2 and keeps the 1',async()=>{
+ const t=topstep();await ok(t.engine.enter({direction:'long',quantity:3,seen:null,stopTicks:100,targetTicks:150}));await ok(move(t,'stop',-100,-60,1));
+ await ok(move(t,'stop',-100,5));assert.equal(t.view().position.size,1);assert.deepEqual(lines(t,'stop'),[[-60,1]]);assert.equal(t.view().inner.length,0);
 });
