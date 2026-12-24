@@ -1092,7 +1092,19 @@ cd rrmetrics
 - Supports aggregated matching in both directions only when the matching RR position or group is unique. If multiple individual trades, aggregate candidates, or partial-position groups satisfy the rules, affected rows are held for review rather than linked arbitrarily.
 - Supports one TradeZella row matching multiple RR trades only when entry/exit boundaries, signed net quantity, gross/net P&L, fees and commissions reconcile uniquely.
 - Reversal episodes whose signed net direction conflicts with the TradeZella side remain in review; matching absolute quantities alone is not sufficient evidence.
-- Uncertain matches are held and not imported as new trades. The detailed per-trade review table used during importer validation has been removed from the user interface; the preview and import summary expose counts only.
+- Uncertain matches are held until the owner chooses to link, add or skip each one. Undecided trades are not imported and can be decided by importing the same file again.
+- TradeZella is a one-time move into RR, not a recurring CSV provider (owner decision 2026-12-24). It keeps its own importer in Settings and gets no Tools → CSV import row, folder monitoring or file history.
+- Times are read with AM/PM, UTC offsets and common zone abbreviations. When the file names no zone, or an ambiguous one such as CST or IST, the owner chooses it once; RR no longer assumes CET. Rows imported under the earlier CET reading are still recognised, and their saved times are not changed.
+- Unreadable rows are listed with their reason, losses in parentheses are read, and missing Fee or Commission values are announced before import.
+- Preview and import share one matching pass, refreshed when the selected accounts or the matched RR account change.
+- **Move to provider** (Settings → Account Management → TradeZella): history imported from TradeZella can join the Topstep, broker or CSV account that continues it. It is shown, filtered and counted as part of that account, including its evaluation setting.
+  - Trades in both: the provider's trade stays. Notes, tags, pictures and rule checks move to it, and the TradeZella file stays recognised.
+  - Uncertain trades are never merged without the owner's choice. "Keep both" is remembered.
+  - Every later sync, live update, CSV import or file restoration joins new overlaps the same way, so the move also works before the provider has any history.
+  - **Separate** returns the remaining TradeZella trades to their own account. Trades already replaced by the provider's stay there. Deleting the destination account shows the remaining history under TradeZella again.
+  - A provider file holding joined trades cannot be removed while those trades carry TradeZella evidence or annotations; the existing protection explains this.
+  - Additive migration: `tradezella_accounts.moved_to` and the table `tradezella_kept_trades`. No existing row is changed by the upgrade.
+- Instruments are compared without their contract month (MESZ6 and MES) when TradeZella rows are matched with RR trades.
 
 ## Deployment notes
 

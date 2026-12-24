@@ -3,6 +3,7 @@ const {useConfirm}=require('../shared/AppModal');
 const { useEffect, useState } = React;
 const { authFetch } = require('../../helper.js');
 const { BROKER_CONFIGS } = require('../../hooks/useBrokerConnection');
+const TradeZellaMoveModal = require('./TradeZellaMoveModal');
 const { getTradePL } = require('../../utils/analytics');
 
 const AccountManagementPanel = ({ triggerReload }) => {
@@ -101,6 +102,22 @@ const AccountManagementPanel = ({ triggerReload }) => {
       setNotice(`Renamed account to ${displayName}.`);
       await load(); triggerReload();
     } catch (err) { setError(err.message || 'Could not rename account.'); }
+    setBusy('');
+  };
+
+  const [moving, setMoving] = useState(null);
+  const separate = async (account) => {
+    if (!(await askConfirm({ title: 'Separate TradeZella history?', message: `The trades only TradeZella has leave ${account.movedTo.name} and become the account ${account.name} again. Trades that were already replaced by the provider’s copy stay where they are.`, confirmLabel: 'Separate' }))) return;
+    setBusy(account.id); setError(''); setNotice('');
+    try {
+      const response = await authFetch('/api/tradezella/move/separate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sourceAccountName: account.sourceName }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not separate the account.');
+      setNotice(`${account.name} is a separate account again.`);
+      await load(); triggerReload();
+    } catch (err) { setError(err.message || 'Could not separate the account.'); }
     setBusy('');
   };
 
@@ -210,6 +227,15 @@ const AccountManagementPanel = ({ triggerReload }) => {
                         {account.rawExecutions > 0 && <span>{Number(account.rawExecutions).toLocaleString()} raw executions</span>}
                       </div>
                     </div>
+                    {account.kind === 'tradezella' && <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs">
+                      {account.movedTo ? <span className="text-text-secondary">Part of <span className="text-text-primary">{providerLabel(account.movedTo.provider)} · {account.movedTo.name}</span></span>
+                        : <span className="text-text-secondary">Still trading this account? Join its history to your provider account.</span>}
+                      <div className="flex gap-2">
+                        {account.movedTo?.uncertain > 0 && <button disabled={!!busy} onClick={() => setMoving(account)} className="px-3 py-2 rounded-lg border border-warning/40 text-warning font-medium disabled:opacity-40">Review {account.movedTo.uncertain} possible {account.movedTo.uncertain === 1 ? 'duplicate' : 'duplicates'}</button>}
+                        {account.movedTo ? <button disabled={!!busy} onClick={() => separate(account)} className="px-3 py-2 rounded-lg border border-border text-text-secondary font-medium disabled:opacity-40">Separate</button>
+                          : <button disabled={!!busy || !account.importedTrades} onClick={() => setMoving(account)} className="px-3 py-2 rounded-lg border border-border text-text-primary font-medium disabled:opacity-40">Move to provider</button>}
+                      </div>
+                    </div>}
                     <div className="flex flex-wrap items-end gap-2">
                       <label className="flex-1 min-w-[180px] text-xs text-text-secondary">Display name
                         <input value={drafts[account.id] ?? account.name} onChange={e => setDrafts(prev => ({...prev,[account.id]:e.target.value}))}
@@ -233,6 +259,8 @@ const AccountManagementPanel = ({ triggerReload }) => {
           <li>Other accounts and broker connections are left untouched.</li>
         </ul>
       </div>}
+      {moving && <TradeZellaMoveModal account={moving} providerLabel={providerLabel} onClose={() => setMoving(null)}
+        onMoved={async message => { setMoving(null); await load(); setNotice(message); triggerReload(); }}/>}
     </div>
   );
 };
