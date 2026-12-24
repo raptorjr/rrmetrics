@@ -1,3 +1,7 @@
+## Phone price column (2026-12-25)
+
+- Phone charts in Live and Demo let the price column fit its numbers instead of always taking 70 px, so the chart is wider in and out of full screen. Longer prices, tags and the crosshair's price still widen it. Desktop is unchanged. Uses the new `minPriceAxisWidth` chart option in TradeCanvas `2b168d6`; independent of the full screen trial.
+
 ## Full screen (trial, 2026-12-24)
 
 - Phone Live and Demo: a full screen button in the chart's top row shows only the chart; the same button returns. Account header, ticket, statistics and history are hidden with CSS but stay mounted, so the chart, drawings, streams and all chart order gestures continue unchanged. Implemented in RR rather than with the browser Fullscreen API, which iPhone Safari offers only for video. A lock or lost chart brings the header back.
