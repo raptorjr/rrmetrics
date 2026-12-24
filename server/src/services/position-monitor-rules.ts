@@ -6,12 +6,12 @@ export const DEFAULT_OPTIONS:MonitorOptions={exits:false,beforeClose:false,noSto
 export type Order={id:number;contractId:string;side:string;size:number;type:number;status:number;limitPrice?:number|null;stopPrice?:number|null;fillVolume?:number|null;parentOrderId?:number|null};
 export type Position={contractId:string;side:string;size:number;averagePrice:number};
 export type Trade={id:number;orderId:number;contractId:string;size:number;price:number;profitAndLoss:number|null;voided:boolean;creationTimestamp:string};
-export type Observation={accounts:{id:number;name:string}[];snapshots:{accountId:number;positions:Position[]|null;orders:Order[]|null;receivedAt:number|null;error:string|null}[];histories:{accountId:number;trades:Trade[]|null}[]};
+export type Observation={accounts:{id:number;name:string;balance?:number;currencyCode?:string}[];snapshots:{accountId:number;positions:Position[]|null;orders:Order[]|null;receivedAt:number|null;error:string|null}[];histories:{accountId:number;trades:Trade[]|null}[]};
 export type Message={key:string;title:string;body:string;expiresAt:number};
 type Held={size:number;side:string;exits:number[]};
 type Problem={since:number;sent:boolean};
 type Fill={accountId:number;contractId:string;kind:'SL'|'TP';quantity:number;value:number;pnl:number|null;since:number};
-export type MonitorState={since:number;accounts:Record<string,{name:string;readAt:number;held:Record<string,Held>}>;problems:Record<string,Problem>;blind:Record<string,number>;exitOrders:Record<string,{kind:'SL'|'TP';at:number}>;seenTrades:number[];fills:Record<string,Fill>};
+export type MonitorState={since:number;accounts:Record<string,{name:string;readAt:number;held:Record<string,Held>}>;problems:Record<string,Problem>;blind:Record<string,number>;exitOrders:Record<string,{kind:'SL'|'TP';at:number}>;seenTrades:number[];fills:Record<string,Fill>;levels?:Record<string,{since:number|null;day:string|null}>;levelBlind?:Record<string,{since:number;sent:boolean}>};
 export type Helpers={symbol:(contractId:string)=>string;hidden:(price:number,average:number,contractId:string)=>boolean;closeAt:(contractId:string,now:number)=>number|null};
 export const emptyState=(now:number):MonitorState=>({since:now,accounts:{},problems:{},blind:{},exitOrders:{},seenTrades:[],fills:{}});
 // Ordinary changes take a second or two, and RR tidies up after itself. A

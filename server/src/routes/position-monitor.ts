@@ -5,6 +5,7 @@ import {configuredDeviceSite,DEVICE_COOKIE,readDeviceSession} from '../middlewar
 import {matchesDeviceOrigin} from '../services/device-passkeys';
 import type {DeviceSite} from '../services/device-auth-store';
 import {monitorAccounts,monitorOptions,positionMonitor} from '../services/position-monitor';
+import {validLevels} from '../services/position-monitor-levels';
 export function createPositionMonitorRoutes(siteFor:()=>DeviceSite|null=configuredDeviceSite,monitorFor=positionMonitor){
  const app=new Hono<{Bindings:Env;Variables:AuthContext}>();
  app.post('/api/position-monitor/:action',async c=>{
@@ -22,10 +23,11 @@ export function createPositionMonitorRoutes(siteFor:()=>DeviceSite|null=configur
    if(typeof body.sourceId!=='string'||!body.sourceId||body.sourceId.length>128)return c.json({error:'Select a Topstep connection.'},400);
    if(action==='disable'){monitor.disable(owner,body.sourceId);return status();}
    if(action==='save'){
-    const accounts=monitorAccounts(body.accounts),options=monitorOptions(body.options);
+    const accounts=monitorAccounts(body.accounts),options=monitorOptions(body.options),levels=validLevels(body.levels);
     if(accounts===undefined||!options)return c.json({error:'Choose at least one account.'},400);
+    if(!levels)return c.json({error:'Check your level: use a number, and each level only once.'},400);
     if(!monitor.push.list(owner,site.origin).devices.some(d=>d.enabled))return c.json({error:'Enable notifications on a device first.'},409);
-    return monitor.enable(owner,body.sourceId,session.credentialId,site.origin,accounts,options)?status():c.json({error:'Topstep connection unavailable.'},404);
+    return monitor.enable(owner,body.sourceId,session.credentialId,site.origin,accounts,options,levels)?status():c.json({error:'Topstep connection unavailable.'},404);
    }
    return c.json({error:'Unknown monitor action.'},404);
   }catch{return c.json({error:'Position monitor unavailable.'},500);}

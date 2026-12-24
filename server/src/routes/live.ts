@@ -37,7 +37,7 @@ import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {projectXMarketKey,observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
-import { readChartContracts,readExactChartContract,readArchiveIntradayBatch,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
+import { readLatestPrice,readChartContracts,readExactChartContract,readArchiveIntradayBatch,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,readArchiveProgressSummary,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {createPersistentArchiveCollector,type ArchivePermit} from '../services/ProjectXArchiveCollector';
@@ -541,11 +541,18 @@ export function positionMonitorSource(db:Db,encryptionKey:string):AccountSource{
   retain:(s,until,authorized)=>{accountDemand.retain(s,device,until,authorized,true,()=>refreshManagedAccount(db,encryptionKey,s.owner,s.sourceId));},
   release:s=>accountDemand.release(s,device),
   check:s=>wantMirror(db,encryptionKey,s.owner,s.sourceId,'monitor-check'),
+  // The shared candle budget decides; a refused read is tried again later.
+  price:async(s,contractId)=>{
+   const scope={owner:s.owner,sourceId:s.sourceId},px=await pxConnDb.findByBrokerConnectionId(db,s.sourceId),version=px?.access_token;
+   if(!version||!accountDemand.active(scope)||!liveProviderEnabled(db,s.sourceId)||!liveStoredTokenCurrent(db,s.sourceId,version)||!chartHistoryBudget.reserve().allowed)return null;
+   try{return await readLatestPrice(await decrypt(version,encryptionKey),contractId,AbortSignal.timeout(12000));}
+   catch(e){if(e instanceof MirrorError&&e.status===429)chartHistoryBudget.backoff(e.retryAfterMs??60000);return null;}
+  },
   observe:s=>{
    const saved=mirrorResponses.get(s.sourceId);if(saved?.owner!==s.owner)return null;
    const hub=retainedUserHubs.get(s.sourceId),model=hub?.owner===s.owner&&hub.model.matches(saved.response)&&hub.model.safe()?hub.model:null;
    const view=(model?.project()??saved.response) as unknown as Observation;
-   return {accounts:view.accounts.map(a=>({id:a.id,name:(a as {displayName?:string}).displayName??a.name})),snapshots:view.snapshots,histories:view.histories??[]};
+   return {accounts:view.accounts.map(a=>({id:a.id,name:(a as {displayName?:string}).displayName??a.name,balance:a.balance,currencyCode:a.currencyCode})),snapshots:view.snapshots,histories:view.histories??[]};
   }};
 }
 // Stream reliability measurement for Trading Diagnostics (own data, read-only).

@@ -8,6 +8,7 @@ Babylon watches positions and orders and sends messages to the user's devices, a
 
 - The monitor is off until the user turns it on.
 - Extra help is opt-in: SL or TP hit, before the close, and No SL are off by default.
+- **The user's own levels** instead of broker rules. RR knows no loss limits here, so nothing needs updating when a broker changes its rules or offers a new kind of account.
 - RR informs. It does not act on a problem it reports.
 
 ## Messages
@@ -25,6 +26,15 @@ Babylon watches positions and orders and sends messages to the user's devices, a
 - Recognising a leftover needs no order tag: the monitor remembers which orders were exits while the position was open. The documented open-order search does not show the tag.
 - Resting orders without an earlier trade are never reported.
 
+## The user's own levels
+
+- Any amount, several per account. Today's loss or profit reaches it, or the balance falls or rises to it. A balance can be negative, as in an XFA that starts at zero.
+- Today is Topstep's trading day (from 17:00 Chicago), after fees, with open positions included. The balance also includes open positions.
+- One message per level and trading day. The level must still be reached in an account read made at least 2 seconds later, because a closing trade can arrive just before its position disappears.
+- The price comes from TopstepX's newest minute candle, read every 10 seconds and only for positions in accounts with a level. Not a market data stream.
+- If the result cannot be calculated for 3 minutes while a position is open, one message says so. RR never guesses.
+- It is a message, not a limit: a fast market can pass the level before the message arrives.
+
 ## How it works
 
 - `position-monitor-rules.ts`: pure rules. `position-monitor.ts`: permission, stored state, delivery. `routes/position-monitor.ts`: settings from a signed-in device. `positionMonitorSource` in `routes/live.ts`: keeps the shared account reads and TopstepX's live account events going, with no new login.
@@ -41,4 +51,4 @@ Babylon watches positions and orders and sends messages to the user's devices, a
 ## Still to do
 
 - Try it on Practice with a real phone, then on a Combine.
-- Loss limit and drawdown warnings for Combine and XFA.
+- Other brokers: the rules are not tied to Topstep, but RR's Live and the monitor only connect to TopstepX so far.

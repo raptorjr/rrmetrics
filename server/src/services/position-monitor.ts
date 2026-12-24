@@ -10,18 +10,23 @@ import {readLiveAccessDigest} from './live-access';
 import {DeviceAuthStore} from './device-auth-store';
 import {PushStore} from './web-push';
 import {projectXContractTicker} from './ProjectXTradeIdentity';
+import {evaluateLevels,validLevels,type AccountValue,type Level} from './position-monitor-levels';
 import {DEFAULT_OPTIONS,emptyState,evaluateMonitor,type Helpers,type MonitorOptions,type MonitorState,type Observation} from './position-monitor-rules';
 const require=createRequire(import.meta.url);
 const {hiddenDistance}=require('../../../client/utils/practiceBracketTrading.js') as {hiddenDistance:(price:number,average:number,tick:number)=>boolean};
+const {liveAdvisoryMetrics}=require('../../../client/utils/liveMirrorAdvisory.js') as {liveAdvisoryMetrics:(account:unknown,history:unknown,at:number,maxAgeMs:number)=>{day:string|null;net:number|null;reason:string|null}};
 const {regularSessionTiming}=require('../../../client/utils/liveTradingCalendar.js') as {regularSessionTiming:(root:string,at:number)=>{tradingOpen:boolean;tradingNextAt:number}|null};
 
 type Scope={owner:string;sourceId:string};
 // What the Live route lends the monitor. No trading function is part of it.
-export type AccountSource={retain(s:Scope,until:number,authorized:()=>boolean):void;release(s:Scope):void;check(s:Scope):void;observe(s:Scope):Observation|null};
-export type Grant={owner:string;source_id:string;credential_id:string;origin:string;generation:string;accounts:number[]|null;options:MonitorOptions};
-type Row=Omit<Grant,'accounts'|'options'>&{accounts_json:string;options_json:string;state_json:string|null};
+export type AccountSource={retain(s:Scope,until:number,authorized:()=>boolean):void;release(s:Scope):void;check(s:Scope):void;observe(s:Scope):Observation|null;price?(s:Scope,contractId:string):Promise<number|null>};
+export type Grant={owner:string;source_id:string;credential_id:string;origin:string;generation:string;accounts:number[]|null;options:MonitorOptions;levels:Level[]};
+type Row=Omit<Grant,'accounts'|'options'|'levels'>&{accounts_json:string;options_json:string;levels_json:string;state_json:string|null};
 type Delivery={id:string;device_id:string;owner:string;source_id:string;origin:string;generation:string;key:string;title:string;body:string;created_at:number;expires_at:number;next_at:number;status:string;attempts:number};
 const MAX_ATTEMPTS=8,KEEP=100,START_MS=120000;
+// Prices only for positions in accounts with a level, from TopstepX's latest
+// candle. No market data stream.
+const PRICE_EVERY_MS=10000,PRICE_VALID_MS=45000;
 export function monitorOptions(value:unknown):MonitorOptions|null{
  if(!value||typeof value!=='object'||Array.isArray(value))return null;
  const v=value as Record<string,unknown>;
@@ -47,6 +52,7 @@ export class PositionMonitor{
  private busy=false;
  private startedAt:number|null=null;
  private states=new Map<string,MonitorState>();
+ private prices=new Map<string,{price:number|null;at:number;next:number}>();
  constructor(private db:Db,encryptionKey:string,private source:AccountSource|null=null,private origin=()=>configuredDeviceSite()?.origin??null,
   private liveEnabled=()=>!!readLiveAccessDigest(),private now=Date.now,private send:typeof fetch=fetch){
   new DeviceAuthStore(db);this.push=new PushStore(db,encryptionKey);
@@ -55,7 +61,7 @@ export class PositionMonitor{
    source_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
    credential_id TEXT NOT NULL REFERENCES device_auth_credentials(id) ON DELETE CASCADE,
    origin TEXT NOT NULL,generation TEXT NOT NULL,created_at INTEGER NOT NULL,
-   accounts_json TEXT NOT NULL,options_json TEXT NOT NULL,state_json TEXT,
+   accounts_json TEXT NOT NULL,options_json TEXT NOT NULL,levels_json TEXT NOT NULL,state_json TEXT,
    PRIMARY KEY(owner,source_id));
   CREATE TABLE IF NOT EXISTS rr_position_messages(
    id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
@@ -69,7 +75,7 @@ export class PositionMonitor{
    PRIMARY KEY(message_id,device_id));`);
  }
  connect(source:AccountSource){this.source=source;}
- private convert=(r:Row):Grant=>({owner:r.owner,source_id:r.source_id,credential_id:r.credential_id,origin:r.origin,generation:r.generation,accounts:JSON.parse(r.accounts_json),options:{...DEFAULT_OPTIONS,...JSON.parse(r.options_json)}});
+ private convert=(r:Row):Grant=>({owner:r.owner,source_id:r.source_id,credential_id:r.credential_id,origin:r.origin,generation:r.generation,accounts:JSON.parse(r.accounts_json),options:{...DEFAULT_OPTIONS,...JSON.parse(r.options_json)},levels:validLevels(JSON.parse(r.levels_json))??[]});
  private rows(origin:string|null):Row[]{
   return origin?this.db.prepare(`SELECT m.* FROM rr_position_monitor m JOIN device_auth_credentials c ON c.id=m.credential_id AND c.owner=m.owner AND c.origin=m.origin
    JOIN broker_connections b ON b.id=m.source_id AND b.owner=m.owner AND b.broker='projectx' WHERE m.origin=? LIMIT 64`).all(origin) as Row[]:[];
@@ -79,12 +85,12 @@ export class PositionMonitor{
  sources(owner:string){return this.db.prepare("SELECT b.id,b.label FROM broker_connections b JOIN projectx_connections p ON p.broker_connection_id=b.id WHERE b.owner=? AND b.broker='projectx' ORDER BY b.created_at LIMIT 64").all(owner).filter((s:any)=>liveProviderEnabled(this.db,s.id)) as {id:string;label:string|null}[];}
  // The user's own permission from a signed-in device. It lasts until it is
  // turned off or that device's passkey is removed.
- enable(owner:string,sourceId:string,credentialId:string,origin:string,accounts:number[]|null,options:MonitorOptions){
+ enable(owner:string,sourceId:string,credentialId:string,origin:string,accounts:number[]|null,options:MonitorOptions,levels:Level[]=[]){
   if(!this.sources(owner).some(s=>s.id===sourceId))return false;
   const old=this.rows(origin).find(r=>r.owner===owner&&r.source_id===sourceId);
-  this.db.prepare(`INSERT INTO rr_position_monitor(owner,source_id,credential_id,origin,generation,created_at,accounts_json,options_json) VALUES(?,?,?,?,?,?,?,?)
-   ON CONFLICT(owner,source_id) DO UPDATE SET credential_id=excluded.credential_id,origin=excluded.origin,generation=excluded.generation,accounts_json=excluded.accounts_json,options_json=excluded.options_json`)
-   .run(owner,sourceId,credentialId,origin,old?.generation??randomUUID(),this.now(),JSON.stringify(accounts),JSON.stringify(options));
+  this.db.prepare(`INSERT INTO rr_position_monitor(owner,source_id,credential_id,origin,generation,created_at,accounts_json,options_json,levels_json) VALUES(?,?,?,?,?,?,?,?,?)
+   ON CONFLICT(owner,source_id) DO UPDATE SET credential_id=excluded.credential_id,origin=excluded.origin,generation=excluded.generation,accounts_json=excluded.accounts_json,options_json=excluded.options_json,levels_json=excluded.levels_json`)
+   .run(owner,sourceId,credentialId,origin,old?.generation??randomUUID(),this.now(),JSON.stringify(accounts),JSON.stringify(options),JSON.stringify(levels));
   return true;
  }
  disable(owner:string,sourceId:string){
@@ -95,6 +101,34 @@ export class PositionMonitor{
   const tick=this.db.prepare('SELECT tick_size FROM projectx_market_contracts WHERE broker_connection_id=? AND contract_id=?').pluck();
   return {symbol:projectXContractTicker,closeAt:(id,now)=>monitorCloseAt(projectXContractTicker(id),now),
    hidden:(price,average,id)=>{const t=tick.get(sourceId,id) as number|null|undefined;return !!t&&hiddenDistance(price,average,t);}};
+ }
+ private price(g:Grant,contractId:string,now:number){
+  const key=g.source_id+'\n'+contractId,known=this.prices.get(key);
+  if((known?.next??0)<=now&&this.source?.price){
+   const entry=known??{price:null,at:0,next:0};entry.next=now+PRICE_EVERY_MS;this.prices.set(key,entry);
+   void this.source.price({owner:g.owner,sourceId:g.source_id},contractId).then(p=>{if(p!==null){entry.price=p;entry.at=this.now();}}).catch(()=>{});
+  }
+  return known?.price!=null&&now-known.at<=PRICE_VALID_MS?known.price:null;
+ }
+ // What each account with a level is worth now, as RR itself calculates it.
+ private values(g:Grant,seen:Observation|null,now:number):Record<string,AccountValue>{
+  const result:Record<string,AccountValue>={},spec=this.db.prepare('SELECT tick_size AS size,tick_value AS value FROM projectx_market_contracts WHERE broker_connection_id=? AND contract_id=?');
+  for(const accountId of new Set(g.levels.map(l=>l.accountId))){
+   if(g.accounts!==null&&!g.accounts.includes(accountId))continue;
+   const account=seen?.accounts.find(a=>a.id===accountId),s=seen?.snapshots.find(s=>s.accountId===accountId);
+   if(!account||!s?.positions||s.error||!s.receivedAt)continue;
+   // Reads rotate over the accounts; live events fill in between.
+   const today=liveAdvisoryMetrics(account,seen!.histories.find(h=>h.accountId===accountId),now,240000+60000*seen!.snapshots.length);
+   let open:number|null=0,reason=today.reason;
+   for(const p of s.positions){
+    const t=spec.get(g.source_id,p.contractId) as {size:number|null;value:number|null}|undefined,price=this.price(g,p.contractId,now);
+    if(open===null||price===null||!t?.size||!t.value){open=null;reason='No recent price for '+projectXContractTicker(p.contractId)+'.';continue;}
+    open+=(price-p.averagePrice)*(p.side==='Long'?1:-1)*p.size*t.value/t.size;
+   }
+   result[accountId]={name:account.name,day:today.day??new Date(now).toISOString().slice(0,10),pnl:today.net===null||open===null?null:today.net+open,
+    balance:open===null||typeof account.balance!=='number'?null:account.balance+open,readAt:s.receivedAt,open:s.positions.length>0,reason};
+  }
+  return result;
  }
  // One step per second: look, decide, store the state with its messages.
  look(){
@@ -109,7 +143,8 @@ export class PositionMonitor{
    if(!seen&&now-this.startedAt<START_MS)continue;
    let state=this.states.get(g.source_id);
    if(!state){try{state=row.state_json?JSON.parse(row.state_json) as MonitorState:undefined;}catch{/* start again */}state??=emptyState(now);}
-   const result=evaluateMonitor(state,seen,g.accounts,g.options,this.helpers(g.source_id),now),json=JSON.stringify(result.state);
+   const watched=evaluateMonitor(state,seen,g.accounts,g.options,this.helpers(g.source_id),now),own=evaluateLevels(watched.state,g.levels,this.values(g,seen,now),now);
+   const result={state:own.state,messages:[...watched.messages,...own.messages],check:watched.check||own.check},json=JSON.stringify(result.state);
    // A message and the memory of having sent it are stored together.
    if(json!==row.state_json)this.db.transaction(()=>{
     this.db.prepare('UPDATE rr_position_monitor SET state_json=? WHERE owner=? AND source_id=? AND generation=?').run(json,g.owner,g.source_id,g.generation);
@@ -163,7 +198,8 @@ export class PositionMonitor{
    sources:this.sources(owner).map(s=>{
     const g=grants.find(g=>g.source_id===s.id),state=g&&this.states.get(s.id),seen=this.source?.observe({owner,sourceId:s.id})??null;
     const watched=Object.entries(state?.accounts??{}).map(([,a])=>a.readAt);
-    return {...s,enabled:!!g,accounts:g?.accounts??null,options:g?.options??DEFAULT_OPTIONS,
+    return {...s,enabled:!!g,accounts:g?.accounts??null,options:g?.options??DEFAULT_OPTIONS,levels:g?.levels??[],
+     values:g?Object.entries(this.values(g,seen,now)).map(([accountId,v])=>({accountId:Number(accountId),pnl:v.pnl,balance:v.balance,reason:v.reason??null})):[],
      available:(seen?.accounts??[]).filter(a=>seen!.snapshots.some(x=>x.accountId===a.id)).map(a=>({id:a.id,name:a.name})),
      watching:watched.length,lastSeenAgoMs:watched.length?Math.max(0,now-Math.min(...watched)):null};
    }),
