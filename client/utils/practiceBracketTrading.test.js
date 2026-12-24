@@ -288,7 +288,15 @@ test('chart: orders become lines, gestures become one intent, and the result sho
 });
 test('adding a line on the wrong side of the market is refused, not a close',async()=>{
  const t=topstep();t.trade(0,1);await t.engine.setLine({kind:'stop',ticks:null});const sent=t.sent.length;
- const wrong=await t.engine.setLine({kind:'stop',price:3700});assert.equal(wrong.status,'blocked');assert.equal(t.sent.length,sent);assert.ok(t.seen());
+ const wrong=await t.engine.setLine({kind:'stop',price:3700});assert.equal(wrong.status,'blocked');assert.equal(wrong.code,'wrong-side');assert.match(wrong.message,/You are long, so SL goes below/);
+ for(const [side,kind,price,word] of [[1,'stop',3600,'above'],[1,'target',3700,'below'],[0,'target',3600,'above']]){const s=topstep();s.trade(side,1);await s.engine.setLine({kind,ticks:null});const o=await s.engine.setLine({kind,price});assert.equal(o.code,'wrong-side');assert.ok(o.message.includes((kind==='stop'?'SL':'TP')+' goes '+word),o.message);assert.ok(s.seen());}
+ assert.equal(t.sent.length,sent);assert.ok(t.seen());
  assert.equal((await t.engine.setLine({kind:'stop',price:3595})).status,'done');
  assert.equal((await t.engine.setLine({kind:'stop',price:3700})).status,'done');assert.equal(t.seen(),null);
+});
+test('a recording says what a drag asked for and why it was refused',()=>{
+ const {createTradingRecorder}=require('./tradingDiagnostics');const r=createTradingRecorder();
+ r.record('bracket-gesture',{bracketLine:'stop',bracketCode:'add',side:'Short',size:6,quantity:6,averagePrice:3664.2,marketPrice:3664.5,stopPrice:3660,accountId:7});r.record('bracket-result',{bracketStatus:'blocked',bracketCode:'wrong-side',message:'x'});
+ const [a,b]=r.report().events.map(({seq,ms,...e})=>e);
+ assert.deepEqual(a,{event:'bracket-gesture',bracketLine:'stop',bracketCode:'add',side:'Short',size:6,quantity:6,averagePrice:3664.2,marketPrice:3664.5,stopPrice:3660});assert.deepEqual(b,{event:'bracket-result',bracketStatus:'blocked',bracketCode:'wrong-side'});
 });

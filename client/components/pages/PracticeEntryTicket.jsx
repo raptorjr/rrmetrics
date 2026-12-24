@@ -59,7 +59,7 @@ function lockedActionUnavailable(session,controller,running,settling){
  return 'This device has no unresolved order record to verify. If another device shows this lock, use it there.';
 }
 
-function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,onBracketMode,onQuantityPresets,refresh,accountAvailable,staleSnapshot}){
+function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,onBracketMode,onBracketNotice,onQuantityPresets,refresh,accountAvailable,staleSnapshot}){
  // Developer and test controls (Settings → Preferences). A running test or an
  // enabled experiment stays visible so it can always be stopped or turned off.
  const developerTools=useDeveloperTools();
@@ -311,6 +311,8 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  const bracketLine=({kind,orderId,shown,quantity:amount,price:level,ticks})=>{
   const row=orders.find(o=>'provider:'+accountId+':order:'+o.providerId===orderId),snapped=level===undefined?undefined:Number.isFinite(level)?snapReplayPrice(level,spec):NaN;
   if(!canManage||running.current||settlingRef.current||guard.blocked()||!row||bracketKindOf(row)!==kind||snapped!==undefined&&!(snapped>0))return false;
+  // What the drag asked for, so a recording explains a refusal.
+  tradingTrace.record('bracket-gesture',{bracketLine:kind,bracketCode:ticks===null?'remove':bracketHidden(row)?'add':amount?'split':'move',quantity:amount??shown,side:position.direction==='long'?'Long':'Short',size:position.quantity,averagePrice:position.entryPrice,marketPrice:price,...(snapped===undefined?{}:kind==='stop'?{stopPrice:snapped}:{limitPrice:snapped})});
   void runBracket(engine=>engine.setLine({kind,orderId:row.providerId,shown,...(amount===undefined?{}:{quantity:amount}),...(ticks===null?{ticks:null}:{price:snapped})}));
   return true;
  };
@@ -382,14 +384,17 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  // Dynamic OCO on Position Brackets. One action at a time under the shared
  // device lock; the engine reads, sends once and reads the result.
  async function runBracket(task,allowed=canManage,quiet=false){
-  if(!allowed||running.current||settlingRef.current||guard.blocked())return;
-  running.current=true;setBusy(true);setBracketBusy(true);if(!quiet){setError('');setResult('');}
+  if(!allowed||running.current||settlingRef.current||guard.blocked()){if(!quiet)tradingTrace.record('bracket-result',{bracketStatus:'not-started'});return;}
+  running.current=true;setBusy(true);setBracketBusy(true);if(!quiet){setError('');setResult('');onBracketNotice?.(null);}
+  // Problems are shown on the chart too: that is where the finger is.
+  const problem=message=>{setError(message);if(message)onBracketNotice?.({text:message});};
   try{
    const tools=directTools(),engine=createBracketTrading({io:tools.io,contractId,tickSize:spec.tickSize,
     mark:()=>{const s=scope.current;return s&&s.contractId===contractId&&practiceMarketReadiness(true,s.series,s.instrument,contractId).ready?s.series.price:null;}});
    const outcome=await guard.runNew(async()=>{await tools.verify();return task(engine);});
-   if(scope.current){if(quiet&&!outcome.message)return;if(outcome.status==='done')setResult(outcome.message);else setError(outcome.message);}
-  }catch{if(scope.current&&!quiet)setError('Nothing confirmed. RR could not start or finish this action. Check TopstepX before trying again.');}
+   tradingTrace.record('bracket-result',{bracketStatus:outcome.status,bracketCode:outcome.code});
+   if(scope.current){if(quiet&&!outcome.message)return;if(outcome.status==='done')setResult(outcome.message);else problem(outcome.message);}
+  }catch{tradingTrace.record('bracket-result',{bracketStatus:'failed'});if(scope.current&&!quiet)problem('Nothing confirmed. RR could not start or finish this action. Check TopstepX before trying again.');}
   finally{running.current=false;if(scope.current){setBusy(false);setBracketBusy(false);refresh?.();}}
  }
  // After a fill, a reload or on another device the separate orders of a split

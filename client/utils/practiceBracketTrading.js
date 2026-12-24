@@ -273,6 +273,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
    // market. A line that is only being added has nothing to trigger yet: its
    // button starts at the entry price, often already past the market.
    if(crossed(view,kind,at(level*tickSize),m)){
+    if(move.adding&&!all)return outcome('blocked','You are '+view.position.side+', so '+labelOf[kind]+' goes '+((view.position.side==='long')===(kind==='target')?'above':'below')+' the current price. Nothing was sent.',{code:'wrong-side'});
     if(price===undefined||move.adding)return outcome('blocked','The price already passed that '+labelOf[kind]+' level. Nothing was sent.');
     const kept=new Map(move.want),n=kept.get(level)-move.quantity;if(n>0)kept.set(level,n);else kept.delete(level);
     return closeAt(view,move.quantity,{[kind]:kept});

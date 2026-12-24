@@ -1,6 +1,6 @@
 # Dynamic OCO on Position Brackets — design
 
-Status: **design decided with the owner, 2026-12-23.** Simple mode and split and merge are built for Practice Micro Gold and not yet tried against TopstepX. The Auto OCO version stays until this one is proven on Practice.
+Status: **design decided with the owner, 2026-12-23.** Simple mode and split and merge are built for Practice Micro Gold and first tried against TopstepX on 2026-12-24. The Auto OCO version stays until this one is proven on Practice.
 
 ## Idea
 
@@ -126,5 +126,9 @@ Code: `practiceBracketSplit.js` (the rules, pure arithmetic in ticks), `practice
 - **Breakeven** gathers all SL lines at the entry price.
 - **Identity:** separate orders carry the tag `rrp-in-…`. RR never changes an exit order placed in TopstepX; the X still cancels it.
 - The position label says "Split", and "SL 2 of 6" when only some contracts have a stop. The ticket says to keep RR open.
+
+First Practice run by the owner (2026-12-24, Buy 6 then Sell 6, from a phone recording): placing a split SL, merging SL and TP back, closing one contract and closing the position all worked. TopstepX shrank both native orders from 6 to 5 right after the partial close and removed them at the full close; RR's leftover split SL was cancelled about 0.3 seconds after the position closed. Each action took about 0.8 to 1.2 seconds. Opening with empty fields moved both native orders 20,000 ticks away.
+
+In the same run every attempt to drag SL or TP out of a short's position line sent nothing. Replayed offline, this fits lines dropped on the wrong side for a short; the recording did not hold the reason. The explanation was only in the ticket, below the screen on a phone. Such messages now show on the chart and say which side is right, and recordings hold each gesture and its result.
 
 Not confirmed at TopstepX yet: changing the size of a separate exit order, and partial fills of one. A partly filled order is replaced instead of resized.
