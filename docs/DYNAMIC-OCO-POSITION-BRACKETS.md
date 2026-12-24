@@ -1,6 +1,6 @@
 # Dynamic OCO on Position Brackets — design
 
-Status: **design decided with the owner, 2026-12-23.** Step 1 (simple mode) is built for Practice Micro Gold and not yet tried against TopstepX. The Auto OCO version stays until this one is proven on Practice.
+Status: **design decided with the owner, 2026-12-23.** Simple mode and split and merge are built for Practice Micro Gold and not yet tried against TopstepX. The Auto OCO version stays until this one is proven on Practice.
 
 ## Idea
 
@@ -79,7 +79,7 @@ Applying the rules automatically on opening is client-side automation. Topstep a
 
 ## Owner decisions (2026-12-23)
 
-1. **Split levels: yes**, but only after the Position & Order Monitor works, so a leftover order is reported while RR is offline. Show a small note on the chart when levels are split.
+1. **Split levels: yes.** On Practice they come before the Position & Order Monitor (owner, 2026-12-24). The monitor must work before splits are allowed on Combine or XFA, so a leftover order is reported while RR is offline. Show a small note on the chart when levels are split.
 2. **No TP:** move the native TP far away and hide its line. List it as "TP hidden" in RR's order list.
 3. **No SL:** the same. Show a small "No SL" label, with no popups. RR never moves a stop closer by itself. Rejected: a compulsory safety stop, and an amount or percentage that tightens as the account shrinks. The trader's freedom to choose the risk comes first; RR informs.
 4. **After entry** the SL and TP fields in the order ticket decide. Empty means none. The last used values are remembered per market. This is a trial: judge how it feels in use, then adjust.
@@ -108,8 +108,23 @@ Code: `client/utils/practiceBracketTrading.js` (trading), `PracticeBracketTradin
 - "None" is `FAR_TICKS` (20,000) from the average price. Lines at least 10,000 ticks away are hidden on the chart, marked "hidden" in the order list, and the position label says "No SL".
 - SL and TP buttons on the chart's position line, one for each side without a line. Drag the button to a price to add the line; tapping it does nothing. The X on a line removes it. The ticket has no buttons for this.
 - Dragging an existing line past the market closes the position at market. A line that is only being added is refused there instead, because its button starts at the entry price, often already past the market.
-- No split or merge yet (build order step 3).
 - Selling more than the open quantity closes the position, and the button shows "Close n"; there are no flips.
 - An entry is refused while other working orders exist in the market.
 
 Limits: limit and stop entries use the older path and keep TopstepX's own Risk and Profit distances. If RR closes between the entry and the line moves, TopstepX's distances also stay. The JSON scenario runner is unavailable while the mode is on.
+
+## Split and merge as built (2026-12-24)
+
+Code: `practiceBracketSplit.js` (the rules, pure arithmetic in ticks), `practiceBracketDisplay.js` (lines, gestures and preview on the chart), `practiceBracketTrading.js` (order changes). Chart and engine use the same rules.
+
+- **Split:** hold the number on a line. A row of numbers appears above it, clear of the finger. Slide right for more and left for fewer, then drag up or down: the amount locks and that many move (owner's idea, 2026-12-24). Without a slide one contract moves. Letting go on the line does nothing. Up to ten contracts the row has every number; above that, the trader's own ticket amounts and the whole line. Digits typed while holding still work. **Merge:** drop a line, or part of one, on another line of the same kind.
+- **Which order carries what:** if every contract has a line, the native order sits on the outermost one. Otherwise the native order is far away and every visible line is a separate order. Separate orders never cover the whole position, so the native order stays recognisable.
+- **Order of changes:** take away, move the native order, move separate orders, then add. Each group is confirmed before the next. If RR stops in between, too few contracts have an inner line, never too many.
+- **X on an inner line:** its contracts join the outermost line. **X on the outermost line:** only its own contracts lose their line.
+- **Past the market:** the dragged contracts close at market. The close goes first; lines that no longer fit are taken away as soon as TopstepX accepts it.
+- **Reducing and fills:** contracts leave the farthest line first. After a fill, a reload or a change of device, RR trims the other side and cancels its own leftovers. It acts only when two reads in a row agree.
+- **Breakeven** gathers all SL lines at the entry price.
+- **Identity:** separate orders carry the tag `rrp-in-…`. RR never changes an exit order placed in TopstepX; the X still cancels it.
+- The position label says "Split", and "SL 2 of 6" when only some contracts have a stop. The ticket says to keep RR open.
+
+Not confirmed at TopstepX yet: changing the size of a separate exit order, and partial fills of one. A partly filled order is replaced instead of resized.

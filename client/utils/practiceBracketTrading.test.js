@@ -1,7 +1,8 @@
 // Dynamic OCO step 1 against an offline fake of TopstepX Position Brackets.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {createBracketTrading,bracketView,hiddenDistance,bracketDraftKind,ticksFromField,validBracketEntryPreference,hideFarBracketLines,pendingBracketLine,bracketButtonMove,FAR_TICKS}=require('./practiceBracketTrading');
+const {createBracketTrading,bracketView,hiddenDistance,bracketDraftKind,ticksFromField,validBracketEntryPreference,FAR_TICKS}=require('./practiceBracketTrading');
+const {bracketBook,bracketGesture,bracketPending,pendingBracketBook,bracketPendingOver}=require('./practiceBracketDisplay');
 const accountId=77,contractId='CON.F.US.MGC.G27',tick=.1;
 const r=v=>Number((Math.round(v/tick)*tick).toPrecision(14));
 function topstep({risk=500,bracket=true,target=true,lag=0,answer={},fill=true,readFails=0,others=[]}={}){
@@ -28,8 +29,10 @@ function topstep({risk=500,bracket=true,target=true,lag=0,answer={},fill=true,re
    if(a==='refuse')return {success:false,errorCode:2};
    if(a==='lost-before')throw Error('timeout');
    const before=snap();
-   if(route==='Order/place'){if(fill)trade(b.side,b.size);}
-   else if(route==='Order/modify'){const o=orders.find(x=>x.id===b.orderId);assert.ok(o);assert.equal(b.size,undefined);
+   if(route==='Order/place'&&b.type!==2){const o={id:next++,accountId,contractId,type:b.type,side:b.side,size:b.size,status:1,customTag:b.customTag,...(b.type===4?{stopPrice:b.stopPrice}:{limitPrice:b.limitPrice})};assert.ok(b.type===4?(b.side===1?b.stopPrice<mark:b.stopPrice>mark):(b.side===1?b.limitPrice>mark:b.limitPrice<mark),'separate order on the wrong side');orders.push(o);check();}
+   else if(route==='Order/cancel'){const o=orders.find(x=>x.id===b.orderId);if(!o)return {success:false,errorCode:5};orders=orders.filter(x=>x!==o);}
+   else if(route==='Order/place'){if(fill)trade(b.side,b.size);}
+   else if(route==='Order/modify'){const o=orders.find(x=>x.id===b.orderId);assert.ok(o);if(b.size!==undefined){assert.match(o.customTag??'',/^rrp-in-/);o.size=b.size;}check();
     if(b.stopPrice!=null){assert.ok(o.side===1?b.stopPrice<mark:b.stopPrice>mark,'stop on the wrong side');o.stopPrice=b.stopPrice;}
     if(b.limitPrice!=null){assert.ok(o.side===1?b.limitPrice>mark:b.limitPrice<mark,'target on the wrong side');o.limitPrice=b.limitPrice;}}
    else if(route==='Position/partialCloseContract')trade(position.type===1?1:0,b.size);
@@ -39,8 +42,12 @@ function topstep({risk=500,bracket=true,target=true,lag=0,answer={},fill=true,re
    if(a==='lost-after')throw Error('timeout');
    return {success:true,errorCode:0,orderId:route==='Order/place'?next++:undefined};
   }};
+ // The rule that keeps a split safe: separate orders on one side never add up
+ // to more than the position.
+ const check=()=>{for(const type of [1,4])assert.ok(orders.filter(o=>o.type===type&&/^rrp-in-/.test(o.customTag??'')).reduce((n,o)=>n+o.size,0)<=(position?.size??0),'too many separate orders');};
+ const fillOrder=o=>{orders=orders.filter(x=>x.id!==o.id);trade(o.side,o.size);};
  const engine=createBracketTrading({io,contractId,tickSize:tick,mark:()=>mark,delay:async ms=>{at+=ms;},clock:()=>at});
- return {engine,sent,io,view:()=>bracketView(snap(),contractId),setMark:m=>{mark=m;},routes:()=>sent.map(s=>s[0]),seen:()=>{const p=bracketView(snap(),contractId).position;return p&&{side:p.side,size:p.size};},trade};
+ return {engine,sent,io,answer,view:()=>bracketView(snap(),contractId),setMark:m=>{mark=m;},routes:()=>sent.map(s=>s[0]),seen:()=>{const p=bracketView(snap(),contractId).position;return p&&{side:p.side,size:p.size};},trade,fillOrder,orders:()=>orders,rough:list=>{orders=list(orders);}};
 }
 const ticks=(t,kind)=>{const v=t.view(),p=v[kind].stopPrice??v[kind].limitPrice;return Math.round((p-v.position.averagePrice)/tick);};
 
@@ -134,28 +141,152 @@ test('ticket rules: fields, saved values and what a press means',()=>{
  const state=position=>({position,maxQuantity:20,entryReady:true}),long={direction:'long',quantity:5},kind=(p,direction,quantity,type='market')=>bracketDraftKind(state(p),{direction,quantity,type});
  assert.deepEqual([kind(null,'long',20),kind(null,'long',21),kind(long,'long',15),kind(long,'long',16),kind(long,'short',4),kind(long,'short',5),kind(long,'short',6),kind(long,'long',1,'limit')],['open',null,'add',null,'reduce','close','close',null]);
 });
-test('the chart hides only full-size native lines that are far away',()=>{
- const line=(id,price,more={})=>({id,side:'sell',type:'stop',price,quantity:2,meta:{parentOrderId:null},...more});
- const book={positions:[{side:'buy',entryPrice:3600,quantity:2}],orders:[line('far',1600),line('near',3590),line('part',1600,{quantity:1}),line('entry',1600,{side:'buy'}),line('child',1600,{meta:{parentOrderId:7}})]};
- assert.deepEqual(hideFarBracketLines(book,tick).orders.map(o=>o.id),['near','part','entry','child']);
- assert.equal(hideFarBracketLines(book,tick).noStop,true);
- assert.equal(hideFarBracketLines({...book,orders:[line('tp',5600,{type:'limit'}),line('near',3590)]},tick).noStop,false);
- const flat={positions:[],orders:book.orders};assert.equal(hideFarBracketLines(flat,tick),flat);assert.equal(hideFarBracketLines(book,null),book);
-});
 test('selling more than is held closes the position and never opens the other side',async()=>{
  const t=topstep();t.trade(0,2);const o=await t.engine.reduce({quantity:5,seen:t.seen()});
  assert.equal(o.status,'done');assert.equal(t.seen(),null);assert.deepEqual(t.routes(),['Position/closeContract']);
 });
-test('SL and TP dragged out of the position line bring back the hidden native order',async()=>{
- const line=(id,type,price)=>({id,side:'sell',type,price,quantity:1,meta:{parentOrderId:null}});
- const raw={contractId:'C',positions:[{id:'p',side:'buy',entryPrice:3600,quantity:1}],orders:[line('sl','stop',1600),line('tp','limit',3610)]},book=hideFarBracketLines(raw,tick);
- assert.deepEqual(bracketButtonMove(book,{positionId:'p',stopLoss:3590}),{kind:'stop',order:raw.orders[0],price:3590});
- for(const payload of [{positionId:'p',takeProfit:3620},{positionId:'x',stopLoss:3590},{positionId:'p',stopLoss:null},{positionId:'p',stopLoss:3590,takeProfit:3620}])assert.equal(bracketButtonMove(book,payload),null);
- assert.equal(bracketButtonMove(hideFarBracketLines({...raw,orders:[raw.orders[1]]},tick),{positionId:'p',stopLoss:3590}),null);
- const shown=pendingBracketLine(book,{contractId:'C',orderId:'sl',price:3590});
- assert.deepEqual(shown.orders.map(o=>[o.id,o.price]),[['tp',3610],['sl',3590]]);assert.equal(shown.noStop,false);assert.equal(shown.hiddenLines.length,0);
- assert.equal(pendingBracketLine(book,{contractId:'other',orderId:'sl',price:3590}),book);
- // Adding a line on the wrong side of the market is refused, not a close.
+const at=n=>r(3642.4+n*tick);
+// The lines as the trader sees them: [ticks from entry, contracts], sorted.
+const lines=(t,kind)=>{const v=t.view(),f=kind==='stop'?'stopPrice':'limitPrice',inner=v.inner.filter(o=>o.type===(kind==='stop'?4:1)),avg=v.position.averagePrice;
+ const out=inner.map(o=>[Math.round((o[f]-avg)/tick),o.size]),rest=v.position.size-inner.reduce((n,o)=>n+o.size,0);
+ assert.equal(v[kind].size,v.position.size);const n=Math.round((v[kind][f]-avg)/tick);if(rest>0&&Math.abs(n)<FAR_TICKS)out.push([n,rest]);
+ return out.sort((a,b)=>a[0]-b[0]);};
+const lineId=(t,kind,ticksAway)=>{const v=t.view(),f=kind==='stop'?'stopPrice':'limitPrice';return [...v.inner.filter(o=>o.type===(kind==='stop'?4:1)),v[kind]].find(o=>o[f]===at(ticksAway))?.id;};
+const move=(t,kind,from,to,quantity)=>t.engine.setLine({kind,orderId:from===null?t.view()[kind].id:lineId(t,kind,from),...(quantity?{quantity}:{}),...(to===null?{ticks:null}:{price:at(to)})});
+async function opened(quantity=6,options={}){const t=topstep(options);const o=await t.engine.enter({direction:'long',quantity,seen:null,stopTicks:100,targetTicks:150});assert.equal(o.status,'done',o.message);return t;}
+const ok=async p=>{const o=await p;assert.equal(o.status,'done',JSON.stringify(o));};
+
+test('the design example: three TPs and two SLs on six contracts',async()=>{
+ const t=await opened();
+ await ok(move(t,'target',150,100,2));await ok(move(t,'target',150,50,2));await ok(move(t,'stop',-100,-50,3));
+ assert.deepEqual(lines(t,'target'),[[50,2],[100,2],[150,2]]);assert.deepEqual(lines(t,'stop'),[[-100,3],[-50,3]]);
+ assert.equal(t.view().others.length,0);assert.deepEqual([t.view().stop.size,t.view().target.size],[6,6]);
+});
+test('split outward: TopstepX\'s own order becomes the new outermost line',async()=>{
+ const t=await opened();const native=t.view().target.id;
+ await ok(move(t,'target',150,200,1));assert.deepEqual(lines(t,'target'),[[150,5],[200,1]]);assert.equal(t.view().target.id,native);assert.equal(ticks(t,'target'),200);
+ await ok(move(t,'stop',-100,-140,4));assert.deepEqual(lines(t,'stop'),[[-140,4],[-100,2]]);
+});
+test('merge in every direction leaves one order less',async()=>{
+ const t=await opened();await ok(move(t,'target',150,100,2));await ok(move(t,'target',150,50,2));
+ await ok(move(t,'target',50,100));assert.deepEqual(lines(t,'target'),[[100,4],[150,2]]);assert.equal(t.view().inner.length,1);
+ await ok(move(t,'target',150,100));assert.deepEqual(lines(t,'target'),[[100,6]]);assert.equal(t.view().inner.length,0);
+ await ok(move(t,'target',100,60,1));await ok(move(t,'target',60,100));assert.deepEqual(lines(t,'target'),[[100,6]]);
+});
+test('an inner line moves with one request, also past the outermost line',async()=>{
+ const t=await opened();await ok(move(t,'target',150,100,2));const n=t.sent.length;
+ await ok(move(t,'target',100,80));assert.deepEqual(t.routes().slice(n),['Order/modify']);assert.deepEqual(lines(t,'target'),[[80,2],[150,4]]);
+ await ok(move(t,'target',80,220));assert.deepEqual(lines(t,'target'),[[150,4],[220,2]]);
+});
+test('no TP: the contracts without a line can get one, and the X takes it away',async()=>{
+ const t=await opened();await ok(move(t,'target',150,null));assert.deepEqual(lines(t,'target'),[]);
+ await ok(move(t,'target',null,70));assert.deepEqual(lines(t,'target'),[[70,6]]);
+ await ok(move(t,'target',70,40,2));
+ // X on the inner line: its contracts join the outermost line.
+ await ok(move(t,'target',40,null));assert.deepEqual(lines(t,'target'),[[70,6]]);
+ await ok(move(t,'target',70,40,2));
+ // X on the outermost line: only its own contracts lose their TP.
+ await ok(move(t,'target',70,null));assert.deepEqual(lines(t,'target'),[[40,2]]);assert.equal(ticks(t,'target'),FAR_TICKS);
+ await ok(move(t,'target',null,30));assert.deepEqual(lines(t,'target'),[[30,4],[40,2]]);
+});
+test('part of a line past the market closes exactly those contracts',async()=>{
+ const t=await opened();await ok(move(t,'target',150,100,2));const n=t.sent.length;
+ await ok(move(t,'target',100,-5,1));assert.equal(t.view().position.size,5);assert.deepEqual(lines(t,'target'),[[100,1],[150,4]]);assert.equal(t.routes()[n],'Position/partialCloseContract');
+ await ok(move(t,'stop',-100,5,2));assert.equal(t.view().position.size,3);assert.deepEqual(lines(t,'target'),[[100,1],[150,2]]);assert.deepEqual(lines(t,'stop'),[[-100,3]]);
+});
+test('reducing takes from the farthest line; the last line becomes the native one',async()=>{
+ const t=await opened();await ok(move(t,'target',150,100,2));await ok(move(t,'target',150,50,2));
+ await ok(t.engine.reduce({quantity:1,seen:t.seen()}));assert.deepEqual(lines(t,'target'),[[50,2],[100,2],[150,1]]);
+ await ok(t.engine.reduce({quantity:2,seen:t.seen()}));assert.deepEqual(lines(t,'target'),[[50,2],[100,1]]);assert.equal(t.view().inner.length,1);
+ await ok(t.engine.reduce({quantity:1,seen:t.seen()}));assert.deepEqual(lines(t,'target'),[[50,2]]);assert.equal(t.view().inner.length,0);
+});
+test('adding joins the outermost line; closing removes every split order',async()=>{
+ const t=await opened();await ok(move(t,'target',150,100,2));await ok(move(t,'stop',-100,-50,3));
+ await ok(t.engine.enter({direction:'long',quantity:4,seen:t.seen()}));assert.deepEqual(lines(t,'target'),[[100,2],[150,8]]);assert.deepEqual(lines(t,'stop'),[[-100,7],[-50,3]]);
+ const n=t.sent.length;await ok(t.engine.reduce({quantity:10,seen:t.seen()}));assert.equal(t.orders().length,0);assert.equal(t.routes()[n],'Position/closeContract');
+});
+test('breakeven gathers all SL lines at one price',async()=>{
+ const t=await opened();await ok(move(t,'stop',-100,-50,3));t.setMark(3650);
+ await ok(t.engine.setLine({kind:'stop',price:3642.4,all:true}));assert.deepEqual(lines(t,'stop'),[[0,6]]);assert.equal(t.view().inner.length,0);
+ t.setMark(3640);assert.equal((await t.engine.setLine({kind:'stop',price:3642.4,all:true})).status,'blocked');assert.equal(t.view().position.size,6);
+});
+test('after a fill the other side is trimmed, and a second look changes nothing',async()=>{
+ const t=await opened();await ok(move(t,'target',150,50,4));await ok(move(t,'stop',-100,-50,3));
+ t.fillOrder(t.orders().find(o=>o.limitPrice===at(50)));assert.equal(t.view().position.size,2);
+ await ok(t.engine.tidy());assert.deepEqual(lines(t,'stop'),[[-50,2]]);assert.deepEqual(lines(t,'target'),[[150,2]]);assert.equal(t.view().inner.length,0);
+ const n=t.sent.length;await ok(t.engine.tidy());assert.equal(t.sent.length,n);
+});
+test('leftovers when flat or turned around are cancelled; other orders never',async()=>{
+ const other={id:9,accountId,contractId,type:1,side:0,size:1,status:1,limitPrice:3600,foreign:true},left={id:8,accountId,contractId,type:4,side:1,size:2,status:1,stopPrice:3600,customTag:'rrp-in-x'},entry={id:7,accountId,contractId,type:1,side:0,size:1,status:1,limitPrice:3601,customTag:'rrp-entry'};
+ const t=topstep({others:[other,left,entry]});await ok(t.engine.tidy());assert.deepEqual(t.orders().map(o=>o.id),[9,7]);assert.deepEqual(t.routes(),['Order/cancel']);
+ const s=topstep({others:[left]});s.trade(1,2);await ok(s.engine.tidy());assert.ok(!s.orders().some(o=>o.id===8));
+ const e=topstep({others:[left]});await ok(e.engine.enter({direction:'long',quantity:1,seen:null}));assert.deepEqual(e.routes().slice(0,2),['Order/cancel','Order/place']);
+});
+test('tidy decides nothing while TopstepX\'s answers still change',async()=>{
+ const t=await opened();await ok(move(t,'target',150,50,4));const n=t.sent.length;let flip=0;const read=t.io.readBook;
+ t.io.readBook=async()=>{const b=await read();b.orders[0].size=++flip;return b;};
+ assert.equal((await t.engine.tidy()).status,'unclear');assert.equal(t.sent.length,n);
+});
+test('a change that no longer fits what was on screen sends nothing',async()=>{
+ const t=await opened(),row=t.view().target,n=t.sent.length;
+ assert.equal((await t.engine.setLine({kind:'target',orderId:row.id,shown:5,quantity:2,price:at(90)})).status,'changed');
+ assert.equal((await t.engine.setLine({kind:'target',orderId:row.id,shown:6,quantity:7,price:at(90)})).status,'changed');
+ assert.equal((await t.engine.setLine({kind:'target',orderId:999,price:at(90)})).status,'changed');assert.equal(t.sent.length,n);
+});
+test('a refused or lost split leaves every contract covered and is not repeated',async()=>{
+ for(const [answer,status] of [['refuse',/refused to place the split TP/],['lost-before',/could not confirm this change/]]){
+  const t=await opened();t.answer['Order/place']=answer;const n=t.sent.length,o=await move(t,'target',150,100,2);
+  assert.equal(o.status,'partial');assert.match(o.message,status);assert.deepEqual(lines(t,'target'),[[150,6]]);assert.equal(t.routes().slice(n).filter(x=>x==='Order/place').length,1);
+ }
+ const l=await opened();l.answer['Order/place']='lost-after';await ok(move(l,'target',150,100,2));assert.deepEqual(lines(l,'target'),[[100,2],[150,4]]);
+});
+test('a partly filled split order is replaced, not resized',async()=>{
+ const t=await opened();await ok(move(t,'target',150,100,3));const o=t.orders().find(x=>x.limitPrice===at(100));
+ t.rough(list=>list.map(x=>x.id===o.id?{...x,fillVolume:1}:x));
+ await ok(move(t,'target',100,80,1));const own=t.view().inner;assert.ok(!own.some(x=>x.id===o.id));assert.deepEqual(own.map(x=>[x.limitPrice,x.size]).sort(),[[at(80),1],[at(100),1]]);
+});
+test('slow answers: a split still sends every request once',async()=>{
+ const t=await opened(6,{lag:1500}),n=t.sent.length;await ok(move(t,'target',150,220,2));assert.deepEqual(t.routes().slice(n),['Order/modify','Order/place']);assert.deepEqual(lines(t,'target'),[[150,4],[220,2]]);
+});
+test('random gestures: the lines always match the plan and never cover too much',async()=>{
+ let seed=7;const rnd=n=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed%n;};
+ for(let round=0;round<60;round++){
+  const direction=round%2?'short':'long',s=round%2?-1:1,t=topstep();await ok(t.engine.enter({direction,quantity:2+rnd(9),seen:null,stopTicks:100,targetTicks:100}));
+  for(let i=0;i<14&&t.view().position;i++){
+   const v=t.view(),kind=rnd(2)?'stop':'target',f=kind==='stop'?'stopPrice':'limitPrice',rows=[...v.inner.filter(o=>o.type===(kind==='stop'?4:1)),v[kind]],row=rows[rnd(rows.length)],held=v.inner.filter(o=>o.type===row.type).reduce((n,o)=>n+o.size,0),size=row===v[kind]?v.position.size-held:row.size,away=Math.abs(row[f]-v.position.averagePrice)/tick,action=rnd(10);
+   let o;
+   if(action<7)o=await t.engine.setLine({kind,orderId:row.id,quantity:1+rnd(size),shown:size,price:r(3642.4+s*(kind==='stop'?-1:1)*(rnd(12)===0?-1:1)*(1+rnd(8))*20*tick)});
+   else if(action===7)o=await t.engine.setLine({kind,orderId:row.id,ticks:null});
+   else if(action===8)o=await t.engine.reduce({quantity:1+rnd(3),seen:t.seen()});
+   else o=await t.engine.enter({direction,quantity:1,seen:t.seen()});
+   assert.ok(o.status==='done'||o.status==='blocked'&&(away>FAR_TICKS/2||action===9),JSON.stringify(o));
+   const now=t.view();if(now.position){for(const k of ['stop','target']){const l=lines(t,k);assert.equal(new Set(l.map(x=>x[0])).size,l.length);assert.ok(l.reduce((n,x)=>n+x[1],0)<=now.position.size);assert.ok(now.inner.filter(o=>o.type===(k==='stop'?4:1)).reduce((n,x)=>n+x.size,0)<now.position.size);}}
+   else assert.equal(t.orders().length,0);
+  }
+ }
+});
+test('chart: orders become lines, gestures become one intent, and the result shows at once',()=>{
+ const o=(id,type,price,quantity,more={})=>({id,side:'sell',type,price,quantity,meta:{providerStatus:1,parentOrderId:null,...more}});
+ const raw={contractId:'C',positions:[{id:'p',side:'buy',entryPrice:3600,quantity:6}],orders:[o('S','stop',1600,6),o('T','limit',3615,6),o('t1','limit',3605,2),o('entry','limit',3590,1,{parentOrderId:4})]};
+ const book=bracketBook(raw,tick),shown=b=>b.orders.filter(x=>x.meta.bracketLine).map(x=>[x.id,x.price,x.quantity]);
+ assert.deepEqual(shown(book),[['t1',3605,2],['T',3615,4]]);assert.ok(book.orders.some(x=>x.id==='entry'));
+ assert.deepEqual([book.bracketMissing,book.bracketNote],[['stop'],'No SL · Split']);
+ assert.deepEqual(bracketGesture(book,'position',{positionId:'p',stopLoss:3590}),{kind:'stop',orderId:'S',shown:6,price:3590});
+ for(const x of [{positionId:'p',takeProfit:3620},{positionId:'x',stopLoss:3590},{positionId:'p',stopLoss:null}])assert.equal(bracketGesture(book,'position',x),null);
+ const split=bracketGesture(book,'split',{orderId:'T',quantity:4,moveQuantity:1,newPrice:3610});assert.deepEqual(split,{kind:'target',orderId:'T',shown:4,quantity:1,price:3610});
+ assert.equal(bracketGesture(book,'split',{orderId:'T',quantity:4,moveQuantity:5,newPrice:3610}),null);assert.equal(bracketGesture(book,'modify',{orderId:'T',newPrice:3615.01}),null);assert.equal(bracketGesture(book,'cancel',{orderId:'entry'}),null);
+ const wait=bracketPending(book,split,3602),now=pendingBracketBook(book,wait);
+ assert.deepEqual(shown(now).map(x=>x.slice(1)).sort(),[[3605,2],[3610,1],[3615,3]]);assert.ok(shown(now).every(([id])=>id.startsWith('rr-bracket-pending:')));
+ const done=bracketBook({...raw,orders:[...raw.orders,o('t2','limit',3610,1)]},tick);assert.ok(bracketPendingOver(done,wait));assert.equal(pendingBracketBook(done,wait),done);
+ assert.ok(bracketPendingOver(bracketBook({...raw,positions:[{...raw.positions[0],quantity:5}]},tick),wait));
+ // merge, exit past the market, and an SL dragged out
+ assert.deepEqual(shown(pendingBracketBook(book,bracketPending(book,{kind:'target',orderId:'T',shown:4,price:3605},3602))).map(x=>x.slice(1)),[[3605,6]]);
+ assert.deepEqual(shown(pendingBracketBook(book,bracketPending(book,{kind:'target',orderId:'t1',shown:2,quantity:1,price:3601},3602))).map(x=>x.slice(1)).sort(),[[3605,1],[3615,4]]);
+ assert.equal(pendingBracketBook(book,bracketPending(book,{kind:'stop',orderId:'S',shown:6,price:3590},3602)).bracketNote,'Split');
+ assert.equal(bracketBook({...raw,orders:[raw.orders[0],o('s1','stop',3595,2)]},tick).bracketNote,'SL 2 of 6 · Split');
+ const flat={positions:[],orders:raw.orders};assert.equal(bracketBook(flat,tick),flat);
+});
+test('adding a line on the wrong side of the market is refused, not a close',async()=>{
  const t=topstep();t.trade(0,1);await t.engine.setLine({kind:'stop',ticks:null});const sent=t.sent.length;
  const wrong=await t.engine.setLine({kind:'stop',price:3700});assert.equal(wrong.status,'blocked');assert.equal(t.sent.length,sent);assert.ok(t.seen());
  assert.equal((await t.engine.setLine({kind:'stop',price:3595})).status,'done');
