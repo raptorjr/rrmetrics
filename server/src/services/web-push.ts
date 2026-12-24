@@ -130,18 +130,26 @@ export class PushStore{
   if(ttl<1)return 'unavailable';
   return this.deliver(owner,origin,id,()=>authorized()&&expiresAt-clock()>=1000,levelPushPayload(origin,event),Math.min(120,ttl),send,now);
  }
- private async deliver(owner:string,origin:string,id:string,authorized:()=>boolean,pushPayload:ReturnType<typeof testPushPayload>,ttl:number,send:typeof fetch,now:number){
+ // Position & Order Monitor. These must not wait for the pause between price
+ // alerts; a delay the push service itself asks for is still respected.
+ async message(owner:string,origin:string,id:string,text:{title:string;body:string;tag:string},ttl:number,authorized:()=>boolean,send:typeof fetch=fetch,now=Date.now()){
+  if(ttl<1)return 'unavailable';
+  return this.deliver(owner,origin,id,authorized,{web_push:8030,notification:{...text,navigate:new URL('/trades?tab=live',origin).href}},Math.min(3600,ttl),send,now,1000);
+ }
+ private async deliver(owner:string,origin:string,id:string,authorized:()=>boolean,pushPayload:ReturnType<typeof testPushPayload>,ttl:number,send:typeof fetch,now:number,pause=TEST_COOLDOWN_MS){
   const row=this.rows(owner,origin).find(r=>r.id===id);
   if(!row||!row.enabled)return 'unavailable';
-  if((row.retry_at??(row.last_attempt===null?0:row.last_attempt+TEST_COOLDOWN_MS))>now)return 'rate-limited';
+  const readyAt=(r:DeviceRow)=>pause<TEST_COOLDOWN_MS&&r.last_status!=='provider-rate-limited'?(r.last_attempt===null?0:r.last_attempt+pause):r.retry_at??(r.last_attempt===null?0:r.last_attempt+TEST_COOLDOWN_MS);
+  if(readyAt(row)>now)return 'rate-limited';
   const s=normalizeSubscription(JSON.parse(await decrypt(row.secret,this.encryptionKey)));
   if(!s)return 'unavailable';
   const k=await this.keys(owner);
   if(!authorized())return 'unavailable';
-  // Revalidate the subscription and credential after asynchronous crypto.
+  // Revalidate the subscription and credential after asynchronous crypto. An
+  // attempt made meanwhile changes last_attempt, and this one then waits.
   const claimed=this.db.prepare(`UPDATE rr_push_devices SET last_attempt=?,retry_at=?,last_status='sending',last_detail=NULL
-    WHERE id=? AND owner=? AND origin=? AND enabled=1 AND secret=? AND COALESCE(retry_at,last_attempt+15000,0)<=?
-    AND EXISTS(SELECT 1 FROM device_auth_credentials c WHERE c.id=rr_push_devices.credential_id AND c.owner=rr_push_devices.owner AND c.origin=rr_push_devices.origin)`).run(now,now+TEST_COOLDOWN_MS,id,owner,origin,row.secret,now);
+    WHERE id=? AND owner=? AND origin=? AND enabled=1 AND secret=? AND last_attempt IS ?
+    AND EXISTS(SELECT 1 FROM device_auth_credentials c WHERE c.id=rr_push_devices.credential_id AND c.owner=rr_push_devices.owner AND c.origin=rr_push_devices.origin)`).run(now,now+TEST_COOLDOWN_MS,id,owner,origin,row.secret,row.last_attempt);
   if(!claimed.changes)return 'unavailable';
   let status='failed',detail='Could not prepare encrypted push request',retryAt=now+TEST_COOLDOWN_MS;
   try{

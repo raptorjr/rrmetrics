@@ -1,0 +1,54 @@
+# Position & Order Monitor
+
+Status: **built 2026-12-24, not yet tried with a real account or phone.** Required before Dynamic OCO splits are allowed on Combine or XFA (see [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md)).
+
+Babylon watches positions and orders and sends messages to the user's devices, also when RR is closed. It is read-only: it has no function that can place, change or cancel an order, and it opens no market data stream.
+
+## Owner decisions (2026-12-24)
+
+- The monitor is off until the user turns it on.
+- Extra help is opt-in: SL or TP hit, before the close, and No SL are off by default.
+- **The user's own levels** instead of broker rules. RR knows no loss limits here, so nothing needs updating when a broker changes its rules or offers a new kind of account.
+- RR informs. It does not act on a problem it reports.
+
+## Messages
+
+| Message | When | Default |
+|---|---|---|
+| Leftover order | A position is closed and an order that was an exit of that trade is still working | Always |
+| Too many SL / TP orders | Separate exit orders of one kind cover more than is held | Always |
+| Cannot see your account | No read for 200 seconds while a position or leftover order is known; one message when it is back | Always |
+| SL / TP hit | An exit order filled; its fills are gathered for 3 seconds | Off |
+| Trading closes in N minutes | A position is open N minutes before Topstep's close for that market | Off |
+| No SL | Contracts without a stop for 60 seconds; a hidden far-away stop counts as none | Off |
+
+- One message per problem. A problem must still be there in an account read made at least 5 seconds after it was first seen.
+- Recognising a leftover needs no order tag: the monitor remembers which orders were exits while the position was open. The documented open-order search does not show the tag.
+- Resting orders without an earlier trade are never reported.
+
+## The user's own levels
+
+- Any amount, several per account. Today's loss or profit reaches it, or the balance falls or rises to it. A balance can be negative, as in an XFA that starts at zero.
+- Today is Topstep's trading day (from 17:00 Chicago), after fees, with open positions included. The balance also includes open positions.
+- One message per level and trading day. The level must still be reached in an account read made at least 2 seconds later, because a closing trade can arrive just before its position disappears.
+- The price comes from TopstepX's newest minute candle, read every 10 seconds and only for positions in accounts with a level. Not a market data stream.
+- If the result cannot be calculated for 3 minutes while a position is open, one message says so. RR never guesses.
+- It is a message, not a limit: a fast market can pass the level before the message arrives.
+
+## How it works
+
+- `position-monitor-rules.ts`: pure rules. `position-monitor.ts`: permission, stored state, delivery. `routes/position-monitor.ts`: settings from a signed-in device. `positionMonitorSource` in `routes/live.ts`: keeps the shared account reads and TopstepX's live account events going, with no new login.
+- The permission is stored per Topstep connection and tied to a passkey. It lasts until it is turned off or the passkey is removed.
+- With no RR open, Babylon reads once a minute and reacts to live events in between; a suspected problem asks for an earlier read, within the existing limits.
+- State and messages are stored together, so a restart neither repeats nor forgets a message. Failed deliveries are repeated up to 8 times within an hour, unless the problem is over.
+
+## Limits
+
+- If Babylon or its internet connection is down, nothing can be sent.
+- Without live events a problem can take a little over a minute to be reported.
+- An order of a trade that opened and closed while Babylon could not see the account is not recognised as a leftover.
+
+## Still to do
+
+- Try it on Practice with a real phone, then on a Combine.
+- Other brokers: the rules are not tied to Topstep, but RR's Live and the monitor only connect to TopstepX so far.

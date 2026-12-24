@@ -37,6 +37,15 @@ export async function readChartContracts(token:string,signal:AbortSignal,fetcher
  }
  return contracts.sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
 }
+// The last traded price as of the newest minute candle. null when the market
+// has not traded for ten minutes.
+export async function readLatestPrice(token:string,contractId:string,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch,now=Date.now):Promise<number|null>{
+ if(!text(contractId,128))throw invalid();
+ const end=now(),rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(end-600000).toISOString(),endTime:new Date(end).toISOString(),unit:2,unitNumber:1,limit:12,includePartialBar:true},'bars',signal,fetcher);
+ let latest:{at:number;price:number}|null=null;
+ for(const r of rows){const at=typeof r.t==='string'?Date.parse(r.t):NaN;if(!finite(at)||!finite(r.c)||r.c<=0)throw invalid();if(at>=end-660000&&at<=end+60000&&(!latest||at>latest.at))latest={at,price:r.c};}
+ return latest?.price??null;
+}
 // Bounded exact metadata lookup; a rejected lookup is not proof that
 // a delivery never existed. No login or broad search.
 export async function readExactChartContract(token:string,contractId:string,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch):Promise<import('./ProjectXInitialHistory').ExactLookup>{

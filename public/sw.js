@@ -10,6 +10,7 @@ self.addEventListener('push',event=>{
  // payload is rendered by older Push API implementations.
  event.waitUntil(self.registration.showNotification(typeof n?.title==='string'?n.title.slice(0,120):'RR Metrics',{
   body:typeof n?.body==='string'?n.body.slice(0,300):'You have an RR Metrics notification.',
+  ...(typeof n?.tag==='string'?{tag:n.tag.slice(0,80)}:{}),
   data:{target}
  }));
 });

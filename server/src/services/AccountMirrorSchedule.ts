@@ -21,7 +21,7 @@ export const MIRROR_TRIGGER_SPACING_MS=5_000;
 // At most this many triggered reads per minute per connection (each is 3-4
 // provider calls), on top of the unchanged scheduled cadence.
 export const MIRROR_TRIGGER_MAX_PER_MINUTE=6;
-export type MirrorTrigger='baseline'|'viewer-returned'|'hub-ready'|'stream-unsafe';
+export type MirrorTrigger='baseline'|'viewer-returned'|'hub-ready'|'stream-unsafe'|'monitor-check';
 type Viewer={streams:number;seenAt:number};
 type Next={until:number;source:'local'|'provider';endpoint?:string;backoff?:boolean};
 export class AccountMirrorSchedule{
