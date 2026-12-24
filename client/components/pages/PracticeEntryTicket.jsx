@@ -1,3 +1,4 @@
+const {friendlyContract}=require('../../utils/liveTradeHistory');
 const tradingTrace=require('../../utils/tradingDiagnostics');
 const {createAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
 const {parsePracticeTest,createAutomatedSuite,readOnlyFlatRecovery}=require('../../utils/practiceAutomatedSuite');
@@ -60,7 +61,7 @@ function lockedActionUnavailable(session,controller,running,settling){
  return 'This device has no unresolved order record to verify. If another device shows this lock, use it there.';
 }
 
-function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,onBracketMode,onBracketNotice,onQuantityPresets,refresh,accountAvailable,staleSnapshot}){
+function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,onBracketMode,otherTidy,onBracketNotice,onQuantityPresets,refresh,accountAvailable,staleSnapshot}){
  // Developer and test controls (Settings → Preferences). A running test or an
  // enabled experiment stays visible so it can always be stopped or turned off.
  const developerTools=useDeveloperTools();
@@ -92,7 +93,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  const [ticketPrefsReady,setTicketPrefsReady]=useState(false),[ticketPrefsError,setTicketPrefsError]=useState(''),[savingPresets,setSavingPresets]=useState(false);
  const [bracketSaved,setBracketMode]=useState(false),[bracketStop,setBracketStop]=useState(''),[bracketTarget,setBracketTarget]=useState(''),[bracketBusy,setBracketBusy]=useState(false);
  // Never active out of sight: only where its panel is shown.
- const bracketMode=bracketSaved&&instrument==='MGC'&&!compactMode;
+ const bracketMode=bracketSaved&&!compactMode;
  const quantityRef=useRef(1),prefsAlive=useRef(false),presetSaveRef=useRef(false);
  useEffect(()=>{
   prefsAlive.current=true;
@@ -107,7 +108,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
     const restored=restoredLiveTicket(settings,instrument,maxQuantity);
     quantityRef.current=restored.quantity;setQuantity(restored.quantity);setOrderType(restored.orderType);setOrderPrice('');setQuantityPresets(restored.presets);
     const native=restoredNativeEntry(settings,instrument);setNativeEnabled(native?.enabled===true);setNativeStop(native?String(native.stopTicks):'');setNativeTarget(native?String(native.targetTicks):'');
-    const dynamic=restoredBracketEntry(settings,instrument);setBracketMode(instrument==='MGC'&&dynamic?.enabled===true);setBracketStop(String(dynamic?.stopTicks??''));setBracketTarget(String(dynamic?.targetTicks??''));
+    const dynamic=restoredBracketEntry(settings,instrument);setBracketMode(dynamic?.enabled===true);setBracketStop(String(dynamic?.stopTicks??''));setBracketTarget(String(dynamic?.targetTicks??''));
     setTicketPrefsError('');setTicketPrefsReady(true);
    }catch(e){
     if(signal.aborted)return;
@@ -384,14 +385,14 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  }
  // Dynamic OCO on Position Brackets. One action at a time under the shared
  // device lock; the engine reads, sends once and reads the result.
- async function runBracket(task,allowed=canManage,quiet=false){
+ async function runBracket(task,allowed=canManage,quiet=false,other=null){
   if(!allowed||running.current||settlingRef.current||guard.blocked()){if(!quiet)tradingTrace.record('bracket-result',{bracketStatus:'not-started'});return;}
   running.current=true;setBusy(true);setBracketBusy(true);if(!quiet){setError('');setResult('');onBracketNotice?.(null);}
   // Problems are shown on the chart too: that is where the finger is.
-  const problem=message=>{setError(message);if(message)onBracketNotice?.({text:message});};
+  const problem=text=>{const message=text&&other?friendlyContract(other.contractId)+': '+text:text;setError(message);if(message)onBracketNotice?.({text:message});};
   try{
-   const tools=directTools(),engine=createBracketTrading({io:tools.io,contractId,tickSize:spec.tickSize,
-    mark:()=>{const s=scope.current;return s&&s.contractId===contractId&&practiceMarketReadiness(true,s.series,s.instrument,contractId).ready?s.series.price:null;}});
+   const tools=directTools(),engine=createBracketTrading({io:tools.io,contractId:other?.contractId??contractId,tickSize:other?.tickSize??spec.tickSize,
+    mark:()=>{if(other)return null;const s=scope.current;return s&&s.contractId===contractId&&practiceMarketReadiness(true,s.series,s.instrument,contractId).ready?s.series.price:null;}});
    const outcome=await guard.runNew(async()=>{await tools.verify();return task(engine);});
    tradingTrace.record('bracket-result',{bracketStatus:outcome.status,bracketCode:outcome.code});
    if(scope.current){if(quiet&&!outcome.message)return;if(outcome.status==='done')setResult(outcome.message);else problem(outcome.message);}
@@ -415,6 +416,20 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   },TIDY_WAIT_MS);
   return()=>clearTimeout(timer);
  },[tidyKey,canManage,staleSnapshot,tidyTurn]);
+ // The same for markets that are not on screen: a line can fill there while
+ // another market is being traded. This market being closed does not matter.
+ const otherTidied=useRef(new Map()),otherJob=otherTidy?.find(m=>{const last=otherTidied.current.get(m.contractId);return last?.key!==m.key||last.tries<3;})??null;
+ const canTidyOther=connected&&!!deviceAuth?.has()&&!session.current?.recoveryOnly&&!busy&&!settling&&!blocked&&!ticket&&!staleSnapshot;
+ useEffect(()=>{
+  if(!otherJob||!canTidyOther)return;
+  const timer=setTimeout(()=>{
+   if(running.current)return;
+   const last=otherTidied.current.get(otherJob.contractId),note=tries=>otherTidied.current.set(otherJob.contractId,{key:otherJob.key,tries});
+   note(last?.key===otherJob.key?last.tries+1:1);
+   void runBracket(async engine=>{const r=await engine.tidy();if(r.status==='done')note(3);return r;},true,true,otherJob).then(()=>setTimeout(()=>{if(scope.current)setTidyTurn(n=>n+1);},3000));
+  },TIDY_WAIT_MS);
+  return()=>clearTimeout(timer);
+ },[otherJob?.key,canTidyOther,tidyTurn]);
  const bracketSeen=()=>position?{side:position.direction,size:position.quantity}:null;
  function bracketEnter(direction,amount){
   const stopTicks=ticksFromField(bracketStop),targetTicks=ticksFromField(bracketTarget);
@@ -683,7 +698,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   <div className="space-y-1 text-xs"><button type="button" className={button+(closeAllArmed?' border-accent text-accent':'')} disabled={!deviceAuth||!secure||closingAll} onClick={()=>void closeEverything()}>{closingAll?'Closing everything…':closeAllArmed?'Tap again to close all':'Close all (Practice)'}</button>{closeAllArmed&&<p className="text-warning">Closes every position and cancels every order in {accountLabel}, in all markets.</p>}{closeAllResult&&<p role="status" className={closeAllResult.status==='flat'?'text-text-secondary':'text-warning'}>{closeAllResult.message}{closeAllResult.status==='flat'&&blocked?' RR still has an unresolved order: use the recovery buttons below to unlock trading.':''}</p>}</div>
   {(developerTools||independentActive)&&<PracticeIndependentOrdersPanel enabled={canManage&&ticketPrefsReady&&workspaceVisible&&instrument==='MGC'&&!compactMode&&!position&&!orders.length&&!closingAll} blockedReason={instrument!=='MGC'?'Select Micro Gold (MGC).':position||orders.length?'The account must be flat with no working orders. Use Close all first.':compactMode?'Turn off compact position brackets.':!marketReady?'Not available: '+readiness.reason+'.':!canManage?'Trading controls are not ready yet.':''} active={independentActive} result={independentResult} onRun={options=>void runIndependent(options)} onStop={()=>scenarioRun.current?.stop()}/>}
   {(developerTools||scenarioActive)&&<PracticeAutomatedScenarioPanel blockedReason={tradingTrace.isRecording()?'Stop the trace recording first. The test records its own trace; export it from Trading Diagnostics afterwards.':position||orders.length?'The account must be flat with no working orders. Close everything in TopstepX and wait for RR to update.':compactMode?'Turn off compact position brackets.':bracketMode?'Turn off Dynamic OCO · Position Brackets.':!marketReady?'Not available: '+readiness.reason+'.':!canManage?'Trading controls are not ready yet.':''} accountLabel={accountLabel} contractId={contractId} enabled={canManage&&ticketPrefsReady&&workspaceVisible&&!compactMode&&!bracketMode&&!position&&!orders.length&&!tradingTrace.isRecording()} nativeReady={instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed} nativeEnabled={nativeEnabled} active={scenarioActive} result={scenarioResult} source={scenarioSource} onSourceChange={setScenarioSource} sourceReady={ticketPrefsReady} onRun={runScenario} onStop={()=>scenarioRun.current?.stop()} onContinue={()=>scenarioRun.current?.resume?.()}/>}
-  {instrument==='MGC'&&!compactMode&&<PracticeBracketTradingPanel enabled={bracketMode} toggleDisabled={!ticketPrefsReady||busy||settling||blocked||!!position||orders.length>0} onToggle={toggleBracketMode} stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} position={position} split={splitLines} busy={bracketBusy}/>}
+  {!compactMode&&<PracticeBracketTradingPanel enabled={bracketMode} toggleDisabled={!ticketPrefsReady||busy||settling||blocked||!!position||orders.length>0} onToggle={toggleBracketMode} stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} position={position} split={splitLines} busy={bracketBusy}/>}
   {!bracketMode&&<fieldset disabled={!ticketPrefsReady||busy||settling||blocked||!!ticket} className="rounded border border-border p-2 text-xs space-y-2">
    {compactAvailable&&(developerTools||compactMode)&&<label className="flex items-start gap-2"><input type="checkbox" disabled={!!position||orders.length>0} checked={compactMode} onChange={e=>{setNativeEntryConfirmed(false);onCompactMode?.(e.target.checked);}}/> Compact position brackets · Practice experiment (MGC)</label>}
    {compactMode?<><p className="text-warning">Real 10,000-tick TP/SL orders are placed for each unit; they can execute. Chart hides only verified distant legs. Orders remain in account details; reload reveals them. No automatic order movement.</p><label className="flex items-start gap-2"><input type="checkbox" checked={nativeEntryConfirmed} onChange={e=>setNativeEntryConfirmed(e.target.checked)}/>I verified Auto OCO mode and understand these are executable orders.</label></>:<label className="flex items-center gap-2"><input type="checkbox" checked={nativeEnabled} onChange={e=>toggleNativeEntry(e.target.checked)}/> Fixed native TP + SL (Practice)</label>}

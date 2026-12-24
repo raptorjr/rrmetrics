@@ -32,9 +32,13 @@ const PREVIEW_MS=15000;
 const id=v=>Number.isSafeInteger(v)&&v>0;
 const contract=v=>typeof v==='string'&&/^CON\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z0-9]+\.[A-Z]\d{1,4}$/.test(v);
 // App-side quantity ceiling, NOT an account entitlement or provider risk calculation.
-// Only the standard 10:1 micros in the supported live catalogue receive the
-// higher ceiling. Unknown delivery roots and special-weight products do not.
-const practiceQuantityCeiling=contractId=>/^CON\.F\.US\.(MNQ|MGC|MES)\.[A-Z]\d{1,4}$/.test(contractId??'')?150:15;
+// Standard micros count 10:1 and Micro Silver 5:1 against a 15-lot account.
+// Unknown delivery roots and other special-weight products (MBT, MET) do not.
+const practiceQuantityCeiling=contractId=>{
+ const root=/^CON\.F\.US\.([A-Z0-9]+)\.[A-Z]\d{1,4}$/.exec(contractId??'')?.[1];
+ return STANDARD_MICROS.has(root)?150:root==='SIL'?75:15;
+};
+const STANDARD_MICROS=new Set(['MNQ','MGC','MES','M2K','MYM','M6A','M6B','M6E','MCL','MCLE','MNG','MHG']);
 const size=(v,contractId)=>id(v)&&v<=practiceQuantityCeiling(contractId);
 const fail=message=>{throw Error(message);};
 // Topstep documents the PRACTICE label, not an authoritative account-type

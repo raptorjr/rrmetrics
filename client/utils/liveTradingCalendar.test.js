@@ -81,3 +81,24 @@ test("New Year's Day 2027 is closed; New Year's Eve and normal weeks are unchang
 test('holidays never move daily candle boundaries',()=>{
  assert.equal(regularDailySession('MGC',at('2026-12-24T15:00:00Z')).end,at('2026-12-24T22:00:00Z')/1000);
 });
+
+test('all products Topstep permits have hours; grains and livestock their own',()=>{
+ for(const root of 'ES MES NQ MNQ RTY M2K NKD MBT MET 6A 6B 6C 6E 6J 6S E7 M6E M6A 6M 6N M6B HE LE CL QM MCL NG QG MNG RB HO PL ZC ZW ZS ZM ZL YM MYM ZT ZF ZN TN ZB UB GC SI HG MGC SIL MHG'.split(' '))
+  assert.equal(regularSession(root,at('2026-12-08T16:00:00Z'))?.tradingOpen,true,root);
+ // Corn, Chicago is UTC-6: pause 07:45-08:30, close 13:20, evening 19:00.
+ const open=(root,t)=>regularSession(root,at(t)).tradingOpen;
+ for(const [t,want] of [['13:44',true],['13:45',false],['14:29',false],['14:30',true],['19:19',true],['19:20',false],['23:30',false]])assert.equal(open('ZC','2026-12-08T'+t+':00Z'),want,t);
+ assert.equal(open('ZC','2026-12-09T01:00:00Z'),true);assert.equal(open('ZC','2026-12-12T01:30:00Z'),false);
+ assert.equal(open('ZC','2026-12-13T23:30:00Z'),false);assert.equal(open('ZC','2026-12-14T01:00:00Z'),true);
+ for(const [t,want] of [['14:29',false],['14:30',true],['19:04',true],['19:05',false]])assert.equal(open('LE','2026-12-08T'+t+':00Z'),want,t);
+ const T=(root,t)=>regularSessionTiming(root,at(t)).tradingNextAt;
+ assert.equal(T('ZC','2026-12-08T13:00:00Z'),at('2026-12-08T13:45:00Z'));assert.equal(T('ZC','2026-12-08T14:00:00Z'),at('2026-12-08T14:30:00Z'));
+ assert.equal(T('ZC','2026-12-09T02:00:00Z'),at('2026-12-09T13:45:00Z'));
+ assert.equal(T('ZC','2026-12-11T20:00:00Z'),at('2026-12-14T01:00:00Z'));assert.equal(T('LE','2026-12-11T20:00:00Z'),at('2026-12-14T14:30:00Z'));
+});
+test('Christmas applies to grains and livestock inside their own hours',()=>{
+ assert.equal(regularSession('ZC',at('2026-12-24T17:00:00Z')).tradingOpen,true);
+ assert.equal(regularSession('ZC',at('2026-12-24T18:00:00Z')).tradingOpen,false);
+ assert.equal(regularSessionTiming('ZC',at('2026-12-24T18:05:00Z')).tradingNextAt,at('2026-12-28T01:00:00Z'));
+ assert.equal(regularSessionTiming('LE',at('2026-12-25T18:05:00Z')).tradingNextAt,at('2026-12-28T14:30:00Z'));
+});

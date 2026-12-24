@@ -22,6 +22,17 @@ function bracketSides({side,size,averagePrice,tickSize,rows}){
 const splitOpen=sides=>!!sides&&kinds.some(kind=>sides[kind].inner.length>0);
 // Separate orders fill the whole position or more: the engine must tidy up.
 const needsTidy=sides=>!!sides&&kinds.some(kind=>sides[kind].inner.length>0&&sides[kind].held>=sides[kind].size);
+// Markets not on screen whose split lines may no longer fit. The mirror has no
+// order tags, so this only says where to look; the engine touches nothing but
+// RR's own split orders.
+function otherMarketsToTidy(books,markets,activeKey){
+ return Object.values(books??{}).flatMap(book=>{
+  const tickSize=markets.find(m=>m.key===book.contractId)?.contract?.tickSize;
+  if(book.contractId===activeKey||!positive(tickSize)||book.positions.length>1)return [];
+  const look=book.positions.length?needsTidy(bracketBook(book,tickSize).bracketSides):book.orders.some(o=>['limit','stop'].includes(o.type)&&o.meta?.parentOrderId==null);
+  return look?[{contractId:book.contractId,tickSize,key:JSON.stringify([book.contractId,book.positions.map(p=>[p.side,p.quantity]),book.orders.map(o=>[o.id,o.quantity,o.price])])}]:[];
+ });
+}
 const exitOf=(p,o)=>o.meta?.parentOrderId==null&&o.side!==p.side&&['limit','stop'].includes(o.type);
 // "No SL" when nothing has a stop, "SL 2 of 6" when only some contracts have.
 function stopNote(stop){return !stop.none?null:stop.none===stop.size?'No SL':'SL '+(stop.size-stop.none)+' of '+stop.size;}
@@ -86,4 +97,4 @@ function pendingBracketBook(book,pending){
  const orders=linesToOrders(book,book.bracketTick,pending.lines.map((l,i)=>({...l,id:'rr-bracket-pending:'+i}))).map(o=>({...o,draggable:false,quantitySplitDraggable:false}));
  return {...book,orders:[...book.orders.filter(o=>!ids.has(o.id)),...orders],bracketMissing:[],bracketNote:stops||!book.bracketNote.startsWith('No SL')?book.bracketNote.replace(/^No SL( · )?/,''):book.bracketNote};
 }
-module.exports={bracketSides,splitOpen,needsTidy,bracketBook,bracketGesture,bracketPending,bracketPendingOver,pendingBracketBook};
+module.exports={otherMarketsToTidy,bracketSides,splitOpen,needsTidy,bracketBook,bracketGesture,bracketPending,bracketPendingOver,pendingBracketBook};

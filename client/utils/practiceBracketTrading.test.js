@@ -1,12 +1,13 @@
 // Dynamic OCO step 1 against an offline fake of TopstepX Position Brackets.
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {createBracketTrading,bracketView,hiddenDistance,bracketDraftKind,ticksFromField,validBracketEntryPreference,FAR_TICKS}=require('./practiceBracketTrading');
-const {bracketBook,bracketGesture,bracketPending,pendingBracketBook,bracketPendingOver}=require('./practiceBracketDisplay');
+const {createBracketTrading,bracketView,hiddenDistance,bracketDraftKind,ticksFromField,validBracketEntryPreference,FAR_TICKS,farTicks}=require('./practiceBracketTrading');
+const {otherMarketsToTidy,bracketBook,bracketGesture,bracketPending,pendingBracketBook,bracketPendingOver}=require('./practiceBracketDisplay');
 const accountId=77,contractId='CON.F.US.MGC.G27',tick=.1;
 const r=v=>Number((Math.round(v/tick)*tick).toPrecision(14));
-function topstep({risk=500,bracket=true,target=true,lag=0,answer={},fill=true,readFails=0,others=[]}={}){
- let next=100,mark=3642.4,position=null,orders=[...others],at=0,history=[];const sent=[];
+function topstep({tick=.1,price=3642.4,contractId='CON.F.US.MGC.G27',risk=500,bracket=true,target=true,lag=0,answer={},fill=true,readFails=0,others=[]}={}){
+ const r=v=>Number((Math.round(v/tick)*tick).toPrecision(14));
+ let next=100,mark=price,position=null,orders=[...others],at=0,history=[];const sent=[];
  const sign=()=>position.type===1?1:-1;
  const sync=opened=>{
   if(!position){orders=orders.filter(o=>o.customTag||o.foreign);return;}
@@ -47,7 +48,7 @@ function topstep({risk=500,bracket=true,target=true,lag=0,answer={},fill=true,re
  const check=()=>{for(const type of [1,4])assert.ok(orders.filter(o=>o.type===type&&/^rrp-in-/.test(o.customTag??'')).reduce((n,o)=>n+o.size,0)<=(position?.size??0),'too many separate orders');};
  const fillOrder=o=>{orders=orders.filter(x=>x.id!==o.id);trade(o.side,o.size);};
  const engine=createBracketTrading({io,contractId,tickSize:tick,mark:()=>mark,delay:async ms=>{at+=ms;},clock:()=>at});
- return {engine,sent,io,answer,view:()=>bracketView(snap(),contractId),setMark:m=>{mark=m;},routes:()=>sent.map(s=>s[0]),seen:()=>{const p=bracketView(snap(),contractId).position;return p&&{side:p.side,size:p.size};},trade,fillOrder,orders:()=>orders,rough:list=>{orders=list(orders);}};
+ return {engine,sent,io,answer,view:()=>bracketView(snap(),contractId),setMark:m=>{mark=m;},routes:()=>sent.map(s=>s[0]),seen:()=>{const p=bracketView(snap(),contractId).position;return p&&{side:p.side,size:p.size};},trade,fillOrder,size:()=>position?.size??0,orders:()=>orders,rough:list=>{orders=list(orders);}};
 }
 const ticks=(t,kind)=>{const v=t.view(),p=v[kind].stopPrice??v[kind].limitPrice;return Math.round((p-v.position.averagePrice)/tick);};
 
@@ -320,4 +321,40 @@ test('a close by drag shows its whole result until TopstepX has all of it',()=>{
 test('the outer SL of 2 past an SL of 1 and the market closes 2 and keeps the 1',async()=>{
  const t=topstep();await ok(t.engine.enter({direction:'long',quantity:3,seen:null,stopTicks:100,targetTicks:150}));await ok(move(t,'stop',-100,-60,1));
  await ok(move(t,'stop',-100,5));assert.equal(t.view().position.size,1);assert.deepEqual(lines(t,'stop'),[[-60,1]]);assert.equal(t.view().inner.length,0);
+});
+// Symbol, tick size and a realistic price, from a large tick count to a small one.
+const MARKETS=[['EP',.25,6900],['ENQ',.25,25500],['MYM',1,48000],['M2K',.1,2500],['CLE',.01,58.4],['NGE',.001,3.9],['EU6',.00005,1.1765],['JY6',.0000005,.0064],['TYA',.015625,112.5],['ZCE',.25,446.25],['ZLE',.01,49.2],['HE',.025,84.5],['MBT',5,88000],['GMET',.5,2950],['SIL',.005,68.1]];
+test('every kind of market: entry, no SL or TP, set, split, merge, reduce and close',async()=>{
+ for(const [root,tick,price] of MARKETS)for(const direction of ['long','short']){
+  const contractId='CON.F.US.'+root+'.H27',t=topstep({tick,price,contractId,risk:40}),name=root+' '+direction;
+  const view=()=>bracketView({orders:t.orders(),positions:[{id:5,contractId,type:direction==='long'?1:2,size:t.size(),averagePrice:price}]},contractId);
+  await ok(t.engine.enter({direction,quantity:4,seen:null}));
+  const far=farTicks(price,tick);assert.ok(far<=FAR_TICKS,name);
+  for(const v of [view().stop.stopPrice,view().target.limitPrice]){assert.ok(v>0,name);assert.ok(hiddenDistance(v,price,tick),name);}
+  const s=direction==='long'?1:-1,at=n=>Number((Math.round((price+n*s*tick)/tick)*tick).toPrecision(14));
+  await ok(t.engine.setLine({kind:'stop',price:at(-30)}));assert.equal(view().stop.stopPrice,at(-30),name);assert.ok(!hiddenDistance(at(-30),price,tick));
+  await ok(t.engine.setLine({kind:'target',price:at(50)}));
+  await ok(t.engine.setLine({kind:'stop',orderId:view().stop.id,quantity:1,shown:4,price:at(-15)}));
+  const inner=view().inner;assert.deepEqual(inner.map(o=>[o.stopPrice,o.size]),[[at(-15),1]],name);
+  await ok(t.engine.setLine({kind:'stop',orderId:inner[0].id,price:at(-30)}));assert.equal(view().inner.length,0,name);
+  await ok(t.engine.reduce({quantity:1,seen:{side:direction,size:4}}));assert.equal(t.size(),3,name);
+  await ok(t.engine.setLine({kind:'stop',price:at(5)}));assert.equal(t.orders().length,0,name);
+ }
+});
+test('an SL or TP so far away that it would count as none is refused, not hidden',async()=>{
+ const t=topstep({tick:.25,price:446.25,contractId:'CON.F.US.ZCE.H27'});
+ const o=await t.engine.enter({direction:'long',quantity:1,seen:null,stopTicks:600});
+ assert.equal(o.status,'blocked');assert.match(o.message,/too far for this market: at most \d+ ticks/);assert.equal(t.sent.length,0);
+ await ok(t.engine.enter({direction:'long',quantity:1,seen:null,stopTicks:100}));const n=t.sent.length;
+ assert.match((await t.engine.setLine({kind:'stop',price:200})).message,/too far from the entry/);assert.equal(t.sent.length,n);
+});
+test('markets not on screen are looked at when split lines may be left or cover too much',()=>{
+ const markets=[['A',.25],['B',.01],['C',.1]].map(([key,tickSize])=>({key,contract:{tickSize}}));
+ const o=(id,type,price,quantity,meta={})=>({id,side:'sell',type,price,quantity,meta:{providerStatus:1,parentOrderId:null,...meta}});
+ const flat=(contractId,orders=[])=>({contractId,positions:[],orders}),open=(contractId,quantity,orders)=>({contractId,positions:[{id:'p',side:'buy',entryPrice:100,quantity}],orders});
+ const look=books=>otherMarketsToTidy(books,markets,'A').map(m=>[m.contractId,m.tickSize]);
+ assert.deepEqual(look({a:flat('A',[o('x','limit',101,1)]),b:flat('B',[o('y','stop',99,1)]),c:flat('C'),d:flat('unknown',[o('z','stop',99,1)])}),[['B',.01]]);
+ const natives=n=>[o('S','stop',98,n),o('T','limit',103,n)];
+ assert.deepEqual(look({b:open('B',3,[...natives(3),o('s','stop',99,1)])}),[]);
+ assert.deepEqual(look({b:open('B',2,[...natives(2),o('s','stop',99,1),o('t','stop',99.5,1)])}),[['B',.01]]);
 });

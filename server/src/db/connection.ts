@@ -6,6 +6,7 @@ import {migrateGenericCsvProvider} from './GenericCsvProviderMigration';
 import {migrateGenericCsvSourceName} from './GenericCsvSourceNameMigration';
 import {migrateGenericCsvMarketRates} from './GenericCsvMarketRatesMigration';
 import {migrateGenericCsvFixedValues} from './GenericCsvFixedValuesMigration';
+import {migrateProjectXSymbols} from './ProjectXSymbolMigration';
 import {migrateCsvFolderMonitoring} from './CsvFolderModeMigration';
 
 /** The better-sqlite3 database handle type used across the db layer. */
@@ -105,6 +106,8 @@ export function getDb(): Db {
         ON tradezella_imported_trades(user_id);
     `))();
   }
+
+  migrateProjectXSymbols(db);
 
   instance = db;
   return db;

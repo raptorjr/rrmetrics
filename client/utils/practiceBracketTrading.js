@@ -11,8 +11,13 @@ const {practiceQuantityCeiling}=require('./projectxPracticeExecution');
 const {kinds,sideLines,wantedLines,movedLines,ordersFor,innerChanges}=require('./practiceBracketSplit');
 // "No SL" / "No TP" is the native order moved far away, never cancelled: once
 // cancelled it cannot be recreated through the API. TopstepX accepted 20,000
-// ticks for both on MGC (ORDER-11 test 8), the largest distance tried.
-const FAR_TICKS=20000,HIDDEN_TICKS=10000,MAX_TICKS=3000;
+// ticks for both on MGC (ORDER-11 test 8), the largest distance tried. That was
+// 55 % of the price. In a market with few ticks in its price (oil, grains) the
+// same distance would be below zero, so there 55 % of the price is the limit.
+const FAR_TICKS=20000,FAR_SHARE=.55,MAX_TICKS=3000;
+const farTicks=(averagePrice,tickSize)=>Math.max(1,Math.min(FAR_TICKS,Math.floor(averagePrice/tickSize*FAR_SHARE)));
+// Half of that distance or more from the average price counts as "none".
+const hiddenTicks=(averagePrice,tickSize)=>farTicks(averagePrice,tickSize)/2;
 const TAG=/^rrp-[a-zA-Z0-9-]{1,80}$/;
 // Split lines carry their own tag, so they are recognised after a reload, on
 // another device and never confused with an entry order.
@@ -44,7 +49,7 @@ function bracketView(book,contractId){
 }
 // Display rule shared by chart and ticket: a full-size native order this far
 // from the average price is RR's "none". Works after a reload, without memory.
-function hiddenDistance(price,averagePrice,tickSize){return positive(price)&&positive(averagePrice)&&positive(tickSize)&&Math.abs(price-averagePrice)/tickSize>=HIDDEN_TICKS;}
+function hiddenDistance(price,averagePrice,tickSize){return positive(price)&&positive(averagePrice)&&positive(tickSize)&&Math.abs(price-averagePrice)/tickSize>=hiddenTicks(averagePrice,tickSize);}
 // What a Buy or Sell press means for the current position. No flips: more than
 // the open quantity closes the position and the rest is never sent.
 function bracketDraftKind({position,maxQuantity,entryReady},draft){
@@ -96,7 +101,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
  // Wanted distance from the average price; null means far away.
  function levelFor(view,kind,ticks){
   const p=view.position,dir=(p.side==='long'?1:-1)*(kind==='stop'?-1:1);
-  return Math.max(tickSize,p.averagePrice+dir*(ticks??FAR_TICKS)*tickSize);
+  return Math.max(tickSize,p.averagePrice+dir*(ticks??farTicks(p.averagePrice,tickSize))*tickSize);
  }
  // A level on the wrong side of the market would fill or be refused.
  function crossed(view,kind,level,m){const up=(view.position.side==='long')===(kind==='target');return up?level<=m:level>=m;}
@@ -192,6 +197,8 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   if(before.stray.length){const r=await clearStray(before);if(r.status!=='done')return r;}
   // Separate exits cannot follow a changed size; other entries can still fill.
   if(before.others.length)return outcome('blocked','Other working orders exist in this market. Cancel them first. Nothing was sent.');
+  // So far away it would count as "none": the trader must not think it is set.
+  if(!before.position){const m=mark(),most=positive(m)?Math.floor(hiddenTicks(m,tickSize)*.9):MAX_TICKS;for(const [kind,ticks] of [['stop',stopTicks],['target',targetTicks]])if(ticks>most)return outcome('blocked','That '+labelOf[kind]+' is too far for this market: at most '+most+' ticks. Nothing was sent.');}
   const expected=sizeOf(before)+quantity;
   if(expected>ceiling)return outcome('blocked','More than RR\'s limit of '+ceiling+' contracts. Nothing was sent.');
   const tag=makeTag();if(!TAG.test(tag))return outcome('blocked','Order identity unavailable. Nothing was sent.');
@@ -267,6 +274,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   // Changing the native order with no lines inside it needs no split rules.
   const move=all?{want:new Map([[level,view.position.size]]),adding:true}:movedLines(lines,{id:from,quantity,to:level});
   if(!move||shown!==undefined&&(lines.lines.find(l=>l.id===from)?.quantity??lines.none)!==shown)return outcome('changed','That line changed just before this action. Nothing was sent.');
+  if(level!==null&&hiddenDistance(at(level*tickSize),view.position.averagePrice,tickSize))return outcome('blocked','That is too far from the entry price for an '+labelOf[kind]+'. Nothing was sent.');
   if(level!==null){
    const m=mark();if(!positive(m))return outcome('blocked','No fresh market price. Nothing was sent.');
    // Owner decision: dragging a line past the market means get out now, at
@@ -283,4 +291,4 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
  }
  return Object.freeze({enter,reduce,setLine,tidy});
 }
-module.exports={FAR_TICKS,HIDDEN_TICKS,MAX_TICKS,validBracketEntryPreference,ticksFromField,bracketView,hiddenDistance,bracketDraftKind,createBracketTrading};
+module.exports={FAR_TICKS,MAX_TICKS,farTicks,validBracketEntryPreference,ticksFromField,bracketView,hiddenDistance,bracketDraftKind,createBracketTrading};

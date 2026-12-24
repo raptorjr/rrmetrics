@@ -1,3 +1,4 @@
+const {marketSymbol}=require('./marketSymbols');
 // Exact provider tick metadata wins. The fallback catalogue describes only
 // known instrument roots; never infer precision from an unfamiliar ticker.
 const ticks=Object.freeze({NQ:.25,MNQ:.25,ES:.25,MES:.25,GC:.1,MGC:.1});
@@ -12,7 +13,7 @@ function marketRoot(symbol){
  const s=symbol.trim().toUpperCase();
  if(Object.hasOwn(ticks,s))return s;
  const contract=/^CON\.[^.]+\.[^.]+\.([A-Z0-9]+)\.[FGHJKMNQUVXZ]\d{1,4}$/.exec(s);
- if(contract)return contract[1];
+ if(contract)return marketSymbol(contract[1]);
  const root=/^(?:DEMO |RR-DEMO:)?([A-Z0-9]+?)(?:[FGHJKMNQUVXZ]\d{1,4}|::.*| \[.*\]| · [FGHJKMNQUVXZ]\d{1,4}|1!)$/.exec(s)?.[1];
  return root??(s.startsWith('DEMO ')?s.slice(5):s.startsWith('RR-DEMO:')?s.slice(8):null);
 }

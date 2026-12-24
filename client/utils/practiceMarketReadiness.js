@@ -16,7 +16,9 @@ function livePriceReadiness(series,contractId,now=Date.now()){
 }
 function practiceMarketReadiness(accountReady,series,instrument,contractId,now=Date.now()){
  if(!accountReady)return unavailable('Waiting for synchronized account data','market-account');
- const schedule=regularSession(instrument,now);
+ // A product Topstep added later is not in RR's list: its general hours apply,
+ // a fresh price is still needed and TopstepX itself refuses when closed.
+ const schedule=instrument?regularSession(instrument,now)??regularSession('ES',now):null;
  if(!schedule)return unavailable('Trading schedule unavailable','market-schedule');
  if(!schedule.tradingOpen||schedule.label)return unavailable(schedule.label||'Trading closed','market-closed');
  return livePriceReadiness(series,contractId,now);

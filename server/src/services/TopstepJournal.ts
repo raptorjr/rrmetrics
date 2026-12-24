@@ -1,3 +1,4 @@
+import {projectXSymbol} from './ProjectXSymbols';
 import {createHash} from 'node:crypto';
 import type {Db} from '../db/connection';
 import {validRecord, cleanCosts} from './CsvTestJournal';
@@ -90,10 +91,11 @@ function evidence(db:Db,t:Target){
  });
 }
 
-// MGCH5 and CON.F.US.MGC.H25 identify the same delivery near a 2025 fill.
+// MGCH5 and CON.F.US.MGC.H25 identify the same delivery near a 2025 fill, and
+// so do ESH5 and CON.F.US.EP.H25.
 // Resolve a short year relative to the execution, never by root alone.
 function delivery(code:string,time:number){
- const normalized=code.replace(/^CON\.F\.US\.([A-Z0-9]+)\./,'$1');
+ const normalized=code.replace(/^CON\.F\.US\.([A-Z0-9]+)\./,(_,root:string)=>projectXSymbol(root));
  const match=/^([A-Z0-9]+[FGHJKMNQUVXZ])(\d{1,2}|\d{4})$/.exec(normalized);
  if(!match)throw Error('Use the full dated Topstep contract in the export. Cannot map '+code+'.');
  const year=new Date(time).getUTCFullYear(), modulus=10**match[2].length;
