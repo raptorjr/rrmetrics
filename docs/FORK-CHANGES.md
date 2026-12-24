@@ -1092,7 +1092,11 @@ cd rrmetrics
 - Supports aggregated matching in both directions only when the matching RR position or group is unique. If multiple individual trades, aggregate candidates, or partial-position groups satisfy the rules, affected rows are held for review rather than linked arbitrarily.
 - Supports one TradeZella row matching multiple RR trades only when entry/exit boundaries, signed net quantity, gross/net P&L, fees and commissions reconcile uniquely.
 - Reversal episodes whose signed net direction conflicts with the TradeZella side remain in review; matching absolute quantities alone is not sufficient evidence.
-- Uncertain matches are held and not imported as new trades. The detailed per-trade review table used during importer validation has been removed from the user interface; the preview and import summary expose counts only.
+- Uncertain matches are held until the owner chooses to link, add or skip each one. Undecided trades are not imported and can be decided by importing the same file again.
+- TradeZella is a one-time move into RR, not a recurring CSV provider (owner decision 2026-12-24). It keeps its own importer in Settings and gets no Tools → CSV import row, folder monitoring or file history.
+- Times are read with AM/PM, UTC offsets and common zone abbreviations. When the file names no zone, or an ambiguous one such as CST or IST, the owner chooses it once; RR no longer assumes CET. Rows imported under the earlier CET reading are still recognised, and their saved times are not changed.
+- Unreadable rows are listed with their reason, losses in parentheses are read, and missing Fee or Commission values are announced before import.
+- Preview and import share one matching pass, refreshed when the selected accounts or the matched RR account change.
 
 ## Deployment notes
 
