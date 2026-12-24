@@ -1,4 +1,5 @@
 import type {Db} from './connection';
+import {learnProjectXSymbol} from '../services/ProjectXSymbols';
 // Only exact futures delivery IDs matching a known provider ID grammar.
 // Preserve the full market prefix; identical roots on different exchanges
 // are distinct. Never infer expiry day or active state from the suffix.
@@ -29,6 +30,7 @@ export function observeProjectXContracts(db:Db,owner:string,connectionId:string,
   for(const o of observations){
    const market=projectXMarketKey(o.id);
    if(!market||typeof o.name!=='string'||!o.name.trim()||o.name.length>80||typeof o.activeContract!=='boolean'){ignored++;continue;}
+   learnProjectXSymbol(o.id,o.name);
    recorded+=write.run(connectionId,o.id,market,o.name,typeof o.symbolId==='string'&&o.symbolId.length<=128?o.symbolId:null,positive(o.tickSize)?o.tickSize:null,positive(o.tickValue)?o.tickValue:null,o.activeContract?1:0,at,at,source).changes;
   }
   return {recorded,ignored};

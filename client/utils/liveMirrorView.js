@@ -31,7 +31,8 @@ function mirrorView(snapshot,selected=''){
 }
 module.exports={mergeMirrorSnapshot,mirrorView};
 
-const rootMarket=id=>typeof id==='string'?(/^CON\.[^.]+\.[^.]+\.([A-Z0-9]+)\.[A-Z]\d{1,4}$/.exec(id)?.[1]??null):null;
+const {marketSymbol}=require('./marketSymbols');
+const rootMarket=id=>typeof id==='string'?(marketSymbol(/^CON\.[^.]+\.[^.]+\.([A-Z0-9]+)\.[A-Z]\d{1,4}$/.exec(id)?.[1])??null):null;
 const orderTypeName=v=>({1:'Limit',2:'Market',3:'Stop limit',4:'Stop',5:'Trailing stop',6:'Join bid',7:'Join ask'}[v]??('Type '+v));
 const {formatMarketPrice:formatPrice,marketDecimals}=require('./marketPriceFormat');
 function mirrorMarkets(view){

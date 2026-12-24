@@ -1,3 +1,4 @@
+const {friendlyContract}=require('../../utils/liveTradeHistory');
 const React=require('react');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 const typeName=type=>({1:'Limit',2:'Market',3:'Stop limit',4:'Stop',5:'Trailing stop',6:'Join bid',7:'Join ask'}[type]??('Type '+type));
@@ -25,10 +26,10 @@ function LiveAccountOverview({state,select,refresh,demo,simulate,toggleStream,un
   {snapshot&&<details open={mirror||undefined} className="text-text-secondary"><summary className="cursor-pointer">Account details · snapshot received {formatDateTimeEST(snapshot.receivedAt)}</summary>
    <div className="grid gap-3 pt-2 lg:grid-cols-2">
     <div><h3 className="font-semibold text-text-primary mb-1">Open positions</h3>
-     {!snapshot.positions.length?<p>No open positions.</p>:<div className="overflow-auto"><table className="w-full text-left whitespace-nowrap"><thead><tr><th>Contract</th><th>Side</th><th>Qty</th><th>Average</th></tr></thead><tbody>{snapshot.positions.map(p=><tr key={p.id} className="border-t border-border"><td className="pr-2 py-1">{p.contractId}</td><td>{p.side}</td><td>{p.size}</td><td>{format(p.averagePrice)}</td></tr>)}</tbody></table></div>}
+     {!snapshot.positions.length?<p>No open positions.</p>:<div className="overflow-auto"><table className="w-full text-left whitespace-nowrap"><thead><tr><th>Contract</th><th>Side</th><th>Qty</th><th>Average</th></tr></thead><tbody>{snapshot.positions.map(p=><tr key={p.id} className="border-t border-border"><td className="pr-2 py-1" title={p.contractId}>{friendlyContract(p.contractId)}</td><td>{p.side}</td><td>{p.size}</td><td>{format(p.averagePrice)}</td></tr>)}</tbody></table></div>}
     </div>
     <div><h3 className="font-semibold text-text-primary mb-1">Working orders</h3>
-     {!snapshot.orders.length?<p>No working orders.</p>:<div className="overflow-auto"><table className="w-full text-left whitespace-nowrap"><thead><tr><th>Contract</th><th>Side / type</th><th>Qty</th><th>Price</th></tr></thead><tbody>{snapshot.orders.map(o=><tr key={o.id} className="border-t border-border"><td className="pr-2 py-1">{o.contractId}</td><td>{o.side} / {typeName(o.type)}</td><td>{o.size}</td><td>{[o.limitPrice!=null?'L '+format(o.limitPrice):'',o.stopPrice!=null?'S '+format(o.stopPrice):'',o.trailPrice!=null?'Trail distance '+format(o.trailPrice):''].filter(Boolean).join(' · ')||'—'}</td></tr>)}</tbody></table></div>}
+     {!snapshot.orders.length?<p>No working orders.</p>:<div className="overflow-auto"><table className="w-full text-left whitespace-nowrap"><thead><tr><th>Contract</th><th>Side / type</th><th>Qty</th><th>Price</th></tr></thead><tbody>{snapshot.orders.map(o=><tr key={o.id} className="border-t border-border"><td className="pr-2 py-1" title={o.contractId}>{friendlyContract(o.contractId)}</td><td>{o.side} / {typeName(o.type)}</td><td>{o.size}</td><td>{[o.limitPrice!=null?'L '+format(o.limitPrice):'',o.stopPrice!=null?'S '+format(o.stopPrice):'',o.trailPrice!=null?'Trail distance '+format(o.trailPrice):''].filter(Boolean).join(' · ')||'—'}</td></tr>)}</tbody></table></div>}
     </div>
    </div>
   </details>}

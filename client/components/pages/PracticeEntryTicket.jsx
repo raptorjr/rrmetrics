@@ -1,3 +1,4 @@
+const {friendlyContract}=require('../../utils/liveTradeHistory');
 const tradingTrace=require('../../utils/tradingDiagnostics');
 const {createAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
 const {parsePracticeTest,createAutomatedSuite,readOnlyFlatRecovery}=require('../../utils/practiceAutomatedSuite');
@@ -388,7 +389,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   if(!allowed||running.current||settlingRef.current||guard.blocked()){if(!quiet)tradingTrace.record('bracket-result',{bracketStatus:'not-started'});return;}
   running.current=true;setBusy(true);setBracketBusy(true);if(!quiet){setError('');setResult('');onBracketNotice?.(null);}
   // Problems are shown on the chart too: that is where the finger is.
-  const problem=text=>{const message=text&&other?other.contractId.split('.').slice(-2).join(' ')+': '+text:text;setError(message);if(message)onBracketNotice?.({text:message});};
+  const problem=text=>{const message=text&&other?friendlyContract(other.contractId)+': '+text:text;setError(message);if(message)onBracketNotice?.({text:message});};
   try{
    const tools=directTools(),engine=createBracketTrading({io:tools.io,contractId:other?.contractId??contractId,tickSize:other?.tickSize??spec.tickSize,
     mark:()=>{if(other)return null;const s=scope.current;return s&&s.contractId===contractId&&practiceMarketReadiness(true,s.series,s.instrument,contractId).ready?s.series.price:null;}});

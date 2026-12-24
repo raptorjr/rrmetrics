@@ -1,4 +1,5 @@
 // Genuine provider candles. Lazy symbol loading, bounded cache and polling.
+const {learnMarketSymbol}=require('./marketSymbols');
 const {LIVE_INTERVALS}=require('./liveMarketCatalogue');
 const {chartRequestDetails,safeChartServerTiming}=require('./liveChartLoadDiagnostics');
 const {selectLiveStartupMarket}=require('./liveWorkspaceLayout');
@@ -36,6 +37,7 @@ function providerChartMarkets(contracts,continuousHistory=null){
  for(const m of (Array.isArray(continuousHistory)?continuousHistory:[continuousHistory])){
   if(m&&typeof m.contractId==='string'&&Number.isSafeInteger(m.version)&&m.version>0){if(byContract.has(m.contractId))throw Error('Invalid continuous map catalogue.');byContract.set(m.contractId,m);}
  }
+ for(const c of contracts)learnMarketSymbol(c.id,c.name);
  return contracts.map(c=>{const continuousHistory=byContract.get(c.id),native=nativeIntradayCapability(continuousHistory?.nativeIntraday);return ({key:c.id,instrument:c.name.replace(/[FGHJKMNQUVXZ]\d{1,4}$/,''),sourceSymbol:c.name,displaySymbol:names.get(c.name)>1?c.name+' ['+c.id+']':c.name,label:c.description||c.name,baseTimeframe:'1m',availableTimeframes:LIVE_INTERVALS,contract:c,...(continuousHistory?.contractId===c.id&&c.activeContract===true&&Number.isSafeInteger(continuousHistory.version)&&continuousHistory.version>0?{continuousHistory:{version:continuousHistory.version,firstTradingDate:continuousHistory.firstTradingDate,endTradingDateExclusive:continuousHistory.endTradingDateExclusive,...(native?{nativeIntraday:native}:{})}}:{})});});
 }
 function mergeRestBars(previous,incoming,initial=false){

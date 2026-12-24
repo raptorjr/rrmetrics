@@ -1,10 +1,11 @@
 // Present the server's canonical reconstruction without changing journal data.
+const {marketSymbol}=require('./marketSymbols');
 const {marketDecimals}=require('./marketPriceFormat');
 function friendlyContract(id,markets=[]){
  const name=markets.find(m=>m.key===id)?.displaySymbol;
  if(name)return name;
  const m=/^CON\.[^.]+\.[^.]+\.([A-Z0-9]+)\.([FGHJKMNQUVXZ]\d{1,4})$/i.exec(id??'');
- return m?m[1]+m[2]:id??'—';
+ return m?marketSymbol(m[1].toUpperCase())+m[2]:id??'—';
 }
 function liveHistoryRows(history,markets=[]){
  const legs=history?.trades??[],byId=new Map(legs.map(t=>[t.id,t]));

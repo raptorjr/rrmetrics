@@ -1,3 +1,4 @@
+const {familySymbol}=require('../../utils/marketSymbols');
 const React=require('react');
 const {archiveDiscoveryLabel,archiveCollectionLabel,archiveSearchPercent,archiveDate}=require('../../utils/liveArchiveProgress');
 function Progress({label,value,description}){
@@ -13,7 +14,7 @@ function HistoricalDataProgress({progress,error,busy,onToggle,onPreview}){
  <p>Selected markets are collected on the server, even when the browser is closed. An authorized provider session is required.</p>
  {!markets.length&&<p>No markets enrolled yet. Open a market chart to start collection.</p>}
  {markets.map(m=><div key={m.marketKey} className="rounded-md border border-border px-2.5 py-2 space-y-2">
- <div className="flex justify-between items-baseline gap-2"><strong className="text-sm text-text-primary">{m.marketKey.split('.').at(-1)}</strong><span>{m.name||m.contractId}</span></div>
+ <div className="flex justify-between items-baseline gap-2"><strong className="text-sm text-text-primary">{familySymbol(m.marketKey)}</strong><span>{m.name||m.contractId}</span></div>
  <Progress label="Contract discovery" value={m.discovery.stage==='complete'?100:m.discovery.stage==='queued'?null:Math.round(100*m.discovery.checked/m.discovery.total)} description={archiveDiscoveryLabel(m.discovery,progress.collectionEnabled)}/>
  <Progress label="Minute history" value={m.minute.done?null:archiveSearchPercent(m.minute)} description={m.minute.done?'Search finished':Math.floor(m.minute.searchedMs/86400000)+' days searched'}/>
  <Progress label="Hourly history" value={m.hourly.stage==='searching'?archiveSearchPercent(m.hourly):null} description={m.hourly.stage==='complete'?'Search finished':m.hourly.stage==='not-available'?'No search planned':m.hourly.stage==='searching'?archiveSearchPercent(m.hourly)+'% searched':m.discovery.stage==='complete'?'Queued':'After discovery'}/>
