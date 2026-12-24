@@ -6,6 +6,7 @@ const PracticeIndependentOrdersPanel=require('./PracticeIndependentOrdersPanel')
 const PracticeBracketTradingPanel=require('./PracticeBracketTradingPanel');
 const {createBracketTrading,bracketDraftKind,ticksFromField}=require('../../utils/practiceBracketTrading');
 const {bracketSides:sidesOf,splitOpen,needsTidy}=require('../../utils/practiceBracketDisplay');
+const TIDY_WAIT_MS=1200;
 // First Practice scope for Dynamic OCO on Position Brackets.
 const BRACKET_MAX=20;
 const {createPracticeDirectIo,createPracticeCloseAll}=require('../../utils/practiceCloseAll');
@@ -405,8 +406,14 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  useEffect(()=>{
   if(!tidyKey||!canManage||staleSnapshot||running.current)return;
   const last=tidied.current;if(last.key===tidyKey&&last.tries>=3)return;
-  tidied.current={key:tidyKey,tries:last.key===tidyKey?last.tries+1:1};
-  void runBracket(async engine=>{const r=await engine.tidy();if(r.status==='done')tidied.current={key:tidyKey,tries:3};return r;},canManage,true).then(()=>setTimeout(()=>{if(scope.current)setTidyTurn(n=>n+1);},3000));
+  // RR's own change is often still arriving here. Only a state that lasts is
+  // looked at; a new one starts the wait again.
+  const timer=setTimeout(()=>{
+   if(running.current)return;
+   tidied.current={key:tidyKey,tries:last.key===tidyKey?last.tries+1:1};
+   void runBracket(async engine=>{const r=await engine.tidy();if(r.status==='done')tidied.current={key:tidyKey,tries:3};return r;},canManage,true).then(()=>setTimeout(()=>{if(scope.current)setTidyTurn(n=>n+1);},3000));
+  },TIDY_WAIT_MS);
+  return()=>clearTimeout(timer);
  },[tidyKey,canManage,staleSnapshot,tidyTurn]);
  const bracketSeen=()=>position?{side:position.direction,size:position.quantity}:null;
  function bracketEnter(direction,amount){

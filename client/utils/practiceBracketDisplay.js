@@ -1,7 +1,7 @@
 // Chart side of Dynamic OCO on Position Brackets. Presentation only: it shows
 // TopstepX's orders as SL and TP lines and reads gestures. The order engine
 // reads TopstepX itself before sending anything.
-const {kinds,sideLines,movedLines,outward}=require('./practiceBracketSplit');
+const {kinds,sideLines,movedLines,wantedLines,outward}=require('./practiceBracketSplit');
 const {hiddenDistance}=require('./practiceBracketTrading');
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
 const TYPE={stop:'stop',target:'limit'};
@@ -65,14 +65,20 @@ function bracketPending(book,gesture,mark){
  const to=gesture.ticks===null?null:toTicks(gesture.price,book.bracketTick),moved=movedLines(view,{id:gesture.orderId,quantity:gesture.quantity,to});
  if(!moved)return null;
  const want=new Map(moved.want),dir=outward(view.side,view.kind);
- // Past the market: those contracts leave at market, so their line goes.
+ // Past the market: those contracts leave at market. The position gets smaller,
+ // so the other side loses its farthest lines too, as the engine will do.
  const exit=to!==null&&!moved.adding&&positive(mark)&&dir*(to*book.bracketTick-mark)<=0;
  if(exit){const n=want.get(to)-moved.quantity;if(n>0)want.set(to,n);else want.delete(to);}
- const lines=[...linesOf(book.bracketSides).filter(l=>l.kind!==gesture.kind),...[...want].map(([ticks,quantity])=>({kind:gesture.kind,ticks,quantity}))];
- return {bracket:true,contractId:book.contractId,size:view.size,lines,key:lineKey(lines)};
+ const target=exit?view.size-moved.quantity:view.size;
+ const lines=target<1?[]:kinds.flatMap(kind=>[...(kind===gesture.kind?want:wantedLines(book.bracketSides[kind],target))].map(([ticks,quantity])=>({kind,ticks,quantity})));
+ return {bracket:true,contractId:book.contractId,size:view.size,target,lines,key:lineKey(lines)};
 }
+// Until the book shows the whole result. A half-finished change, a position
+// already smaller but a line not yet moved, is not shown: it looked like lines
+// jumping around. Any other size means something else happened.
 function bracketPendingOver(book,pending){
- return !book?.bracketSides||book.bracketSides.stop.size!==pending.size||lineKey(linesOf(book.bracketSides))===pending.key;
+ const size=book?.bracketSides?.stop.size;
+ return size===undefined||size!==pending.size&&size!==pending.target||size===pending.target&&lineKey(linesOf(book.bracketSides))===pending.key;
 }
 function pendingBracketBook(book,pending){
  if(book?.contractId!==pending?.contractId||bracketPendingOver(book,pending))return book;

@@ -13,7 +13,7 @@ const WORDS={
  cause:new Set(['stop-not-triggered','trigger-book-unexpected','trigger-distance-mismatch','trigger-watch-unclassified','verify-not-acknowledged','verify-no-result','verify-locked','verify-outcome-mismatch','verify-scope','verify-step-mismatch','bracket-cancel-unverified','read-unclassified','invalid-page','scope-or-duplicate','invalid-position','invalid-order','invalid-row','account-or-book','contract-or-age','http','scope-not-ready','timeout','network','cancelled','invalid-json','provider-rejected','native-query-validation','child-evidence-unavailable','incomplete-open-book','account-unavailable','reservation','execution-locked','unknown','bracket-book-shape','bracket-parent-shape','bracket-child-missing','bracket-child-price-invalid','bracket-order-scope','bracket-child-link','bracket-parent-mismatch','bracket-distance-mismatch','bracket-book-valid']),
  transport:new Set(['websocket','sse']),
  bracketStatus:new Set(['done','refused','changed','unclear','blocked','partial','no-bracket','closed','not-started','failed']),
- bracketCode:new Set(['wrong-side','add','move','split','remove']),
+ bracketCode:new Set(['wrong-side','ignored','add','move','split','remove']),
  bracketLine:new Set(['stop','target']),
  localAction:new Set(['reserve','release','status']),
  stage:new Set(['order-evidence','account-snapshot','terminal-confirmation','validation','release','reservation-or-read','mutation-lock','verification-lock','native-preview-core','socket-upgrade','socket-subscribe','socket-first-frame','socket-established','socket-fallback']),
