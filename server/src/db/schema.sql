@@ -935,6 +935,16 @@ CREATE TABLE IF NOT EXISTS csv_generic_accounts (
 );
 CREATE INDEX IF NOT EXISTS idx_csv_generic_accounts_user ON csv_generic_accounts(user_id,id);
 
+-- The owner's answer when a CSV account and another account hold the same
+-- trades: 'separate' adds them, 'skip' leaves them to the other account.
+CREATE TABLE IF NOT EXISTS csv_generic_overlap_choices (
+ user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ account_id TEXT NOT NULL REFERENCES csv_generic_accounts(id) ON DELETE CASCADE,
+ other_account_key TEXT NOT NULL,
+ choice TEXT NOT NULL CHECK (choice IN ('separate','skip')),
+ PRIMARY KEY(account_id,other_account_key)
+);
+
 CREATE TABLE IF NOT EXISTS csv_provider_settings (
  user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
  provider TEXT NOT NULL,

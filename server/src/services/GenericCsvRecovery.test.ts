@@ -5,7 +5,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import {importGenericFile,listGenericAccounts,saveReportTimeZone,saveGenericMarketRates,changeGenericAccountRevision,getGenericAccount} from './GenericCsvImport';
 import {setGenericFolderMode,startGenericBrowserWatch,ingestGenericBrowserFiles} from './GenericCsvFolderMonitor';
-import {changeGenericBatch,changeGenericAccount,listGenericBatches} from './GenericCsvBatchHistory';
+import {changeGenericOverlap,changeGenericBatch,changeGenericAccount,listGenericBatches} from './GenericCsvBatchHistory';
 import {changeGenericFormat,listGenericFormats} from './GenericCsvFormats';
 import {saveGenericAvailability,saveCsvProvider,listCsvProviders} from './CsvImportAvailability';
 import {updateTrade,deleteTrade} from '../db/trades';
@@ -295,4 +295,80 @@ test('NinjaTrader exports import with their own costs, renumbered overlaps and e
  const later=export_([line(1,30,'MES DEC26'),line(2,30,'MES DEC26'),line(3,40,'MES DEC26'),line(4,50,'MES DEC26')],'later.csv');
  assert.equal(ingestGenericBrowserFiles(db,'owner',{...watchBody,files:[later]}).imported,true);
  assert.equal(trades(db).length,4);
+}));
+// The same executions as rows 'one' and 'two', from another source.
+const other=(db:any,tradeId:string,over:any={})=>{
+ const t={user_id:'owner',ticker:'MGC',enter_time:'2026-12-01T10:00:00.400+00:00',exit_time:'2026-12-01T11:00:00+00:00',enter_price:10,exit_price:11,quantity:1,manual_pl:7,account:'Broker',...over};
+ db.prepare(`INSERT INTO trades(id,${Object.keys(t).join(',')}) VALUES(?,${Object.keys(t).map(()=>'?').join(',')})`).run(tradeId,...Object.values(t));
+};
+const own=(db:any)=>trades(db).filter((t:any)=>t.id.startsWith('gcsv:'));
+const KEY='manual::Broker';
+test('trades that are already in another account need one answer, which later files, folders and restores follow',()=>withDb(db=>{
+ other(db,'b1');other(db,'b2',{ticker:'MGCZ6',enter_time:'2026-12-02T10:00:00.000Z',exit_time:'2026-12-02T11:00:00.000Z'});
+ const body=first([row(),row({id:'two',day:'02'}),row({id:'three',day:'03'})]),preview=plan(db,body);
+ assert.deepEqual([preview.newTrades,preview.overlaps],[3,[{key:KEY,name:'Broker',trades:2,choice:null}]],'a contract month and sub-second times do not hide a copy');
+ for(const overlapChoices of [undefined,{},{[KEY]:'maybe'},{'manual::Else':'skip'}])assert.throws(()=>save(db,{...body,overlapChoices}),/also in Broker/);
+ assert.equal(own(db).length,0);
+ assert.equal(save(db,{...body,overlapChoices:{[KEY]:'skip'}}).skippedTrades,2);
+ assert.deepEqual(own(db).map((t:any)=>t.enter_time.slice(8,10)),['03']);
+ // Exported again with one more shared and one new trade.
+ other(db,'b4',{enter_time:'2026-12-04T10:00:00Z',exit_time:'2026-12-04T11:00:00Z'});
+ const more=next([row(),row({id:'two',day:'02'}),row({id:'three',day:'03'}),row({id:'four',day:'04'}),row({id:'five',day:'05'})],{file:file([row(),row({id:'four',day:'04'}),row({id:'five',day:'05'})],'more.csv')});
+ assert.deepEqual([plan(db,more).newTrades,plan(db,more).skippedTrades,plan(db,more).overlaps[0].choice],[2,1,'skip']);
+ const watchBody={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+ setGenericFolderMode(db,'owner',{...watchBody,mode:'browser'});startGenericBrowserWatch(db,'owner',watchBody);
+ assert.equal(ingestGenericBrowserFiles(db,'owner',{...watchBody,files:[more.file]}).imported,true);
+ assert.deepEqual(own(db).map((t:any)=>t.enter_time.slice(8,10)),['03','05']);
+ history(db,'fixture.csv','exclude');
+ assert.deepEqual(own(db).map((t:any)=>t.enter_time.slice(8,10)),['05']);
+ assert.equal(history(db,'fixture.csv','restore').restoredTrades,1);
+ assert.deepEqual(own(db).map((t:any)=>t.enter_time.slice(8,10)),['03','05']);
+ assert.equal(trades(db).filter((t:any)=>t.id.startsWith('b')).length,3,'the other account is never changed');
+}));
+test('copied trades are added after one confirmation and an unanswered folder file waits for review',()=>withDb(db=>{
+ save(db,first([row()]));
+ other(db,'b2',{enter_time:'2026-12-02T10:00:00Z',exit_time:'2026-12-02T11:00:00Z'});
+ const watchBody={profile:'owner',sourceAccount:id,browserOwner:'a'.repeat(32)};
+ setGenericFolderMode(db,'owner',{...watchBody,mode:'browser'});startGenericBrowserWatch(db,'owner',watchBody);
+ const second=next([row({id:'two',day:'02'})],{file:file([row({id:'two',day:'02'})],'second.csv')});
+ assert.equal(ingestGenericBrowserFiles(db,'owner',{...watchBody,files:[second.file]}).imported,false);
+ assert.match(db.prepare('SELECT message FROM csv_folder_pending_files').pluck().get(),/1 trade is also in Broker/);
+ save(db,{...second,overlapChoices:{[KEY]:'separate'}});
+ other(db,'b3',{enter_time:'2026-12-03T10:00:00Z',exit_time:'2026-12-03T11:00:00Z'});
+ assert.equal(ingestGenericBrowserFiles(db,'owner',{...watchBody,files:[file([row({id:'three',day:'03'})],'third.csv')]}).imported,true);
+ assert.equal(own(db).length,3);
+}));
+test('equal fills are compared by number and other prices, sizes, directions or owners are not copies',()=>withDb(db=>{
+ db.prepare("INSERT INTO profiles(id,email,password_hash) VALUES('other','other@fixture.invalid','fixture')").run();
+ other(db,'b1');
+ other(db,'x1',{enter_price:10.1,account:'X'});other(db,'x2',{quantity:2,account:'X'});other(db,'x3',{quantity:-1,account:'X'});other(db,'x4',{ticker:'GC',account:'X'});
+ other(db,'x5',{enter_time:'2026-12-01T10:00:02Z',account:'X'});other(db,'x6',{user_id:'other',account:'X'});
+ const preview=plan(db,first([row(),row({id:'twin'})]));
+ assert.deepEqual(preview.overlaps.map(o=>[o.name,o.trades]),[['Broker',1]]);
+}));
+test('copies that appear later can be removed or added back from the account settings',()=>withDb(db=>{
+ save(db,first([row(),row({id:'two',day:'02'}),row({id:'three',day:'03'})]));
+ assert.deepEqual(changeGenericOverlap(db,'owner',id).overlaps,[]);
+ other(db,'b1');other(db,'b2',{enter_time:'2026-12-02T10:00:00Z',exit_time:'2026-12-02T11:00:00Z'});
+ db.prepare('INSERT INTO trade_tags(trade_id,tag_id) VALUES(?,?)').run(own(db)[1].id,'tag');
+ const [shown]=changeGenericOverlap(db,'owner',id).overlaps;
+ assert.deepEqual(shown,{key:KEY,name:'Broker',choice:null,present:2,missing:0});
+ const change=(choice:string,present:number,missing:number)=>changeGenericOverlap(db,'owner',id,{profile:'owner',key:KEY,choice,present,missing}) as any;
+ assert.throws(()=>change('skip',1,0),/changed/);
+ const removed=change('skip',2,0);
+ assert.deepEqual([removed.changed,removed.kept,own(db).length],[1,1,2],'a tagged copy is kept');
+ assert.equal(plan(db,next([row({id:'four',day:'04'})])).newTrades,1,'the account still verifies');
+ const added=change('separate',1,1);
+ assert.deepEqual([added.changed,own(db).length],[1,3]);
+ manage(db,'rename');
+ assert.equal(trades(db).filter((t:any)=>t.id.startsWith('b')).length,2);
+}));
+test('two CSV accounts that hold separate trades know it from either side',()=>withDb(db=>{
+ const secondId='20000000-0000-4000-8000-000000000002',copy={profile:'owner',accountId:secondId};
+ save(db,first([row()]));
+ const format=getGenericAccount(db,'owner',id).account.format;
+ save(db,{profile:'owner',newAccount:{id:secondId,name:'Copy',currency:'USD'},format:{id:format.id,version:format.version},file:file([row()]),overlapChoices:{['generic-csv::'+id]:'separate'}});
+ save(db,{...copy,file:file([row({id:'two',day:'02'})],'copy.csv')});
+ const back=plan(db,next([row({id:'two',day:'02'})]));
+ assert.deepEqual(back.overlaps.map(o=>[o.name,o.choice]),[['Copy','separate']]);
 }));
