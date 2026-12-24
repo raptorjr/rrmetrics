@@ -23,6 +23,8 @@ const iconPaths={
  trash:<><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></>,
  plus:<path d="M12 5v14M5 12h14"/>,
  close:<path d="m6 6 12 12M18 6 6 18"/>,
+ expand:<path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>,
+ collapse:<path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/>,
  chevron:<path d="m7 10 5 5 5-5"/>,
  generic:<><path d="m4 16 12-12 4 4L8 20l-5 1zM13 7l4 4"/></>
 };
@@ -44,7 +46,7 @@ function useHoldAction(onTap,onHold){
   onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();stop();onHold();}}
  };
 }
-function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicators,onOpenMarket,onOpenNotifications,notificationsEnabled=false,showDailyChange=false,dailyChange=null}){
+function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicators,onOpenMarket,onOpenNotifications,notificationsEnabled=false,showDailyChange=false,dailyChange=null,fullScreen=false,onToggleFullScreen}){
  const [prefs,setPrefs]=useState(()=>{try{return readMobileChartPreferences(localStorage.getItem(KEY));}catch{return readMobileChartPreferences();}});
  const [dialog,setDialog]=useState(null),[active,setActive]=useState(null),[changing,setChanging]=useState(false),[error,setError]=useState('');
  const busy=useRef(false),[toolSearch,setToolSearch]=useState(''),[indicatorError,setIndicatorError]=useState('');
@@ -114,6 +116,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
    <button type="button" aria-label="Choose drawing tool" title="Choose drawing tool" className="rr-mobile-tool-picker" disabled={!widget} onClick={()=>setDialog('tools')}><ToolIcon name="chevron"/></button>
    <button type="button" aria-label="Indicators" title="Manage indicators" aria-haspopup="dialog" disabled={!widget||!widget.isFeatureOn('toolbar.indicators')} onClick={()=>{setIndicatorError('');setDialog('manageIndicators');}}><ToolIcon name="indicators"/></button>
    {onOpenNotifications?<button type="button" aria-label="Price notifications" title="Price notifications" aria-haspopup="dialog" disabled={!widget||!notificationsEnabled} onClick={onOpenNotifications}><ToolIcon name="bell"/></button>:<button type="button" aria-label="More chart options" title="More chart options" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}><ToolIcon name={expanded?'close':'more'}/></button>}
+   {onToggleFullScreen&&<button type="button" aria-label={fullScreen?'Exit full screen chart':'Full screen chart'} title={fullScreen?'Exit full screen chart':'Full screen chart'} data-rr-chart-full-toggle onClick={onToggleFullScreen}><ToolIcon name={fullScreen?'collapse':'expand'}/></button>}
   </div>
   {indicatorError&&<div role="alert" className="rr-mobile-chart-status">{indicatorError}</div>}
   {marketError&&<div role="alert" className="rr-mobile-chart-status">{marketError}</div>}

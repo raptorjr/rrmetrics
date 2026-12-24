@@ -171,7 +171,16 @@ ChartWidgetGrid.prototype.getWidgets=function(...args){
 
 
 const LiveMirrorWorkspace=require('../client/components/pages/LiveMirrorWorkspace');
-function MobilePersistenceFixture({mobile=true,shortRange=false}){
+const noAdvisory=()=>{};
+// One synthetic Practice account with a position, so the real ticket mounts.
+function practiceSnapshot(){
+ const now=Date.now();
+ return {accountReceivedAt:now,nextPollMs:10000,accounts:[{id:7,name:'PRAC-V2-FIXTURE',displayName:'Practice fixture',balance:50000,canTrade:true,practiceEligible:true}],
+  snapshots:[{accountId:7,orderCoverage:'complete',positions:[{id:70,contractId,side:'Long',size:2,averagePrice:3805}],orders:[]}],histories:[]};
+}
+function MobilePersistenceFixture({mobile=true,shortRange=false,practice=false}){
+ const [snapshot,setSnapshot]=React.useState(()=>practice?practiceSnapshot():null);
+ React.useEffect(()=>{if(!practice)return;const t=setInterval(()=>setSnapshot(practiceSnapshot()),5000);return()=>clearInterval(t);},[practice]);
  const sampleBar=(time,open)=>shortRange?{time,open:3800,high:3802.1,low:3800,close:3801,volume:10}:candle(time,open);
  const request=React.useCallback(async(action,body)=>{
   const receivedAt=Date.now(),end=Math.floor(receivedAt/60000)*60;
@@ -186,7 +195,7 @@ function MobilePersistenceFixture({mobile=true,shortRange=false}){
   }
   throw Error('Fixture does not support '+action);
  },[]);
- return <ConfirmationProvider><div data-mobile-persistence-fixture style={shortRange?{height:"100dvh",display:"flex",flexDirection:"column"}:undefined}><LiveMirrorWorkspace mobile={mobile} visible chartEnabled locked={false} connectionId="scanner-fixture" requestMarket={request} accountGroups={[]} selected="" selectedKey="" snapshot={null} left={<button>Connections fixture</button>} right={<button>Settings fixture</button>}/></div></ConfirmationProvider>;
+ return <ConfirmationProvider><div data-mobile-persistence-fixture style={shortRange?{height:"100dvh",display:"flex",flexDirection:"column"}:undefined}><LiveMirrorWorkspace mobile={mobile} visible chartEnabled locked={false} connectionId="scanner-fixture" requestMarket={request} accountGroups={[]} selected={practice?'7':''} selectedKey={practice?'scanner-fixture:7':''} snapshot={snapshot} onAdvisory={noAdvisory} left={<button>Connections fixture</button>} right={<button>Settings fixture</button>}/></div></ConfirmationProvider>;
 }
 
 function Fixture() {
@@ -219,6 +228,7 @@ const EconomicCalendarSettings=require('../client/components/settings/EconomicCa
 function CalendarFixture(){const [virtual,setVirtual]=React.useState(false);return <><button onClick={()=>setVirtual(v=>!v)}>Toggle virtual calendar</button><EconomicCalendarSettings/><CalendarView key={String(virtual)} trades={[]} dailyNotes={[]} tags={[]} readOnly={virtual} virtualPeriods={virtual?[]:null}/></>;}
 const calendarMode=new URLSearchParams(location.search).has('calendar');
 const atrMode=new URLSearchParams(location.search).get('atr');
-createRoot(document.getElementById('root')).render(calendarMode?<CalendarFixture/>:atrMode
+const fullMode=new URLSearchParams(location.search).get('full');
+createRoot(document.getElementById('root')).render(calendarMode?<CalendarFixture/>:fullMode?<MobilePersistenceFixture mobile={fullMode==='phone'} shortRange practice/>:atrMode
   ? <MobilePersistenceFixture mobile={atrMode==='phone'} shortRange />
   : <Fixture />);

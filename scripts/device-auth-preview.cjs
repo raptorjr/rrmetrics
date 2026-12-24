@@ -557,6 +557,34 @@ async function main() {
     await demo.getByRole('button',{name:'Manage SL/TP · MNQ DEMO',exact:true}).waitFor();
     const pos=demo.locator('[data-rr-mobile-section="positions"]');
     assert.match(await pos.innerText(),/Long × 1/);
+    // Full screen: same mounted chart and position, everything else hidden,
+    // in both orientations, and an exact return to the normal layout.
+    await compact.evaluate(el=>el.dataset.fullProbe='same-chart');
+    const chartShape=()=>demo.evaluate(root=>{
+      const box=s=>{const r=root.querySelector(s)?.getBoundingClientRect();return r?{top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}:null;};
+      return {root:box('.rr-mobile-scroll'),chart:box('.rr-mobile-chart'),canvas:box('[data-rr-compact-chart] canvas'),info:box('[data-rr-chart-info]')};
+    });
+    const normalShape=await chartShape(),enterFull=chartControls.getByRole('button',{name:'Full screen chart',exact:true}),exitFull=chartControls.getByRole('button',{name:'Exit full screen chart',exact:true});
+    await enterFull.click();
+    await exitFull.waitFor();
+    for(const [width,height] of [[393,852],[320,568],[852,393],[667,320]]){
+      await phone.setViewportSize({width,height});
+      await waitInPhone(()=>{const c=document.querySelector('[data-demo-trading] .rr-mobile-chart').getBoundingClientRect(),v=document.querySelector('[data-demo-trading] [data-rr-compact-chart] canvas').getBoundingClientRect();return Math.abs(c.width-innerWidth)<=1&&v.width>innerWidth*.7;});
+      const full=await chartShape();
+      assert.ok(full.chart.bottom<=height+1&&full.chart.height>=height*.8,JSON.stringify({width,height,full}));
+      assert.ok(full.info&&full.info.width>0&&full.info.right<=width&&full.info.bottom<=height+1,JSON.stringify({width,height,full}));
+      for(const hidden of ['.rr-mobile-ticket','.rr-mobile-history','.rr-mobile-header'])assert.equal(await demo.locator(hidden).isVisible(),false,hidden);
+      assert.equal(await exitFull.isVisible(),true);
+      assert.match(await demo.locator('[data-rr-chart-info]').innerText(),/Long 1/);
+      if(process.env.RR_FULL_SCREEN_SHOTS)await phone.screenshot({path:path.join(process.env.RR_FULL_SCREEN_SHOTS,'full-'+width+'x'+height+'.png')});
+    }
+    await phone.setViewportSize({width:393,height:852});
+    await exitFull.click();
+    await enterFull.waitFor();
+    await waitInPhone(h=>Math.abs(document.querySelector('[data-demo-trading] .rr-mobile-chart').getBoundingClientRect().height-h)<=1,normalShape.chart.height);
+    assert.equal(await compact.getAttribute('data-full-probe'),'same-chart');
+    assert.equal(await demo.locator('[data-rr-chart-info]').count(),0);
+    assert.match(await pos.innerText(),/Long × 1/);
     // Landscape must retain the mounted chart, timeframe, and position while
     // scrolling the independent right column. Test both common phone sizes.
     assert.equal(await demo.getByRole('navigation',{name:'Mobile trading navigation'}).count(),0);

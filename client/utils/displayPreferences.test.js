@@ -28,7 +28,7 @@ test('profile date/time formatting applies without browser storage; chart honors
 test('native live chart features do not restore replay, unsupported data or execution',()=>{
  const {workspaceChartFeatures}=require('./workspaceChartFeatures');
  const live=workspaceChartFeatures(true),masked=workspaceChartFeatures(false,true);
- for(const key of ['fullscreen','statusBar.range','statusBar.clock','goToDate']){assert.equal(live[key],true);assert.equal(masked[key],false);}
- for(const key of ['replay','toolbar.replay','statusBar.rangeTimeframe','statusBar.connection','depthLadder'])assert.equal(live[key],false);
+ for(const key of ['statusBar.range','statusBar.clock','goToDate']){assert.equal(live[key],true);assert.equal(masked[key],false);}
+ for(const key of ['fullscreen','toolbar.fullscreen','replay','toolbar.replay','statusBar.rangeTimeframe','statusBar.connection','depthLadder'])assert.equal(live[key],false);
  assert.equal(masked.dataWindow,false);assert.equal(live.dataWindow,undefined);
 });

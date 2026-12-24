@@ -1,3 +1,4 @@
+const {hiddenTicketMessage}=require('../../utils/chartFullScreen');
 const {friendlyContract}=require('../../utils/liveTradeHistory');
 const tradingTrace=require('../../utils/tradingDiagnostics');
 const {createAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
@@ -61,7 +62,7 @@ function lockedActionUnavailable(session,controller,running,settling){
  return 'This device has no unresolved order record to verify. If another device shows this lock, use it there.';
 }
 
-function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,onBracketMode,otherTidy,onBracketNotice,onQuantityPresets,refresh,accountAvailable,staleSnapshot}){
+function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,onBracketMode,otherTidy,onBracketNotice,onTicketMessage,onTicketState,onQuantityPresets,refresh,accountAvailable,staleSnapshot}){
  // Developer and test controls (Settings → Preferences). A running test or an
  // enabled experiment stays visible so it can always be stopped or turned off.
  const developerTools=useDeveloperTools();
@@ -144,6 +145,12 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  // engine still checks fresh provider Practice eligibility and exact book;
  // this exception cannot pass isReady or authorize a mutation.
  const readReady=identity=>{const s=scope.current;if(!s||!deviceAuth?.has()||s.accountId!==identity.accountId||s.contractId!==identity.contractId)return false;if(s.ready)return true;const record=guard.recovery()?.record;return guard.owns()&&(record?.coordinatedClose||record?.acknowledged===true&&(record.command?.nativeTargetExit===true||record.command?.nativeUnitEntry===true))&&validRecoveryRecord(record,identity.accountId,identity.contractId);};
+ // Everything below is invisible while the phone shows only the chart, so the
+ // workspace also gets the one message that matters.
+ const hiddenMessage=hiddenTicketMessage({blocked,busy,settling,settlingSlow,owned:guard.owns(),otherMarket:blocked&&!guard.owns()&&!canRecover,error,result,closeAll:closeAllResult,otherDevice:reservation?.busy===true&&!reservation.owned,trailWarning});
+ const messageText=hiddenMessage?.text??'',messageSticky=hiddenMessage?.sticky===true,ticketPaused=connected&&!marketReady&&!ownedTarget;
+ useEffect(()=>{onTicketMessage?.(messageText?{text:messageText,sticky:messageSticky}:null);return()=>onTicketMessage?.(null);},[messageText,messageSticky,onTicketMessage]);
+ useEffect(()=>{onTicketState?.({locked:blocked&&!settling&&!busy,paused:ticketPaused});return()=>onTicketState?.(null);},[blocked,busy,settling,ticketPaused,onTicketState]);
  function disconnect(){
   if(running.current||settlingRef.current||guard.owns())return;
   controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;fastEnabledRef.current=true;setFastEnabled(true);setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setTrailDraft(null);setBracketDraft(null);setTrailWarning('');setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;
