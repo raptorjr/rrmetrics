@@ -22,3 +22,10 @@ test('generic CSV uses stable UUID account keys even when names collide',()=>{
  assert.deepEqual(filterAccountDomain(trades,'trading',[]),trades);
  assert.equal(getTradeAccountKey({...one,_id:'invalid'}),'manual::Same');
 });
+
+test('moved TradeZella history belongs to the provider account it joined',()=>{
+ const moved={_id:'old',account:'My XFA',tradovateSource:'tradezella',movedAccountKey:'projectx::conn::7',provider:'projectx'};
+ const own={_id:'px',account:'My XFA',projectxSource:'projectx',projectxTradeId:'px:conn:px:7:x:1',provider:'projectx'};
+ assert.equal(getTradeAccountKey(moved),getTradeAccountKey(own));
+ assert.deepEqual(getTradeAccountEntries([moved,own]),[{key:'projectx::conn::7',name:'My XFA',provider:'projectx'}]);
+});

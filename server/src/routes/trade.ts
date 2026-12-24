@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as tradesDb from '../db/trades';
 import * as brokerDb from '../db/broker-connections';
+import { movedTradeTargets } from '../services/TradeZellaMove';
 import { requiresLogin } from '../middleware/auth';
 import { getDb } from '../db/connection';
 
@@ -26,6 +27,13 @@ trade.get('/api/getTrades', requiresLogin, async (c) => {
     const csvProviders = new Map((db.prepare("SELECT id, provider_key FROM csv_generic_accounts WHERE user_id = ? AND provider_key <> 'generic'").all(user.id) as Array<{ id: string; provider_key: string }>).map(row => [row.id, row.provider_key]));
     for (const item of trades as any[]) {
       item.provider = item.tradovateSource === 'csv-test' ? 'csv-test' : item.tradovateSource === 'tradezella' ? 'tradezella' : item.tradovateSource === 'generic-csv' ? (csvProviders.get(String(item._id).split(':')[1]) || null) : (providerByTradeId.get(item._id) || null);
+    }
+
+    // History moved from TradeZella is shown in the provider account it joined.
+    const moved = movedTradeTargets(db, user.id);
+    for (const item of trades as any[]) {
+      const target = moved.get(item._id);
+      if (target) Object.assign(item, { account: target.name, provider: target.provider, movedAccountKey: target.key, isEval: target.isEval ?? item.isEval });
     }
 
     // Build account → broker mapping from broker_connections
@@ -59,9 +67,7 @@ trade.get('/api/getTrades', requiresLogin, async (c) => {
 
       // TradeZella imports do not have a broker connection, so expose
       // their provider identity directly for the sidebar account selector.
-      const tradeZellaAccounts = db.prepare(`SELECT DISTINCT account FROM trades
-        WHERE user_id = ? AND tradovate_source = 'tradezella' AND account IS NOT NULL AND account != ''`).all(user.id) as any[];
-      for (const row of tradeZellaAccounts) accountBrokers[row.account] = 'tradezella';
+      for (const t of trades as any[]) if (t.provider === 'tradezella' && t.account) accountBrokers[t.account] = 'tradezella';
       for (const t of trades) if(t.csvTestAccountId&&t.account) accountBrokers[t.account]='csv-test';
 
       // Step 2: For unmatched trade accounts, match by shared prefix with

@@ -73,6 +73,7 @@ export function getDb(): Db {
 
   const tradezellaAccountColumns = new Set((db.prepare('PRAGMA table_info(tradezella_accounts)').all() as Array<{ name: string }>).map(column => column.name));
   if (!tradezellaAccountColumns.has('match_account')) db.exec('ALTER TABLE tradezella_accounts ADD COLUMN match_account TEXT');
+  if (!tradezellaAccountColumns.has('moved_to')) db.exec('ALTER TABLE tradezella_accounts ADD COLUMN moved_to TEXT');
 
   // TradeZella source rows can map to multiple RR partial-exit trades.
   // Rebuild older versions of this table whose UNIQUE key allowed only one trade_id.

@@ -54,7 +54,8 @@ const num = (value: unknown): number | null => {
   return negative && parsed != null ? -Math.abs(parsed) : parsed;
 };
 const BLANK = /^(?:|-|--|—|n\/a)$/i;
-const ticker = (value: unknown) => String(value || '').trim().toUpperCase().replace(/[FGHJKMNQUVXZ]\d{1,2}$/, '');
+/** Instrument without its contract month, so MESZ6 and MES are the same market. */
+export const contractRoot = (value: unknown) => String(value || '').trim().toUpperCase().replace(/[FGHJKMNQUVXZ]\d{1,2}$/, '');
 const near = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance;
 const epoch = (value: string) => new Date(value).getTime() / 1000;
 
@@ -147,7 +148,7 @@ export function readTradeZellaFile(rows: Array<Record<string, unknown>>, timeZon
       }
     };
     if (!sourceAccount) problems.push('Account Name is missing');
-    const symbol = ticker(row.Instrument || row.Symbol);
+    const symbol = contractRoot(row.Instrument || row.Symbol);
     if (!symbol) problems.push('Instrument is missing');
     const side = String(row.Side || '').toLowerCase().trim();
     if (!['long', 'short'].includes(side)) problems.push('Side is not long or short');

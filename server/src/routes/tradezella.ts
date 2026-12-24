@@ -9,6 +9,8 @@ import {
   TradeZellaInputError,
 } from '../services/TradeZellaJournal';
 
+import { listMoveTargets, moveTradeZella, previewMove, separateTradeZella, TradeZellaMoveError } from '../services/TradeZellaMove';
+
 type HonoEnv = { Bindings: Env; Variables: AuthContext };
 const tradezella = new Hono<HonoEnv>();
 
@@ -66,6 +68,20 @@ for (const [path, run] of [['preview', previewTradeZella], ['import', importTrad
       if (error instanceof TradeZellaInputError) return c.json({ error: error.message }, 400);
       console.error(`TradeZella ${path} error:`, error);
       return c.json({ error: `The TradeZella ${path} failed.` }, 500);
+    }
+  });
+}
+
+const moves = [['preview', previewMove], ['apply', moveTradeZella], ['separate', separateTradeZella]] as const;
+tradezella.get('/api/tradezella/move/targets', requiresLogin, c => c.json({ targets: listMoveTargets(c.get('db'), c.get('user').id) }));
+for (const [step, run] of moves) {
+  tradezella.post(`/api/tradezella/move/${step}`, requiresLogin, async (c) => {
+    try {
+      return c.json(run(c.get('db'), c.get('user').id, await c.req.json()));
+    } catch (error: any) {
+      if (error instanceof TradeZellaMoveError) return c.json({ error: error.message }, 400);
+      console.error(`TradeZella move ${step} error:`, error);
+      return c.json({ error: 'The account could not be moved. Nothing was changed.' }, 500);
     }
   });
 }

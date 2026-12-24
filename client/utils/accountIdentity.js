@@ -2,6 +2,8 @@ const NO_ACCOUNTS = '__rrmetrics_no_accounts__';
 
 const getTradeAccountKey = (trade, accountBrokers = {}) => {
   if (trade.domain === 'backtesting' && (trade.replayAccountId || trade.replaySessionId)) return 'replay::'+(trade.replayAccountId || trade.replaySessionId);
+  // TradeZella history that joined a provider account carries that account's key.
+  if(trade.movedAccountKey)return trade.movedAccountKey;
   const name = trade.account || 'Manual';
   if(trade.tradovateSource==='csv-test'&&trade.csvTestAccountId)return 'csv-test::'+trade.csvTestAccountId;
 
@@ -37,7 +39,8 @@ const getTradeAccountEntries = (trades = [], accountBrokers = {}) => {
     const key = getTradeAccountKey(trade, accountBrokers);
     if (!entries.has(key)) {
       let provider = 'manual';
-      if (key.startsWith('csv-test::')) provider = 'csv-test';
+      if (trade.movedAccountKey) provider = trade.provider || 'broker';
+      else if (key.startsWith('csv-test::')) provider = 'csv-test';
       else if (key.startsWith('topstep-csv::') || key.startsWith('projectx::')) provider = 'projectx';
       else if (key.startsWith('generic-csv::')) provider = trade.provider || 'generic-csv';
       else if (key.startsWith('tradezella::')) provider = 'tradezella';

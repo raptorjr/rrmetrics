@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS tradezella_accounts (
   currency_code       TEXT NOT NULL DEFAULT 'USD',
   is_eval             INTEGER NOT NULL DEFAULT 0,
   match_account       TEXT,
+  moved_to            TEXT, -- provider account this history joined, as an account selector key
   created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   UNIQUE(user_id, source_account_name)
 );
@@ -100,6 +101,11 @@ CREATE TABLE IF NOT EXISTS tradezella_cleared_trades (
 );
 CREATE INDEX IF NOT EXISTS idx_tradezella_cleared_trades_user_id
   ON tradezella_cleared_trades(user_id);
+
+-- Moved trades the owner confirmed are not the provider's similar trade.
+CREATE TABLE IF NOT EXISTS tradezella_kept_trades (
+  trade_id TEXT PRIMARY KEY REFERENCES trades(id) ON DELETE CASCADE
+);
 
 -- ─── durable account registry for connected broker accounts ────────────────
 -- Keeps account identities available in Settings even after their trade history

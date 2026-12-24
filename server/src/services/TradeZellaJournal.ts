@@ -1,6 +1,8 @@
 import type { Db } from '../db/connection';
 import { generateId } from '../utils/id';
+import { joinMovedTradeZella } from './TradeZellaMove';
 import {
+  contractRoot,
   matchTradeZellaRowsAcrossAccounts,
   readTradeZellaFile,
   summarizeTradeZellaAccounts,
@@ -68,10 +70,10 @@ function readDecisions(value: unknown): Map<number, TradeZellaDecision> {
 }
 
 function existingTrades(db: Db, userId: string): ExistingTrade[] {
-  return db.prepare(
+  return (db.prepare(
     `SELECT id, ticker, enter_time, exit_time, enter_price, exit_price, quantity, manual_pl, gross_pl, fees, commissions, account
      FROM trades WHERE user_id = ? AND tradovate_source != 'csv-test'`,
-  ).all(userId) as ExistingTrade[];
+  ).all(userId) as ExistingTrade[]).map(trade => ({ ...trade, ticker: contractRoot(trade.ticker) }));
 }
 
 const rowKey = (row: TradeZellaRow) => row.sourceAccount + '|' + row.sourceFingerprint;
@@ -255,6 +257,7 @@ export function importTradeZella(db: Db, userId: string, input: {
         }
       }
     }
+    joinMovedTradeZella(db, userId);
     return { ...counts, alreadyImported: recorded.size, unreadable: file.skipped.length, selectedAccounts: selected };
   })();
 }

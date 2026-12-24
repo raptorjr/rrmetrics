@@ -1,3 +1,4 @@
+import { joinMovedTradeZella } from '../services/TradeZellaMove';
 import type { Db } from './connection';
 import { generateId } from '../utils/id';
 
@@ -361,6 +362,7 @@ export async function bulkInsertTrades(
     }
   });
   run();
+  joinMovedTradeZella(db, userId);
 
   return { imported, skipped };
 }

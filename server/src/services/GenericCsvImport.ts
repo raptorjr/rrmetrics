@@ -1,3 +1,4 @@
+import {joinMovedTradeZella} from './TradeZellaMove';
 import {randomUUID} from 'node:crypto';
 import type {Db} from '../db/connection';
 import {normalizeGenericFile} from './GenericCsvSource';
@@ -351,6 +352,7 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
    if(row&&currentId)write.refreshNote(row,ledger.byId.get(currentId)!.t.notes,r.t.notes);
   }
   db.prepare("DELETE FROM csv_folder_pending_files WHERE user_id=? AND provider='generic' AND source_account_key=? AND content_sha256=?").run(user,id,source.contentSha256);
+  joinMovedTradeZella(db,user);
   return {...summary,saved:true,batchId};
  }).immediate();
 }
