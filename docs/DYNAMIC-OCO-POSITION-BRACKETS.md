@@ -109,9 +109,9 @@ Code: `client/utils/practiceBracketTrading.js` (trading), `PracticeBracketTradin
 - SL and TP buttons on the chart's position line, one for each side without a line. Drag the button to a price to add the line; tapping it does nothing. The X on a line removes it. The ticket has no buttons for this.
 - Dragging an existing line past the market closes the position at market. A line that is only being added is refused there instead, because its button starts at the entry price, often already past the market.
 - Selling more than the open quantity closes the position, and the button shows "Close n"; there are no flips.
-- An entry is refused while other working orders exist in the market.
+- An entry is refused while working orders RR does not know exist in the market. RR's own waiting entries are no obstacle.
 
-Limits: limit and stop entries use the older path and keep TopstepX's own Risk and Profit distances. If RR closes between the entry and the line moves, TopstepX's distances also stay. The JSON scenario runner is unavailable while the mode is on.
+Limits: limit and stop entries are described under "Waiting entries" below. If RR closes between the entry and the line moves, TopstepX's distances also stay. The JSON scenario runner is unavailable while the mode is on.
 
 ## Split and merge as built (2026-12-24)
 
@@ -145,3 +145,24 @@ RR's charts already list every contract TopstepX reports as active. What was lim
 - **Markets not on screen.** RR also tidies split lines there: it cancels its own leftovers after a close and trims lines that cover too much. This works on the same rules and needs RR open.
 
 Tested offline only: entry, none, set, split, merge, reduce and close in 15 products from E-mini S&P to yen and corn, long and short, and in a real browser for ES, CL, 6J and ZC. **Not yet known:** whether TopstepX accepts the "none" distance outside Micro Gold. If it refuses, the bracket stays at TopstepX's own distance and RR says so.
+
+## Waiting entries (2026-12-25, Practice)
+
+Limit and stop entries, in every market, with the SL and TP they are to get. Code: `practiceWaitingEntries.js` (plans and chart), `practiceBracketTrading.js` (`placeWaiting`, `moveWaiting`, `cancelWaiting`, `exitLine`, `settle`).
+
+TopstepX cannot hold our SL and TP before the fill: in Position Bracket mode an order carries no bracket of its own. So RR keeps a **plan** per order, stored on Babylon with the ticket preferences (`waitingEntries`, at most 40), saved before the order is sent. Babylon only stores it. Orders carry the tag `rrp-en-…` and are never taken for an SL or TP.
+
+Owner decisions, a trial to be judged in use:
+
+- **Before the fill** the order has SL and TP buttons to drag out, and its planned lines can be dragged or removed. A planned line exists only in RR; moving it sends nothing. "For buy" or "For sell" says which order it belongs to.
+- **Exact prices:** a dragged line stays at its price. Ticket values are measured from the actual fill, and follow the order when it is moved.
+- **At the fill** TopstepX adds its bracket and RR moves it to the plan, also for a partial fill. Later fills of the same order change nothing.
+- **Adding** to a position never moves its lines.
+- **Both directions may wait at once.** The first fill leaves the opposite order alone. Its label says what it would do: "Closes 2", "Closes 2, short 1". A switch "first fill cancels the opposite order" was considered and left out for now.
+- **When the position closes,** by SL, TP or the X, RR cancels the orders that were to add to it. Opposite orders stay and can open a trade. Close all removes everything.
+- **A new limit or stop against an open position** is one of its TP or SL lines, taken from TopstepX's own line. So a click never flips a position; only an opposite order placed before the fill can.
+- **RR closed at the fill:** TopstepX's own Risk and Profit distances apply until RR is open. `settle` then puts the lines right, or says that the price already passed a level. If several orders filled meanwhile, the plan of the first one counts. With leftover messages on, the monitor asks to open RR after about 15 seconds.
+
+`settle` runs when the account view no longer matches the plans. It decides from TopstepX's own answers, including what became of an order that is gone (`Order/searchById`), and does nothing while an answer is missing.
+
+Tested offline only, and in a real browser at phone size (`scripts/waiting-entries-preview.cjs`). **Not yet known at TopstepX:** whether a waiting order that fills gets both native orders (ORDER-11 showed the stop), partial fills, and how the bracket behaves when an opposite order turns the position around. Trailing entries are not part of this.

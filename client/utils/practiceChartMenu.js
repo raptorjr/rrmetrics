@@ -35,7 +35,7 @@ function protectiveMoveAllowed(state,order,price){
 function practiceChartDraftAllowed(state,draft){
  if(!state?.entryReady||!['long','short'].includes(draft.direction)||!['market','limit','stop_market'].includes(draft.type))return false;
  const {position,orders,price,spec,maxQuantity}=state;
- if(state.bracketMode===true&&(position||draft.type==='market'))return !!bracketDraftKind(state,draft);
+ if(state.bracketMode===true)return !!bracketDraftKind(state,draft);
  if(coordinatedNativeDraft(state,draft))return true;
  if(state.nativeEntry?.enabled===true)return !!nativeEntryAction(state,draft);
  if(validateReplayOrderDraft(position,draft.direction,draft.quantity,draft.type,draft.price,price,spec,maxQuantity).error)return false;

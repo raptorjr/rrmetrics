@@ -1,0 +1,53 @@
+// The real Live workspace and Practice ticket at phone size, with an offline
+// TopstepX in the page. See waiting-entries-preview.cjs.
+require('../client/styles/globals.css');
+const React=require('react'),{createRoot}=require('react-dom/client');
+const LiveMirrorWorkspace=require('../client/components/pages/LiveMirrorWorkspace');
+const {ConfirmationProvider}=require('../client/components/shared/AppModal');
+const {ChartWidgetGrid}=require('@tradecanvas/chart/widget');
+const widgetsOf=ChartWidgetGrid.prototype.getWidgets;
+ChartWidgetGrid.prototype.getWidgets=function(...a){window.chart=()=>widgetsOf.call(this)[0]?.getChart();return widgetsOf.apply(this,a);};
+const contractId='CON.F.US.MGC.G27',tick=.1,r=v=>Number((Math.round(v/tick)*tick).toPrecision(14));
+const now=()=>new Date().toISOString();
+const T=window.T={mark:3642.4,orders:[],position:null,ended:new Map(),next:100,sent:[],prefs:{live:{MGC:{bracketEntry:{enabled:true,stopTicks:40,targetTicks:null},quantity:2}}},misses:[]};
+const listeners=new Set();const changed=()=>{for(const f of listeners)f();};
+const sign=()=>T.position.type===1?1:-1;
+function trade(side,size,price){const n=(T.position?sign()*T.position.size:0)+(side===0?1:-1)*size,opened=!T.position||n!==0&&Math.sign(n)!==sign();
+ if(!n){T.position=null;T.orders=T.orders.filter(o=>o.customTag);return;}
+ if(opened){T.position=null;T.orders=T.orders.filter(o=>o.customTag);}
+ T.position={id:5,accountId:7,contractId,creationTimestamp:now(),type:n>0?1:2,size:Math.abs(n),averagePrice:T.position?.averagePrice??price};
+ if(opened)for(const type of [4,1]){const d=500/T.position.size*tick*(type===4?-1:1)*sign();T.orders.push(row({type,side:n>0?1:0,size:Math.abs(n),[type===4?'stopPrice':'limitPrice']:r(T.position.averagePrice+d)}));}
+ T.orders=T.orders.map(o=>o.customTag?o:{...o,size:T.position.size});}
+const row=o=>({id:T.next++,accountId:7,contractId,symbolId:'F.US.MGC',creationTimestamp:now(),updateTimestamp:now(),status:1,limitPrice:null,stopPrice:null,trailPrice:null,filledPrice:null,fillVolume:0,customTag:null,parentOrderId:null,linkedOrderId:null,...o});
+T.fill=i=>{const o=T.orders.filter(o=>/^rrp-en/.test(o.customTag??''))[i];T.orders=T.orders.filter(x=>x!==o);T.ended.set(o.id,{...o,status:2,fillVolume:o.size,updateTimestamp:now()});T.mark=o.limitPrice??o.stopPrice;trade(o.side,o.size,T.mark);changed();};
+T.stopOut=()=>{trade(T.position.type===1?1:0,T.position.size,T.mark);changed();};
+const api={'Auth/loginKey':()=>({token:'t'}),'Account/search':()=>({accounts:[{id:7,name:'PRAC-V2-1-1',balance:50000,canTrade:true,isVisible:true,simulated:true}]}),
+ 'Contract/searchById':()=>({contract:{id:contractId,name:'MGCG7',description:'Micro Gold',tickSize:.1,tickValue:1,activeContract:true,symbolId:'F.US.MGC'}}),
+ 'Order/v2/query':()=>({orders:T.orders,totalCount:T.orders.length}),'Order/searchOpen':()=>({orders:T.orders}),'Position/searchOpen':()=>({positions:T.position?[T.position]:[]}),
+ 'Order/searchById':b=>({order:T.ended.get(b.orderId)??T.orders.find(o=>o.id===b.orderId)}),'Trade/search':()=>({trades:[]}),
+ 'Order/place':b=>{if(b.type===2){trade(b.side,b.size,T.mark);return {orderId:T.next++};}const o=row({...b});T.orders.push(o);return {orderId:o.id};},
+ 'Order/modify':b=>{T.orders=T.orders.map(o=>o.id===b.orderId?{...o,...(b.size!=null?{size:b.size}:{}),...(b.stopPrice!=null?{stopPrice:b.stopPrice}:{}),...(b.limitPrice!=null?{limitPrice:b.limitPrice}:{}),updateTimestamp:now()}:o);return {};},
+ 'Order/cancel':b=>{const o=T.orders.find(o=>o.id===b.orderId);T.orders=T.orders.filter(x=>x!==o);if(o)T.ended.set(o.id,{...o,status:3});return {};},
+ 'Position/closeContract':()=>{if(T.position)trade(T.position.type===1?1:0,T.position.size,T.mark);return {};},'Position/partialCloseContract':b=>{trade(T.position.type===1?1:0,b.size,T.mark);return {};}};
+window.fetch=async(url,init={})=>{const u=new URL(url,location.href),body=init.body?JSON.parse(init.body):null,json=(v,s=200)=>new Response(JSON.stringify(v),{status:s,headers:{'Content-Type':'application/json'}});
+ const route=Object.keys(api).find(k=>u.pathname.endsWith('/'+k));
+ if(route&&u.origin!==location.origin){await new Promise(f=>setTimeout(f,60));const v=api[route](body);if(/place|modify|cancel|close/i.test(route)){T.sent.push([route,body]);setTimeout(changed,80);}return json(structuredClone({success:true,errorCode:0,errorMessage:null,...v}));}
+ if(u.pathname==='/api/live/device-credentials')return json({username:'u',apiKey:'k',tradingExpiresAt:Date.now()+36e5});
+ if(u.pathname==='/api/live/trading-authorization')return json({tradingExpiresAt:Date.now()+36e5});
+ if(u.pathname==='/api/backtesting/order-ticket-preferences'){if(body?.waitingEntry)T.prefs.waitingEntries=[...(T.prefs.waitingEntries??[]).filter(p=>p.tag!==body.waitingEntry.tag),body.waitingEntry];if(body?.removeWaitingEntry)T.prefs.waitingEntries=T.prefs.waitingEntries.filter(p=>p.tag!==body.removeWaitingEntry);return json({settings:structuredClone(T.prefs)});}
+ if(u.pathname==='/api/live/practice-reservation'){if(body.action==='reserve')T.lock=true;if(body.action==='release')T.lock=false;return json({ok:true,owned:!!T.lock,busy:!!T.lock});}
+ if(u.pathname.startsWith('/api/backtesting/live-layout/'))return json({layout:null});
+ if(u.pathname==='/api/backtesting/indicator-preferences')return json({preferences:{}});
+ if(u.pathname==='/api/backtesting/chart-settings')return json({settings:null});
+ T.misses.push(u.pathname);return json({},404);};
+const snap=()=>({accountReceivedAt:Date.now(),nextPollMs:10000,accounts:[{id:7,name:'PRAC-V2-1-1',displayName:'Practice',balance:50000,canTrade:true,practiceEligible:true}],snapshots:[{accountId:7,available:true,receivedAt:Date.now(),orderCoverage:'complete',positions:T.position?[{id:5,contractId,side:T.position.type===1?'Long':'Short',size:T.position.size,averagePrice:T.position.averagePrice}]:[],orders:T.orders.map(o=>({...o,side:o.side===0?'Buy':'Sell'}))}],histories:[]});
+const noop=()=>{};
+function App(){
+ const [s,set]=React.useState(snap);React.useEffect(()=>{const f=()=>set(snap());listeners.add(f);const t=setInterval(f,4000);return()=>{listeners.delete(f);clearInterval(t);};},[]);
+ const request=React.useCallback(async(action,body)=>{const end=Math.floor(Date.now()/60000)*60,bar=(time,i,n)=>{const p=i===n-1?3642.4:r(3642.4+Math.sin(i/6)*7),o=i?r(p-.8*Math.cos(i/6)):p;return {time,open:o,high:r(Math.max(o,p)+1.2),low:r(Math.min(o,p)-1.2),close:p,volume:10};};
+  if(action==='market-catalogue')return {contracts:[{id:contractId,name:'MGC',description:'Micro Gold',tickSize:.1,tickValue:1,activeContract:true}]};
+  if(action==='market-bars'){if(body.history)return {contractId,timeframe:body.history.timeframe,before:body.history.before,receivedAt:Date.now(),bars:[],searchedFrom:0,nextBefore:null};return {contractId,receivedAt:Date.now(),requestedEndAt:Date.now(),bars:Array.from({length:120},(_,i)=>bar(end-(119-i)*60,i,120))};}
+  throw Error('no '+action);},[]);
+ return <ConfirmationProvider><div style={{height:'100dvh',display:'flex',flexDirection:'column'}}><LiveMirrorWorkspace mobile visible chartEnabled locked={false} connectionId="c1" requestMarket={request} accountGroups={[]} selected="7" selectedKey="c1:7" snapshot={s} refresh={changed} onAdvisory={noop} left={null} right={null}/></div></ConfirmationProvider>;
+}
+createRoot(document.getElementById('root')).render(<App/>);

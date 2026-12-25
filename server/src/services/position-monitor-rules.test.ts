@@ -1,18 +1,18 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {BLIND_MS,DEFAULT_OPTIONS,emptyState,evaluateMonitor,type MonitorOptions,type MonitorState,type Observation,type Order,type Trade} from './position-monitor-rules';
+import {BLIND_MS,DEFAULT_OPTIONS,emptyState,evaluateMonitor,type MonitorOptions,type MonitorState,type Observation,type Order,type Planned,type Trade} from './position-monitor-rules';
 const C='CON.F.US.MGC.G27',ON:MonitorOptions={orders:true,exits:true,beforeClose:true,noStop:true,closeMinutes:15},ORDERS:MonitorOptions={...DEFAULT_OPTIONS,orders:true};
 const order=(id:number,type:number,size:number,price:number,side='Sell',more:Partial<Order>={}):Order=>({id,contractId:C,side,size,type,status:1,...(type===1?{limitPrice:price}:{stopPrice:price}),...more});
 function world(options:MonitorOptions=ORDERS,watched:number[]|null=null,closeAt:number|null=null){
  let now=1_000_000,state:MonitorState=emptyState(now);
- const w={position:null as null|{side:string;size:number},orders:[] as Order[],trades:[] as Trade[],reading:true,options,sent:[] as string[],checks:0,
+ const w={position:null as null|{side:string;size:number},orders:[] as Order[],trades:[] as Trade[],reading:true,planned:[] as Planned[],options,sent:[] as string[],checks:0,
   // Babylon reads every 5 s when asked, otherwise once a minute.
   step(seconds:number){for(let i=0;i<seconds;i++){now+=1000;w.look();}return w.sent.splice(0);},
   readAt:0,want:false,
   look(){
    if(w.reading&&(now-w.readAt>=60000||w.want&&now-w.readAt>=5000)){w.readAt=now;}
    const seen:Observation|null=w.readAt?{accounts:[{id:7,name:'PRACTICE'}],snapshots:[{accountId:7,positions:w.position?[{contractId:C,averagePrice:3650,...w.position}]:[],orders:w.orders,receivedAt:w.readAt,error:null}],histories:[{accountId:7,trades:w.trades}]}:null;
-   const r=evaluateMonitor(state,seen,watched,w.options,{symbol:()=>'MGC',hidden:(p,a)=>Math.abs(p-a)>=1000,closeAt:()=>closeAt},now);
+   const r=evaluateMonitor(state,seen,watched,w.options,{symbol:()=>'MGC',hidden:(p,a)=>Math.abs(p-a)>=1000,closeAt:()=>closeAt},now,w.planned);
    state=JSON.parse(JSON.stringify(r.state));w.want=r.check;if(r.check)w.checks++;for(const m of r.messages)w.sent.push(m.title+' | '+m.body);
   },now:()=>now,state:()=>state};
  return w;
@@ -75,4 +75,13 @@ test('order problems are a choice: off means silent, and turning them on starts 
  const w=world(DEFAULT_OPTIONS);w.position={side:'Long',size:3};w.orders=[order(1,4,3,3640),order(3,4,2,3645)];w.step(61);
  w.position=null;w.orders=[order(3,4,2,3645)];assert.deepEqual(w.step(100),[]);w.reading=false;assert.deepEqual(w.step(400),[]);assert.deepEqual(w.state().blind,{});assert.equal(w.checks,0);
  w.reading=true;w.options=ORDERS;assert.match(w.step(80).join(),/Leftover order/);
+});
+test('waiting entries: a fill while RR is closed asks to open RR; they are no SL or TP; what stays after a close is reported',()=>{
+ const plan=(orderId:number,side:'long'|'short',size:number,more:Partial<Planned>={}):Planned=>({accountId:7,contractId:C,orderId,side,size,seen:null,applied:false,...more});
+ const w=world();w.planned=[plan(5,'long',2),plan(6,'long',1),plan(8,'short',3)];w.orders=[order(5,1,2,3640,'Buy'),order(6,1,1,3630,'Buy'),order(8,4,3,3620)];assert.deepEqual(w.step(130),[]);
+ w.position={side:'Long',size:2};w.orders=[...w.orders.slice(1),order(1,4,2,3600),order(2,1,2,3680)];
+ assert.deepEqual(w.step(100),['Order filled · PRACTICE | MGC long 2. Open RR to set your SL and TP. Until then TopstepX\'s own distances apply.']);assert.deepEqual(w.step(300),[]);
+ w.position=null;w.orders=[order(6,1,1,3630,'Buy'),order(8,4,3,3620)];const [m,...rest]=w.step(100);assert.match(m,/^Leftover order .*2 orders from that trade are still working: buy limit 1 at 3630, sell stop 3 at 3620/);assert.equal(rest.length,0);
+ // With RR open the plan is gone a moment after the fill.
+ const q=world();q.planned=[plan(5,'long',2)];q.orders=[order(5,1,2,3640,'Buy')];q.step(61);q.position={side:'Long',size:2};q.planned=[];q.orders=[order(1,4,2,3600)];assert.deepEqual(q.step(200),[]);
 });

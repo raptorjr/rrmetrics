@@ -29,11 +29,11 @@ function otherMarketsToTidy(books,markets,activeKey){
  return Object.values(books??{}).flatMap(book=>{
   const tickSize=markets.find(m=>m.key===book.contractId)?.contract?.tickSize;
   if(book.contractId===activeKey||!positive(tickSize)||book.positions.length>1)return [];
-  const look=book.positions.length?needsTidy(bracketBook(book,tickSize).bracketSides):book.orders.some(o=>['limit','stop'].includes(o.type)&&o.meta?.parentOrderId==null);
+  const look=book.positions.length?needsTidy(bracketBook(book,tickSize).bracketSides):book.orders.some(o=>['limit','stop'].includes(o.type)&&o.meta?.parentOrderId==null&&!o.meta?.waiting);
   return look?[{contractId:book.contractId,tickSize,key:JSON.stringify([book.contractId,book.positions.map(p=>[p.side,p.quantity]),book.orders.map(o=>[o.id,o.quantity,o.price])])}]:[];
  });
 }
-const exitOf=(p,o)=>o.meta?.parentOrderId==null&&o.side!==p.side&&['limit','stop'].includes(o.type);
+const exitOf=(p,o)=>!o.meta?.waiting&&o.meta?.parentOrderId==null&&o.side!==p.side&&['limit','stop'].includes(o.type);
 // "No SL" when nothing has a stop, "SL 2 of 6" when only some contracts have.
 function stopNote(stop){return !stop.none?null:stop.none===stop.size?'No SL':'SL '+(stop.size-stop.none)+' of '+stop.size;}
 function linesToOrders(book,tickSize,lines){
