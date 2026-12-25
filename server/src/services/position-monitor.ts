@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import type {Db} from '../db/connection';
 import {configuredDeviceSite} from '../middleware/device-auth';
+import {readReplayChartSettings} from '../db/replay-chart-settings';
 import {liveProviderEnabled} from '../db/live-preferences';
 import {readLiveAccessDigest} from './live-access';
 import {DeviceAuthStore} from './device-auth-store';
@@ -152,7 +153,7 @@ export class PositionMonitor{
    if(!seen&&now-this.startedAt<START_MS)continue;
    let state=this.states.get(g.source_id);
    if(!state){try{state=row.state_json?JSON.parse(row.state_json) as MonitorState:undefined;}catch{/* start again */}state??=emptyState(now);}
-   const watched=evaluateMonitor(state,seen,g.accounts,g.options,this.helpers(g.source_id),now),own=evaluateLevels(watched.state,g.levels,this.values(g,seen,now),now);
+   const watched=evaluateMonitor(state,seen,g.accounts,g.options,this.helpers(g.source_id),now,g.options.orders?readReplayChartSettings(this.db,g.owner)?.orderTicketPreferences?.waitingEntries:[]),own=evaluateLevels(watched.state,g.levels,this.values(g,seen,now),now);
    const result={state:own.state,messages:[...watched.messages,...own.messages],check:watched.check||own.check},json=JSON.stringify(result.state);
    // A message and the memory of having sent it are stored together.
    if(json!==row.state_json)this.db.transaction(()=>{
@@ -172,7 +173,7 @@ export class PositionMonitor{
  // A retry of a problem that is over by now would only alarm.
  private wanted(d:Delivery){
   if(!this.current(d))return false;
-  return !/^(leftover|over|nostop):/.test(d.key)||!d.attempts||!!this.states.get(d.source_id)?.problems[d.key];
+  return !/^(leftover|over|nostop|plan):/.test(d.key)||!d.attempts||!!this.states.get(d.source_id)?.problems[d.key];
  }
  async deliver(){
   const now=this.now(),origin=this.origin();

@@ -253,3 +253,16 @@ Result, test 7 (release 2357882, Buy): 3 of 3 rounds closed cleanly with no reve
 8. **How far the native SL and TP can move:** 1 contract; move both to 1,000, 2,500, 5,000, 10,000 and 20,000 ticks, each side until its first refusal; add 1; move both back to 150 and 200; close. Decides how "no SL" and "no TP" work in the new Dynamic OCO. Fixture-tested only.
 
 Result, test 8 (2026-12-24, Buy): TopstepX accepted 1,000, 2,500, 5,000, 10,000 and 20,000 ticks for both the SL and the TP, and both were read back at the requested price. Adding 1 grew both to 2 and left them at 20,000. Both moved back to 150 and 200, and both were gone after the close. A limit above 20,000 was not looked for. Sell was not run.
+
+### Tests 9–14 — waiting entries (2026-12-25)
+
+Status: built, tested offline only; no provider run yet. Same panel, Developer tools → Independent order tests; no JSON. They use the order engine of normal trading (`practiceBracketTrading.js`) with plans kept in memory, wait for an ordinary fill a few ticks from the market and move closer while the market stays away. 1 or 2 contracts, SL 60 and TP 90 ticks. Unlike tests 1–8 they have a pass or fail, and what did not pass can be selected on its own.
+
+9. **Limit entries**, buy and sell. 10. **Stop entries**, buy and sell. Does TopstepX add both native orders at the fill, and does RR put them at the plan?
+11. **Both directions waiting:** the opposite order stays after the fill and after a close that RR did not make.
+12. **Adding:** lines stay and grow; orders that would add go, for a close with RR and one outside it.
+13. **Filled while RR was closed:** RR does nothing for 12 seconds. This is not a real closed app.
+14. **Turned around by a larger order:** does the new position get its own native orders?
+
+Not covered: dragging on the chart, a locked phone and its message, and partial fills, which cannot be forced with so few contracts (one that happens is noted).
+

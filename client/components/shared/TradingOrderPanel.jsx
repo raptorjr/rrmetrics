@@ -43,7 +43,7 @@ function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quan
                 const draftError=baseError||additionalDraftError({direction,type:orderType,quantity,price:orderPrice});
                 const disabled = readOnly || !!pendingOrder || !!draftError || blocked(direction);
                 const visuallyDisabled=readOnly||!!draftError||(!transient&&(!!pendingOrder||(displayBlocked??blocked)(direction)));
-                const action = !position ? '' : position.direction === direction ? 'Add' : closing ? 'Close '+sent : quantity === position.quantity ? 'Close' : 'Reduce';
+                const action = !position ? '' : reduceOnly && orderType !== 'market' && position.direction !== direction ? (orderType === 'limit' ? 'TP line' : 'SL line') : position.direction === direction ? 'Add' : closing ? 'Close '+sent : quantity === position.quantity ? 'Close' : 'Reduce';
                 return <button key={direction} type="button" onClick={() => openPosition(direction)} title={pendingOrder ? 'Cancel the working order before submitting another.' : draftError || undefined} disabled={disabled} className={'py-2 rounded-lg text-white text-sm font-semibold '+(visuallyDisabled?'opacity-40 ':'')+(direction === 'long' ? 'bg-positive' : 'bg-negative')}>
                   {previewOnly?'Preview ':''}{direction === 'long' ? 'BUY' : 'SELL'} {sent} @ {orderType === 'stop_market' ? 'STOP' : orderType.toUpperCase()}
                   {action && <span className="block text-[10px] font-normal opacity-80">{action}</span>}

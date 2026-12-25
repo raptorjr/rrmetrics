@@ -82,10 +82,10 @@ const ReplayTradeCanvasGrid = ({
   pendingOrder,
   onActiveChartChange, onGoTo, onLayoutPreferenceChange, jumpRevision=0, compactLiveHeader=false, chartOptions, chartAlertSourceId=null, chartAlertsVisible=false, showChartAlertControls=false,
   chartFull=false, onToggleChartFull, statusInfo=null,
-  onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose,
+  onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderStopAdd, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
   const interactionRef = useRef(null);
-  interactionRef.current = { chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, actionTrace };
+  interactionRef.current = { chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderStopAdd, onOrderCancel, onPositionModify, onPositionClose, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, actionTrace };
   const hostRef = useRef(null);
   const goToRef = useRef(null);
   const settingsRef = useRef(null);
@@ -597,7 +597,7 @@ const ReplayTradeCanvasGrid = ({
           }
         }
         chart.setTradingConfig({ lineButtons: { reverse: false, trailStop: false, addStops: true, cancel: true, close: true, removeStops: true } });
-        for(const name of ['orderModify','orderQuantityClick','orderQuantityDrag','orderCancel','positionModify','positionClose'])chart.on(name,event=>routeChartIntent(widget,name,event));
+        for(const name of ['orderModify','orderQuantityClick','orderQuantityDrag','orderStopAdd','orderCancel','positionModify','positionClose'])chart.on(name,event=>routeChartIntent(widget,name,event));
         // Observe native intents that the host deliberately does not execute.
         // This helps identify a gesture handled by a non-host trading tool.
         for(const name of ['orderPlace','bracketPlace','positionReverse'])chart.on(name,event=>{

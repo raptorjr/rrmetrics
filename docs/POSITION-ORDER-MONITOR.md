@@ -15,14 +15,15 @@ Babylon watches positions and orders and sends messages to the user's devices, a
 
 | Message | When | Default |
 |---|---|---|
-| Leftover order | A position is closed and an order that was an exit of that trade is still working | Off (Order problems) |
+| Leftover order | A position is closed and an order that was an exit of that trade, or waited beside it, is still working | Off (Order problems) |
+| Order filled | A waiting entry filled while RR was closed, so its SL and TP are not set after 15 seconds | Off (Order problems) |
 | Too many SL / TP orders | Separate exit orders of one kind cover more than is held | Off (Order problems) |
 | Cannot see your account | No read for 200 seconds while a position or leftover order is known; one message when it is back | Off (Order problems) |
 | SL / TP hit | An exit order filled; its fills are gathered for 3 seconds | Off |
 | Trading closes in N minutes | A position is open N minutes before Topstep's close for that market | Off |
 | No SL | Contracts without a stop for 60 seconds; a hidden far-away stop counts as none | Off |
 
-The first three are one choice, **Order problems**. It was always on before 2026-12-25; settings saved before then keep it on. It should be on when splits are used on Combine or XFA.
+The first four are one choice, **Order problems**. It was always on before 2026-12-25; settings saved before then keep it on. It should be on when splits are used on Combine or XFA.
 
 - One message per problem. A problem must still be there in an account read made at least 5 seconds after it was first seen.
 - Recognising a leftover needs no order tag: the monitor remembers which orders were exits while the position was open. The documented open-order search does not show the tag.

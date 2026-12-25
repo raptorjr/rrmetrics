@@ -15,10 +15,13 @@ type Problem={since:number;sent:boolean};
 type Fill={accountId:number;contractId:string;kind:'SL'|'TP';quantity:number;value:number;pnl:number|null;since:number};
 export type MonitorState={since:number;accounts:Record<string,{name:string;readAt:number;held:Record<string,Held>}>;problems:Record<string,Problem>;blind:Record<string,number>;exitOrders:Record<string,{kind:'SL'|'TP';at:number}>;seenTrades:number[];fills:Record<string,Fill>;levels?:Record<string,{since:number|null;day:string|null}>;levelBlind?:Record<string,{since:number;sent:boolean}>};
 export type Helpers={symbol:(contractId:string)=>string;hidden:(price:number,average:number,contractId:string)=>boolean;closeAt:(contractId:string,now:number)=>number|null};
+// A limit or stop entry waiting at TopstepX, with the SL and TP RR is to set
+// when it fills (client/utils/practiceWaitingEntries.js).
+export type Planned={accountId:number;contractId:string;orderId:number|null;side:'long'|'short';size:number;seen:null|'same'|'against';applied:boolean};
 export const emptyState=(now:number):MonitorState=>({since:now,accounts:{},problems:{},blind:{},exitOrders:{},seenTrades:[],fills:{}});
 // Ordinary changes take a second or two, and RR tidies up after itself. A
 // problem must still be there in a read made this long after it was seen.
-const SETTLE_MS=5000,NO_STOP_MS=60000,FILL_WAIT_MS=3000;
+const PLAN_MS=15000,SETTLE_MS=5000,NO_STOP_MS=60000,FILL_WAIT_MS=3000;
 // With no RR open, Babylon reads once a minute. Three missed reads is blind.
 export const BLIND_MS=200000;
 const HOUR=3600000,DAY=24*HOUR;
@@ -33,7 +36,7 @@ function unprotected(p:Position,exits:Order[],hidden:Helpers['hidden']){
  const stops=exits.filter(o=>isStop(o)&&!(o.stopPrice!=null&&hidden(o.stopPrice,p.averagePrice,p.contractId)));
  return Math.max(0,p.size-stops.reduce((n,o)=>n+left(o),0));
 }
-export function evaluateMonitor(prior:MonitorState,seen:Observation|null,watched:number[]|null,options:MonitorOptions,help:Helpers,now:number):{state:MonitorState;messages:Message[];check:boolean}{
+export function evaluateMonitor(prior:MonitorState,seen:Observation|null,watched:number[]|null,options:MonitorOptions,help:Helpers,now:number,planned:Planned[]=[]):{state:MonitorState;messages:Message[];check:boolean}{
  const state:MonitorState=structuredClone(prior),messages:Message[]=[],problems:Record<string,Problem>={};let check=false;
  const say=(key:string,title:string,body:string,expiresAt=now+HOUR)=>messages.push({key,title,body,expiresAt});
  // Keeps a problem until it is gone and speaks once, when it has lasted.
@@ -63,11 +66,17 @@ export function evaluateMonitor(prior:MonitorState,seen:Observation|null,watched
     continue;
    }
    const exits=own.filter(o=>o.side!==(p.side==='Long'?'Buy':'Sell'));
-   account.held[contractId]={size:p.size,side:p.side,exits:exits.map(o=>o.id)};
-   for(const o of exits)if(isStop(o)||isTarget(o))state.exitOrders[o.id]={kind:isStop(o)?'SL':'TP',at:now};
+   const plans=planned.filter(x=>x.accountId===s.accountId&&x.contractId===contractId),side=p.side==='Long'?'long':'short',waits=(o:Order)=>plans.some(x=>x.orderId===o.id);
+   // Entries that wait are not exits, but they too are left when it closes.
+   account.held[contractId]={size:p.size,side:p.side,exits:own.filter(o=>exits.includes(o)||waits(o)).map(o=>o.id)};
+   // Filled while RR was closed: its SL and TP are still TopstepX's own.
+   const filled=options.orders?plans.find(x=>x.orderId!==null&&x.side===side&&x.seen!=='same'&&!x.applied&&p.size<=x.size&&!own.some(o=>o.id===x.orderId)):undefined;
+   if(filled)problem('plan:'+id+':'+contractId+':'+filled.orderId,account.readAt,PLAN_MS,()=>['Order filled'+where,
+    name+' '+side+' '+p.size+'. Open RR to set your SL and TP. Until then TopstepX\'s own distances apply.']);
+   for(const o of exits)if((isStop(o)||isTarget(o))&&!waits(o))state.exitOrders[o.id]={kind:isStop(o)?'SL':'TP',at:now};
    for(const [kind,is] of [['SL',isStop],['TP',isTarget]] as const){
     // One order for the whole position is TopstepX's own; it shrinks by itself.
-    const rows=exits.filter(is),own=rows.find(o=>left(o)>=p.size),total=rows.filter(o=>o!==own).reduce((n,o)=>n+left(o),0);
+    const rows=exits.filter(o=>is(o)&&!waits(o)),own=rows.find(o=>left(o)>=p.size),total=rows.filter(o=>o!==own).reduce((n,o)=>n+left(o),0);
     if(options.orders&&total>p.size)problem('over:'+id+':'+contractId+':'+kind,account.readAt,SETTLE_MS,()=>['Too many '+kind+' orders'+where,
      name+': you hold '+p.size+', but separate '+kind+' orders cover '+total+'. If they all fill, a new trade opens the other way. Check it in RR or TopstepX.']);
    }

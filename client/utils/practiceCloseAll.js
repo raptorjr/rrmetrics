@@ -34,11 +34,17 @@ function createPracticeDirectIo({accountId,getToken,authorize,fetcher=fetch}){
   if(!Array.isArray(orders)||open.totalCount!==orders.length||!Array.isArray(positions)||orders.some(o=>!id(o?.id)||o.accountId!==accountId||!contract(o.contractId))||positions.some(p=>p?.accountId!==accountId||!contract(p.contractId)||!id(p.size)||![1,2].includes(p.type)))throw Error('Complete account state unavailable.');
   return {orders:orders.map(o=>({...o})),positions:positions.map(p=>({...p}))};
  }
+ // What became of one order that is no longer working.
+ async function readOrder(orderId){
+  const r=await post('Order/searchById',{accountId,orderId},await getToken(),null,fetcher),o=r?.order;
+  if(o?.id!==orderId||o.accountId!==accountId||!Number.isInteger(o.status))throw Error('Order state unavailable.');
+  return {...o};
+ }
  async function send(route,body){
   if(body.accountId!==accountId)throw Error('Account mismatch.');
   return sendPracticeMutation(route,body,await getToken(),null,fetcher);
  }
- return Object.freeze({accountId,verifyPractice,readBook,send,authorize});
+ return Object.freeze({accountId,verifyPractice,readBook,readOrder,send,authorize});
 }
 function createPracticeCloseAll({io,delay=wait,clock=()=>Date.now()}){
  let current=null;
