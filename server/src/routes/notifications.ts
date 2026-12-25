@@ -22,6 +22,7 @@ app.post('/api/notifications/:action',async c=>{
   if(action==='register'){const id=await store.register(owner,session.credentialId,site.origin,body.name,body.subscription,authorized);return id?c.json({id}):c.json({error:'Invalid or unsupported subscription, or device limit reached.'},400);}
   if(typeof body.id!=='string'||! /^[a-f0-9-]{36}$/.test(body.id)||!authorized())return c.json({error:'Invalid device.'},400);
   if(action==='remove')return c.json({removed:store.remove(owner,site.origin,body.id)});
+  if(action==='rename')return c.json({updated:store.rename(owner,site.origin,body.id,body.name)});
   if(action==='enable'&&typeof body.enabled==='boolean')return c.json({updated:store.setEnabled(owner,site.origin,body.id,body.enabled)});
   if(action==='test')return c.json({status:await store.test(owner,site.origin,body.id,authorized)});
   return c.json({error:'Unknown notification action.'},404);

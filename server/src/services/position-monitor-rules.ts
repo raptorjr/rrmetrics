@@ -1,8 +1,10 @@
 // Position & Order Monitor: what is worth a message. Pure rules, no I/O.
 // It only looks. Nothing here can place, change or cancel an order.
-export type MonitorOptions={exits:boolean;beforeClose:boolean;noStop:boolean;closeMinutes:number};
-// Extra help is off until the user turns it on (owner decision, 2026-12-24).
-export const DEFAULT_OPTIONS:MonitorOptions={exits:false,beforeClose:false,noStop:false,closeMinutes:15};
+export type MonitorOptions={orders:boolean;exits:boolean;beforeClose:boolean;noStop:boolean;closeMinutes:number};
+// Every message is the user's own choice, off until it is turned on (owner
+// decisions, 2026-12-24 and 2026-12-25). `orders` covers leftover orders, too
+// many exit orders and a lost view of the account.
+export const DEFAULT_OPTIONS:MonitorOptions={orders:false,exits:false,beforeClose:false,noStop:false,closeMinutes:15};
 export type Order={id:number;contractId:string;side:string;size:number;type:number;status:number;limitPrice?:number|null;stopPrice?:number|null;fillVolume?:number|null;parentOrderId?:number|null};
 export type Position={contractId:string;side:string;size:number;averagePrice:number};
 export type Trade={id:number;orderId:number;contractId:string;size:number;price:number;profitAndLoss:number|null;voided:boolean;creationTimestamp:string};
@@ -56,7 +58,7 @@ export function evaluateMonitor(prior:MonitorState,seen:Observation|null,watched
     const before=account.held[contractId],orders=own.filter(o=>before.exits.includes(o.id));
     if(!orders.length){delete account.held[contractId];continue;}
     account.held[contractId]={size:0,side:before.side,exits:orders.map(o=>o.id)};
-    problem('leftover:'+id+':'+contractId+':'+orders.map(o=>o.id).sort((a,b)=>a-b).join(','),account.readAt,SETTLE_MS,()=>['Leftover order'+where,
+    if(options.orders)problem('leftover:'+id+':'+contractId+':'+orders.map(o=>o.id).sort((a,b)=>a-b).join(','),account.readAt,SETTLE_MS,()=>['Leftover order'+where,
      name+' is closed, but '+(orders.length===1?'an order from that trade is':plural(orders.length,'order')+' from that trade are')+' still working: '+orders.map(describe).join(', ')+'. '+(orders.length===1?'It':'They')+' can open a new trade. Check it in RR or TopstepX.']);
     continue;
    }
@@ -66,7 +68,7 @@ export function evaluateMonitor(prior:MonitorState,seen:Observation|null,watched
    for(const [kind,is] of [['SL',isStop],['TP',isTarget]] as const){
     // One order for the whole position is TopstepX's own; it shrinks by itself.
     const rows=exits.filter(is),own=rows.find(o=>left(o)>=p.size),total=rows.filter(o=>o!==own).reduce((n,o)=>n+left(o),0);
-    if(total>p.size)problem('over:'+id+':'+contractId+':'+kind,account.readAt,SETTLE_MS,()=>['Too many '+kind+' orders'+where,
+    if(options.orders&&total>p.size)problem('over:'+id+':'+contractId+':'+kind,account.readAt,SETTLE_MS,()=>['Too many '+kind+' orders'+where,
      name+': you hold '+p.size+', but separate '+kind+' orders cover '+total+'. If they all fill, a new trade opens the other way. Check it in RR or TopstepX.']);
    }
    if(options.noStop){
@@ -107,6 +109,7 @@ export function evaluateMonitor(prior:MonitorState,seen:Observation|null,watched
  // Lost view, only while there is something to look after.
  for(const [id,a] of Object.entries(state.accounts)){
   if(!included(Number(id))){delete state.accounts[id];delete state.blind[id];continue;}
+  if(!options.orders){delete state.blind[id];continue;}
   const held=Object.entries(a.held),age=now-a.readAt;
   if(state.blind[id]!==undefined){
    if(age<BLIND_MS/2){delete state.blind[id];const open=held.filter(([,h])=>h.size);say('seen:'+id+':'+now,'Account visible again · '+a.name,open.length?'Open now: '+open.map(([c,h])=>help.symbol(c)+' '+h.side.toLowerCase()+' '+h.size).join(', ')+'.':'No open positions.',now+HOUR/2);}

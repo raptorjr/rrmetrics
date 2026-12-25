@@ -59,7 +59,7 @@ projectx.post(
         user.id,
         'projectx',
         'live', // ProjectX is always live
-        `ProjectX — ${username}`,
+        `TopstepX — ${username}`,
         limit,
       );
 
@@ -186,7 +186,7 @@ projectx.get(
       });
     } catch (err: any) {
       console.error('ProjectX status error:', err.message);
-      return c.json({ error: 'Failed to get ProjectX status' }, 500);
+      return c.json({ error: 'Failed to get TopstepX status' }, 500);
     }
   },
 );
@@ -301,7 +301,7 @@ projectx.post('/api/projectx/live-settings', requiresLogin, async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,enabled=body?.enabled;
  if(typeof id!=='string'||!id||id.length>128||typeof enabled!=='boolean')return c.json({error:'Invalid Live preference.'},400);
  const db=getDb(),connection=await brokerDb.findById(db,id);
- if(!connection||connection.owner!==c.get('user').id||connection.broker!=='projectx')return c.json({error:'Topstep connection not found.'},404);
+ if(!connection||connection.owner!==c.get('user').id||connection.broker!=='projectx')return c.json({error:'TopstepX connection not found.'},404);
  setLiveProviderEnabled(db,id,enabled);
  return c.json({enabled});
 });
@@ -310,7 +310,7 @@ projectx.post('/api/projectx/full-sync-settings', requiresLogin, async (c) => {
   const { connectionId, enabled } = body as { connectionId?: string; enabled?: boolean };
   if (!connectionId || typeof enabled !== 'boolean') return c.json({ error: 'Missing connectionId or enabled' }, 400);
   const db = getDb(); const connection = await brokerDb.findById(db, connectionId);
-  if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'Topstep connection not found' }, 404);
+  if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'TopstepX connection not found' }, 404);
   await pxConnDb.updateByBrokerConnectionId(db, connectionId, { full_sync_enabled: enabled } as any);
   return c.json({ message: enabled ? 'Weekly complete-history refresh enabled' : 'Weekly complete-history refresh disabled' });
 });
@@ -320,7 +320,7 @@ projectx.post('/api/projectx/reset-setup', requiresLogin, async (c) => {
   const { connectionId } = body as { connectionId?: string };
   if (!connectionId) return c.json({ error: 'Missing connectionId' }, 400);
   const db = getDb(); const connection = await brokerDb.findById(db, connectionId);
-  if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'Topstep connection not found' }, 404);
+  if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'TopstepX connection not found' }, 404);
   if (activeSyncs.has(connectionId)) return c.json({ error: 'Wait for the current sync to finish before resetting setup' }, 409);
   if(hasCsvBinding(db,user.id,connectionId))return c.json({error:linkedMessage},409);
   const cleared = clearProjectXImport(db, user.id, connectionId);
@@ -343,7 +343,7 @@ projectx.post('/api/projectx/auto-sync', requiresLogin, async (c) => {
   if (![1, 5, 10, 15, 30].includes(interval)) return c.json({ error: 'Interval must be 1, 5, 10, 15, or 30 minutes' }, 400);
   const db = getDb();
   const connection = await brokerDb.findById(db, connectionId);
-  if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'Topstep connection not found' }, 404);
+  if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'TopstepX connection not found' }, 404);
   const pxConn = await pxConnDb.findByBrokerConnectionId(db, connectionId);
   if (!pxConn?.access_token) return c.json({ error: 'Topstep is not connected' }, 400);
   const nextAt = enabled ? new Date(Date.now() + interval * 60_000).toISOString() : null;
@@ -374,7 +374,7 @@ projectx.post(
       return c.json({ error: 'Missing connectionId' }, 400);
     }
 
-    if (activeSyncs.has(connectionId)) return c.json({ error: 'A sync is already running for this Topstep connection' }, 409);
+    if (activeSyncs.has(connectionId)) return c.json({ error: 'A sync is already running for this TopstepX connection' }, 409);
     activeSyncs.add(connectionId);
     try {
       const serviceClient = getDb();
@@ -385,7 +385,7 @@ projectx.post(
 
       const pxConn = await pxConnDb.findByBrokerConnectionId(serviceClient, connectionId);
       if (!pxConn?.access_token) {
-        return c.json({ error: 'ProjectX not connected for this connection' }, 400);
+        return c.json({ error: 'TopstepX is not connected for this connection' }, 400);
       }
 
       const selectedAccounts: number[] = pxConn.selected_accounts || [];
@@ -408,7 +408,7 @@ projectx.post(
         ) {
           if (eventTriggered===true||!pxConn.username || !pxConn.api_key) {
             return c.json(
-              { error: 'ProjectX session expired. Please reconnect your account.', expired: true },
+              { error: 'TopstepX session expired. Please reconnect your account.', expired: true },
               401,
             );
           }
@@ -423,7 +423,7 @@ projectx.post(
       } catch (error) {
         if(error instanceof ProjectXBudgetError)throw error;
         return c.json(
-          { error: 'ProjectX session expired. Please reconnect your account.', expired: true },
+          { error: 'TopstepX session expired. Please reconnect your account.', expired: true },
           401,
         );
       }
@@ -583,8 +583,8 @@ projectx.post(
       const positionSummary = positionCheckErrors.length > 0
         ? ` Broker open-position check unavailable: ${positionCheckErrors.join('; ')}.`
         : openPositionMismatch
-          ? ` IMPORTANT: ProjectX currently reports ${brokerOpenPositions.length} open position(s), but trade-history reconstruction reports ${result.openPositions}.`
-          : ` ProjectX and trade-history reconstruction both report ${result.openPositions} open position(s).`;
+          ? ` IMPORTANT: TopstepX currently reports ${brokerOpenPositions.length} open position(s), but trade-history reconstruction reports ${result.openPositions}.`
+          : ` TopstepX and trade-history reconstruction both report ${result.openPositions} open position(s).`;
 
       return c.json({
         message: `${isFullHistory ? 'Full-history reconciliation' : 'Incremental sync'}: ` + (result.warnings.length > 0
@@ -637,7 +637,7 @@ projectx.get('/api/projectx/reconstruction-diagnostics/:connectionId', requiresL
   const db = getDb();
   const connection = await brokerDb.findById(db, connectionId);
   if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') {
-    return c.json({ error: 'Topstep connection not found' }, 404);
+    return c.json({ error: 'TopstepX connection not found' }, 404);
   }
 
   try {
@@ -737,7 +737,7 @@ projectx.post('/api/projectx/clear', requiresLogin, async (c) => {
   const db = getDb();
   const connection = await brokerDb.findById(db, connectionId);
   if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') {
-    return c.json({ error: 'ProjectX connection not found' }, 404);
+    return c.json({ error: 'TopstepX connection not found' }, 404);
   }
 
   try {
@@ -746,13 +746,13 @@ projectx.post('/api/projectx/clear', requiresLogin, async (c) => {
     clearStreamImport(db,connectionId);
     await pxConnDb.updateByBrokerConnectionId(db, connectionId, { last_full_sync_time: null, reinstated_order_keys: [] });
     return c.json({
-      message: 'ProjectX imported data cleared. Your connection and account settings are unchanged.',
+      message: 'TopstepX imported data cleared. Your connection and account settings are unchanged.',
       deletedPositions: result.deletedPositions,
       deletedRawLegs: result.deletedRawLegs,
     });
   } catch (err: any) {
     console.error('ProjectX clear error:', err.message);
-    return c.json({ error: 'Failed to clear ProjectX imported data' }, 500);
+    return c.json({ error: 'Failed to clear TopstepX imported data' }, 500);
   }
 });
 

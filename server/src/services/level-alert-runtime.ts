@@ -54,6 +54,14 @@ export class LevelAlertRuntime{
     return lease?{...lease,replaced:()=>lease.end()?.terminal?.code==='market-replaced'}:null;
    }};
  };
+ // An armed alert is itself the request to watch the market (owner decision,
+ // 2026-12-25). An existing permission is left as it is; without a device or
+ // Live access nothing starts, and the alert list says so.
+ watch(owner:string,sourceId:string,credentialId:string,origin:string):boolean{
+  if(this.grants.list(origin).some(g=>g.owner===owner&&g.provider==='projectx'&&g.source_id===sourceId))return true;
+  if(!this.liveEnabled()||!this.sourceEnabled(owner,'projectx',sourceId)||!this.push.list(owner,origin).devices.some(d=>d.enabled))return false;
+  return this.grants.enable(owner,'projectx',sourceId,credentialId,origin);
+ }
  // The process scheduler is the only runtime owner. Existing installations
  // have no grants by default, so startup never opens a new provider socket.
  start(){
@@ -65,10 +73,10 @@ export class LevelAlertRuntime{
  async pollOnce(){await this.monitor.poll();await this.delivery.poll();}
  close(){if(this.timer)clearInterval(this.timer);this.timer=null;this.monitor.close();}
  status(owner:string,origin:string){
-  const grants=this.grants.list(origin).filter(g=>g.owner===owner);
+  const grants=this.grants.list(origin).filter(g=>g.owner===owner),triggers=this.alerts.lastTriggers(owner);
   return {liveEnabled:this.liveEnabled(),schedulerStarted:this.started,sources:this.sources(owner).map(s=>{const g=grants.find(g=>g.provider===s.provider&&g.source_id===s.id);return {...s,monitoringEnabled:!!g,contracts:this.contracts(owner,s.id),...(g?this.monitor.status(g):{monitorState:'disabled',lastTradeAt:null,subscribedContracts:[]})};}),
    devices:this.push.list(owner,origin).devices.filter(d=>d.enabled).length,
-   alerts:this.alerts.list(owner).map(({owner:_owner,...a})=>a)};
+   alerts:this.alerts.list(owner).map(({owner:_owner,...a})=>({...a,lastTrigger:triggers.get(a.id)??null}))};
  }
 }
 const runtimes=new WeakMap<Db,LevelAlertRuntime>();

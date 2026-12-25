@@ -46,7 +46,7 @@ function useHoldAction(onTap,onHold){
   onKeyDown:e=>{if(e.key==='ArrowDown'||e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();stop();onHold();}}
  };
 }
-function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicators,onOpenMarket,onOpenNotifications,notificationsEnabled=false,showDailyChange=false,dailyChange=null,fullScreen=false,onToggleFullScreen}){
+function MobileChartControls({widget,allowed,onOpenOptions,onOpenIndicators,onOpenMarket,onOpenNotifications,notificationsEnabled=false,showDailyChange=false,dailyChange=null,fullScreen=false,onToggleFullScreen}){
  const [prefs,setPrefs]=useState(()=>{try{return readMobileChartPreferences(localStorage.getItem(KEY));}catch{return readMobileChartPreferences();}});
  const [dialog,setDialog]=useState(null),[active,setActive]=useState(null),[changing,setChanging]=useState(false),[error,setError]=useState('');
  const busy=useRef(false),[toolSearch,setToolSearch]=useState(''),[indicatorError,setIndicatorError]=useState('');
@@ -66,7 +66,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
  useEffect(()=>{
   if(dialog!=='openIndicators')return;
   setDialog(null);
-  setIndicatorError(onOpenIndicators?.()?'':'Indicator picker unavailable. Try the full chart toolbar.');
+  setIndicatorError(onOpenIndicators?.()?'':'Indicators are unavailable right now.');
  },[dialog,onOpenIndicators]);
  const removeIndicator=instanceId=>{
   if(!widget)return;
@@ -115,7 +115,7 @@ function MobileChartControls({widget,allowed,expanded,setExpanded,onOpenIndicato
     aria-haspopup="dialog" aria-description="Hold or press Down Arrow to choose a favourite tool." {...toolGesture}><ToolIcon name={prefs.tool}/></button>
    <button type="button" aria-label="Choose drawing tool" title="Choose drawing tool" className="rr-mobile-tool-picker" disabled={!widget} onClick={()=>setDialog('tools')}><ToolIcon name="chevron"/></button>
    <button type="button" aria-label="Indicators" title="Manage indicators" aria-haspopup="dialog" disabled={!widget||!widget.isFeatureOn('toolbar.indicators')} onClick={()=>{setIndicatorError('');setDialog('manageIndicators');}}><ToolIcon name="indicators"/></button>
-   {onOpenNotifications?<button type="button" aria-label="Price notifications" title="Price notifications" aria-haspopup="dialog" disabled={!widget||!notificationsEnabled} onClick={onOpenNotifications}><ToolIcon name="bell"/></button>:<button type="button" aria-label="More chart options" title="More chart options" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}><ToolIcon name={expanded?'close':'more'}/></button>}
+   {onOpenNotifications?<button type="button" aria-label="Alerts" title="Alerts" aria-haspopup="dialog" disabled={!widget||!notificationsEnabled} onClick={onOpenNotifications}><ToolIcon name="bell"/></button>:<button type="button" aria-label="Chart options" title="Chart options" aria-haspopup="dialog" disabled={!widget} onClick={onOpenOptions}><ToolIcon name="more"/></button>}
    {onToggleFullScreen&&<button type="button" aria-label={fullScreen?'Exit full screen chart':'Full screen chart'} title={fullScreen?'Exit full screen chart':'Full screen chart'} data-rr-chart-full-toggle onClick={onToggleFullScreen}><ToolIcon name={fullScreen?'collapse':'expand'}/></button>}
   </div>
   {indicatorError&&<div role="alert" className="rr-mobile-chart-status">{indicatorError}</div>}

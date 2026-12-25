@@ -118,6 +118,10 @@ export class PushStore{
    this.db.prepare('INSERT INTO rr_push_devices(id,owner,credential_id,origin,endpoint_hash,secret,name,created_at) VALUES (?,?,?,?,?,?,?,?)').run(id,owner,credential,origin,h,secret,name.trim(),Date.now());return id;
   })();
  }
+ rename(owner:string,origin:string,id:string,name:unknown){
+  if(typeof name!=='string'||!name.trim()||name.trim().length>64||/[\x00-\x1f\x7f]/.test(name))return false;
+  return this.db.prepare('UPDATE rr_push_devices SET name=? WHERE owner=? AND origin=? AND id=?').run(name.trim(),owner,origin,id).changes===1;
+ }
  remove(owner:string,origin:string,id:string){return this.db.prepare('DELETE FROM rr_push_devices WHERE owner=? AND origin=? AND id=?').run(owner,origin,id).changes===1;}
  setEnabled(owner:string,origin:string,id:string,enabled:boolean){return this.db.prepare('UPDATE rr_push_devices SET enabled=? WHERE owner=? AND origin=? AND id=?').run(+enabled,owner,origin,id).changes===1;}
  async test(owner:string,origin:string,id:string,authorized:()=>boolean,send:typeof fetch=fetch,now=Date.now()){

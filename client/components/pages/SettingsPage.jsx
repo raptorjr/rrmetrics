@@ -11,7 +11,8 @@ const {FileSpreadsheet}=require('lucide-react');
 const TradeZellaImportPage = require('./TradeZellaImportPage');
 const HistoricalFuturesProviderPanel = require('../settings/HistoricalFuturesProviderPanel');
 const ThemeSettings=require('../settings/ThemeSettings');
-const NotificationSettings=require('../settings/NotificationSettings');
+const {AlertSettingsPage}=require('../settings/AlertSettings');
+const HistoryCollectionPanel=require('../settings/HistoryCollectionPanel');
 const EconomicCalendarSettings=require('../settings/EconomicCalendarSettings');
 const {providerCategories}=require('../../utils/providerCategories');
 const {useStreamAuthority,refreshStreamAuthority}=require('../../utils/streamAuthority');
@@ -633,14 +634,14 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
       if (data.error) {
         setMessage({ type: 'error', text: data.error });
       } else {
-        setMessage({ type: 'success', text: 'Connected to Topstep!' });
+        setMessage({ type: 'success', text: 'Connected to TopstepX!' });
         setPxApiKey('');
         setPxUsername('');
         setPxShowNewForm(false);
         fetchPxStatus();
       }
     } catch (err) {
-      setMessage({ type: 'error', text: 'Failed to connect to Topstep' });
+      setMessage({ type: 'error', text: 'Failed to connect to TopstepX' });
     }
     setPxConnecting(false);
   };
@@ -762,7 +763,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
     } catch (err) {
       const errorText = err?.message || String(err) || 'Unknown sync error';
       setPxSyncResults(prev => ({ ...prev, [connectionId]: { type: 'error', text: errorText } }));
-      setMessage({ type: 'error', text: `Topstep sync failed: ${errorText}` });
+      setMessage({ type: 'error', text: `TopstepX sync failed: ${errorText}` });
     } finally {
       setPxSyncingId(null);
     }
@@ -795,7 +796,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
   };
 
   const handlePxDisconnect = async (connectionId) => {
-    if (!(await askConfirm({title:'Disconnect Topstep?',message:'Disconnect this Topstep connection?',danger:true,confirmLabel:'Disconnect'}))) return;
+    if (!(await askConfirm({title:'Disconnect TopstepX?',message:'Disconnect this TopstepX connection?',danger:true,confirmLabel:'Disconnect'}))) return;
     setMessage(null);
     try {
       const response = await authFetch(`/api/projectx/connections/${connectionId}`, { method: 'DELETE' });
@@ -907,7 +908,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
     { id: 'tags', label: 'Tags' },
     { id: 'preferences', label: 'Preferences' },
     { id: 'security', label: 'Security' },
-    { id: 'notifications', label: 'Notifications' },
+    { id: 'notifications', label: 'Alerts' },
     { id: 'economic-calendar', label: 'Economic Calendar' },
   ];
 
@@ -1002,7 +1003,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
           {(() => {
             const providers = [
               ...TRADOVATE_BROKERS,
-              { key: 'projectx', label: 'Topstep', icon: '/assets/img/topstep.png', subtitle: 'Prop trading firm' },
+              { key: 'projectx', label: 'TopstepX', icon: '/assets/img/topstep.png', subtitle: 'Prop trading firm' },
               { key: 'generic_csv', label: 'Generic CSV', icon: null, subtitle: 'Completed-trade CSV import', importProvider: true },
               { key: 'tradezella', label: 'TradeZella', icon: null, subtitle: 'Trading journal CSV import', importProvider: true },
               { key: 'historical_futures', label: 'Historical Futures', icon: null, subtitle: 'Historical OHLCV market data', importProvider: true },
@@ -1118,9 +1119,9 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                     <div className="bg-bg-surface border border-border rounded-xl overflow-hidden">
                       <div className="flex items-center justify-between p-5">
                         <div className="flex items-center gap-3">
-                          <img src="/assets/img/topstep.png" alt="Topstep" className="w-10 h-10 rounded-lg object-contain" />
+                          <img src="/assets/img/topstep.png" alt="TopstepX" className="w-10 h-10 rounded-lg object-contain" />
                           <div className="text-left">
-                            <h3 className="text-text-primary font-semibold text-sm">Topstep</h3>
+                            <h3 className="text-text-primary font-semibold text-sm">TopstepX</h3>
                             <p className="text-text-tertiary text-xs">Prop trading firm</p>
                           </div>
                         </div>
@@ -1135,8 +1136,8 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                                 <div className="flex items-center justify-between">
                                   <div className="flex items-center gap-2.5">
                                     <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${statusDot(conn)}`}></span>
-                                    <span className="text-sm text-text-primary font-medium">Topstep <span className="capitalize">{conn.environment}</span></span>
-                                    {conn.label && <span className="text-xs text-text-secondary">— {conn.label}</span>}
+                                    <span className="text-sm text-text-primary font-medium">TopstepX <span className="capitalize">{conn.environment}</span></span>
+                                    {conn.label && <span className="text-xs text-text-secondary">— {conn.label.replace(/^TopstepX — /,'')}</span>}
                                   </div>
                                   <span className={`text-xs px-2 py-0.5 rounded-full ${
                                     conn.configured && !conn.expired ? 'bg-positive/10 text-positive' :
@@ -1258,15 +1259,15 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                                     <div className="font-semibold mb-1">
                                       {pxSyncResults[conn.connectionId].source === 'automatic'
                                         ? `Previous automatic sync result${pxSyncResults[conn.connectionId].attemptedAt ? ` · ${relativeTime(pxSyncResults[conn.connectionId].attemptedAt)}` : ''} (not currently syncing)`
-                                        : pxSyncResults[conn.connectionId].type === 'error' ? 'Topstep sync failed' :
-                                          pxSyncResults[conn.connectionId].type === 'warning' ? 'Topstep sync completed with warnings' :
-                                          pxSyncResults[conn.connectionId].type === 'success' ? 'Topstep sync complete' : 'Topstep sync in progress'}
+                                        : pxSyncResults[conn.connectionId].type === 'error' ? 'TopstepX sync failed' :
+                                          pxSyncResults[conn.connectionId].type === 'warning' ? 'TopstepX sync completed with warnings' :
+                                          pxSyncResults[conn.connectionId].type === 'success' ? 'TopstepX sync complete' : 'TopstepX sync in progress'}
                                     </div>
                                     {pxSyncResults[conn.connectionId].text}
                                     {pxSyncResults[conn.connectionId].rawLegs !== undefined && (
                                       <div className="mt-2 pt-2 border-t border-current/20 space-y-1">
                                         <div>Raw execution legs: {pxSyncResults[conn.connectionId].rawLegs} · Imported positions: {pxSyncResults[conn.connectionId].synced} · Reconstructed open positions: {pxSyncResults[conn.connectionId].openPositions}</div>
-                                        <div>Topstep open positions: {pxSyncResults[conn.connectionId].brokerOpenPositions ?? '—'}</div>
+                                        <div>TopstepX open positions: {pxSyncResults[conn.connectionId].brokerOpenPositions ?? '—'}</div>
                                         {pxSyncResults[conn.connectionId].reinstatedVoidedOrders > 0 && (
                                           <div>Filled orders reconciled despite voided trade legs: {pxSyncResults[conn.connectionId].reinstatedVoidedOrders}</div>
                                         )}
@@ -1399,6 +1400,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                                   </div>
                                 )}
 
+                                {conn.liveEnabled!==false&&conn.configured&&<HistoryCollectionPanel connectionId={conn.connectionId}/>}
                                 {pxEditingConnId !== conn.connectionId && (
                                   <div className="flex items-center gap-2">
                                     {conn.configured && !conn.expired && conn.setupCompleted && (
@@ -1408,7 +1410,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                                           <Icons.RefreshCw className={`w-3.5 h-3.5 ${pxSyncingId === conn.connectionId ? 'animate-spin' : ''}`} />
                                           {pxSyncingId === conn.connectionId ? 'Syncing...' : 'Sync Now'}
                                         </button>
-                                        <button onClick={async () => { if (await askConfirm({title:'Full historical sync?',message:'Fetch all available Topstep trade and order history for the selected accounts? This uses more API requests than a normal sync.',confirmLabel:'Start sync'})) handlePxSync(conn.connectionId, true); }} disabled={pxSyncingId !== null}
+                                        <button onClick={async () => { if (await askConfirm({title:'Full historical sync?',message:'Fetch all available TopstepX trade and order history for the selected accounts? This uses more API requests than a normal sync.',confirmLabel:'Start sync'})) handlePxSync(conn.connectionId, true); }} disabled={pxSyncingId !== null}
                                           className="px-3 py-1.5 text-text-secondary text-xs font-medium hover:text-text-primary hover:bg-bg-surface rounded-lg transition-colors disabled:opacity-50">Refresh complete trade history</button>
                                         {developerTools===true&&<button onClick={() => handlePxDiagnostics(conn.connectionId)} disabled={pxDiagnosticLoading !== null || pxSyncingId !== null}
                                           className="px-3 py-1.5 text-text-secondary text-xs font-medium hover:text-text-primary hover:bg-bg-surface rounded-lg transition-colors disabled:opacity-50">
@@ -1427,17 +1429,17 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                             {pxConnections.length === 0 ? (
                               <>
                                 <div className="bg-bg-page/50 rounded-lg p-3">
-                                  <p className="text-xs text-text-secondary leading-relaxed">Connect your Topstep account. Topstep uses the ProjectX API for automated trade syncing. You'll need a paid API subscription from Topstep ($29/month).</p>
+                                  <p className="text-xs text-text-secondary leading-relaxed">Connect your TopstepX account to sync trades automatically and trade in Live. You'll need a paid API subscription from Topstep ($29/month).</p>
                                 </div>
                                 <div className="space-y-3">
                                   <div>
                                     <label className="block text-xs font-medium text-text-secondary mb-1">Username</label>
-                                    <input type="text" value={pxUsername} onChange={(e) => setPxUsername(e.target.value)} placeholder="Your Topstep username"
+                                    <input type="text" value={pxUsername} onChange={(e) => setPxUsername(e.target.value)} placeholder="Your TopstepX username"
                                       className="w-full px-3 py-2 bg-bg-input border border-border rounded-lg text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent" />
                                   </div>
                                   <div>
                                     <label className="block text-xs font-medium text-text-secondary mb-1">API Key</label>
-                                    <input type="password" value={pxApiKey} onChange={(e) => setPxApiKey(e.target.value)} placeholder="Your ProjectX API key"
+                                    <input type="password" value={pxApiKey} onChange={(e) => setPxApiKey(e.target.value)} placeholder="Your TopstepX API key"
                                       className="w-full px-3 py-2 bg-bg-input border border-border rounded-lg text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent" />
                                   </div>
                                   <button onClick={handlePxConnect} disabled={pxConnecting}
@@ -1455,7 +1457,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
                                 <span/>
                                 <button onClick={() => setPxShowNewForm(true)} disabled={pxConnectionsUsed >= pxConnectionLimit && pxConnectionLimit > 0}
                                   className="flex items-center gap-1.5 px-3 py-1.5 bg-bg-input border border-border text-text-primary text-xs font-medium rounded-lg hover:border-accent transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                  title={pxConnectionsUsed >= pxConnectionLimit && pxConnectionLimit > 0 ? 'Connection limit reached' : 'Add another Topstep connection'}>
+                                  title={pxConnectionsUsed >= pxConnectionLimit && pxConnectionLimit > 0 ? 'Connection limit reached' : 'Add another TopstepX connection'}>
                                   <Icons.Plus className="w-3.5 h-3.5" />Connect Another
                                 </button>
                               </div>
@@ -1463,15 +1465,15 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
 
                             {pxConnections.length > 0 && pxShowNewForm && (
                               <div className="bg-bg-page/50 border border-border rounded-lg p-4 space-y-3">
-                                <h4 className="text-sm font-medium text-text-primary">New Topstep Connection</h4>
+                                <h4 className="text-sm font-medium text-text-primary">New TopstepX connection</h4>
                                 <div>
                                   <label className="block text-xs font-medium text-text-secondary mb-1">Username</label>
-                                  <input type="text" value={pxUsername} onChange={(e) => setPxUsername(e.target.value)} placeholder="Your Topstep username"
+                                  <input type="text" value={pxUsername} onChange={(e) => setPxUsername(e.target.value)} placeholder="Your TopstepX username"
                                     className="w-full px-3 py-2 bg-bg-input border border-border rounded-lg text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent" />
                                 </div>
                                 <div>
                                   <label className="block text-xs font-medium text-text-secondary mb-1">API Key</label>
-                                  <input type="password" value={pxApiKey} onChange={(e) => setPxApiKey(e.target.value)} placeholder="Your ProjectX API key"
+                                  <input type="password" value={pxApiKey} onChange={(e) => setPxApiKey(e.target.value)} placeholder="Your TopstepX API key"
                                     className="w-full px-3 py-2 bg-bg-input border border-border rounded-lg text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent" />
                                 </div>
                                 <div className="flex gap-2">
@@ -1499,7 +1501,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
 
       {activeTab === 'accounts' && <AccountManagementPanel triggerReload={triggerReload} />}
 
-      {activeTab === 'notifications' && <NotificationSettings/>}
+      {activeTab === 'notifications' && <AlertSettingsPage/>}
        {activeTab === 'economic-calendar' && <EconomicCalendarSettings/>}
       {activeTab === 'security' && <section className="rounded-xl border border-border bg-bg-surface p-5 space-y-3"><h3 className="text-sm font-semibold">Passkeys and browser access</h3><p className="text-sm text-text-secondary">Protect RR Metrics with a passkey, manage registered credentials, or lock this browser. Live and Practice use the same verified session after enrollment.</p><a href="/device-access" className="inline-flex rounded-lg border border-border bg-bg-input px-3 py-2 text-sm font-medium">Manage device access</a></section>}
 
@@ -1713,7 +1715,7 @@ const SettingsPage = ({ onSyncComplete, onNavigate, appearance, displayPreferenc
           <div className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-border">
             <div>
               <div className="text-text-primary text-sm font-medium">Verify Practice orders from the live stream</div>
-              <div className="text-text-tertiary text-xs mt-0.5">Confirms a native TP/SL move from the Topstep live stream instead of an extra REST read, which saves requests. Switches itself off at the first missed or late stream change found by the background check.</div>
+              <div className="text-text-tertiary text-xs mt-0.5">Confirms a native TP/SL move from the TopstepX live stream instead of an extra REST read, which saves requests. Switches itself off at the first missed or late stream change found by the background check.</div>
               {streamVerifiedSince!=null&&streamAuthority.steppedBack&&<div role="alert" className="text-xs mt-1 text-red-500">Switched off automatically: the stream was {streamAuthority.steppedBack.outcome} for a {streamAuthority.steppedBack.kind??'change'} at {new Date(streamAuthority.steppedBack.detectedAt).toLocaleString()}. REST verification is in use. Turn this off and on again to resume.</div>}
             </div>
             <input type="checkbox" aria-label="Verify Practice orders from the live stream" className="h-4 w-4" disabled={displayDisabled} checked={streamVerifiedSince!=null} onChange={e=>displayPreferences.save('streamVerifiedSince',e.target.checked?Date.now():null)}/>

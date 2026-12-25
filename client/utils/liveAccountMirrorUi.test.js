@@ -59,11 +59,11 @@ test('loading or disconnected Live chart has no fallback market selector or deli
  assert.match(fallback,/<div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center/);
 });
 
-test('provider live UI uses native chart status, with technical controls moved to connection diagnostics',()=>{
+test('provider live UI uses native chart status, with technical controls moved to Technical details',()=>{
  const live=read('../components/pages/LiveMirrorWorkspace.jsx'),mirror=read('../components/pages/LiveAccountMirror.jsx');
  assert.match(live,/liveMode hostStatus hostStatusAt/);
  assert.doesNotMatch(live,/>Save layout<|Bars received \{/);
- assert.match(mirror,/<summary[^>]*>Diagnostics<\/summary>/);
+ assert.match(mirror,/const technicalDetails=current&&/);assert.match(live,/technical=\{technicalDetails\}/);
  assert.match(mirror,/>Refresh accounts<\/button>/);
  assert.match(live,/>Replace saved layout<\/button>/);
  const {workspaceChartFeatures}=require('./workspaceChartFeatures');
@@ -72,14 +72,15 @@ test('provider live UI uses native chart status, with technical controls moved t
  assert.equal(workspaceChartFeatures(true,false,true)['statusBar.market'],true);
 });
 
-test('technical history details are confined to Connections diagnostics; completed research controls are retired',()=>{
+test('technical history details are confined to Technical details; completed research controls are retired',()=>{
  const live=read('../components/pages/LiveMirrorWorkspace.jsx'),mirror=read('../components/pages/LiveAccountMirror.jsx');
  assert.match(live,/drawingDiagnosticsRef=\{drawingDiagnosticsRef\}/);
  assert.doesNotMatch(live,/Continuous 1D \/ 1h history from|Local history archive · Backfill cursor/);
  assert.match(mirror,/Historical data<\/p>/);
  assert.match(mirror,/chartDetails\.archiveProgress\.backfillBefore/);
  // Retired by the owner on 2026-12-18; the remaining diagnostics show only with developer tools on.
- assert.match(mirror,/c\.id===connectionId&&developerTools&&<details[^>]*><summary className="cursor-pointer">Diagnostics<\/summary>/);
+ assert.match(read('../components/shared/ChartOptionsMenu.jsx'),/developerTools&&technical&&<Row label="Technical details"/);
+ assert.doesNotMatch(mirror,/device check|Practice execution/);
  assert.match(mirror,/>Copy chart loading timings<\/button>/);
  assert.match(mirror,/>Register verified MGC history<\/button>/);
  assert.match(mirror,/>Register verified MNQ history<\/button>/);
@@ -147,9 +148,9 @@ test('Live statistics and history share one period and keep prior same-account c
  assert.match(panel,/const setStatsScope=onPeriodChange\?\?setLocalScope/);
 });
 
-test('history collection progress is separate from technical diagnostics and refreshes locally while Connections is open',()=>{
- const mirror=read('../components/pages/LiveAccountMirror.jsx'),panel=read('../components/pages/HistoricalDataProgress.jsx');
- assert.match(mirror,/<HistoricalDataProgress[\s\S]*?<summary className="cursor-pointer">Diagnostics<\/summary>/);
+test('history collection is in Settings, away from Live, and refreshes locally while it is shown',()=>{
+ const mirror=read('../components/settings/HistoryCollectionPanel.jsx'),panel=read('../components/pages/HistoricalDataProgress.jsx');
+ assert.doesNotMatch(read('../components/pages/LiveAccountMirror.jsx'),/HistoricalDataProgress/);assert.match(read('../components/pages/SettingsPage.jsx'),/<HistoryCollectionPanel connectionId=/);
  assert.match(mirror,/progressOnly:true/);assert.match(mirror,/setTimeout\(refresh,10000\)/);
  assert.match(mirror,/controller.abort\(\);clearTimeout\(timer\)/);
  assert.match(panel,/Contract discovery/);assert.match(panel,/Minute history/);assert.match(panel,/Hourly history/);
@@ -268,14 +269,15 @@ test('normal native entry is mapped before ordinary placement and invalid protec
 
 test('normal native entry and explicit close-one bypass only the redundant UI modal and use guarded reviewed submission',()=>{const ticket=read('../components/pages/PracticeEntryTicket.jsx');assert.ok(ticket.includes("normalNative&&action.nativeBracketConfirmed===true"));assert.ok(ticket.includes('void closeNative(nativeCloseAction)'));assert.ok(ticket.includes('await s.closeNativePosition(request)'));});
 
-test('Live gear exposes the same document-local diagnostics controls on desktop and mobile without navigating or remounting the workspace',()=>{
- const live=read('../components/pages/LiveMirrorWorkspace.jsx'),page=read('../components/pages/TradingDiagnosticsPage.jsx');
- assert.ok(live.includes('setLiveSettingsOpen(false);setTradingDiagnosticsOpen(true);'));
- assert.ok(live.includes('visible&&!locked&&tradingDiagnosticsOpen&&<AppModal title="Trading Diagnostics"'));
- assert.ok(live.includes('<TradingDiagnosticsControls/>'));
+test('Report a problem is always in the Live gear, without developer tools, navigation or remounting the workspace',()=>{
+ const live=read('../components/pages/LiveMirrorWorkspace.jsx'),page=read('../components/pages/TradingDiagnosticsPage.jsx'),menu=read('../components/shared/ChartOptionsMenu.jsx');
+ assert.ok(live.includes('liveSettingsOpen&&!chartMenuReady&&<ChartOptionsMenu'));
+ assert.ok(menu.includes('{showReport&&<Row label="Report a problem"'));
+ assert.ok(menu.includes("{page==='report'&&<TradingDiagnosticsControls/>}"));
+ assert.ok(menu.includes('{developerTools&&<a className="rr-chart-option" href="/trades?tab=demo"'));
  assert.ok(live.includes('<TradingRecordingIndicator/>'));
  assert.ok(page.includes('useSyncExternalStore(trace.subscribeRecording,trace.isRecording,trace.isRecording)'));
- for(const text of ['Start recording','Stop recording','Copy diagnostic report','Save report'])assert.ok(page.includes(text));
+ for(const text of ['Save what just happened','Start recording','Stop recording','Save recording','Copy recording'])assert.ok(page.includes(text));
  assert.ok(page.includes('<TradingDiagnosticsControls/>'));
 });
 

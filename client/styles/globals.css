@@ -1092,9 +1092,6 @@
 .rr-live-account-summary>div{min-width:0}
 .rr-live-account-summary>div>span{display:block;margin:0;font-size:10px;white-space:nowrap}
 .rr-live-account-summary strong{display:block;white-space:nowrap;font-variant-numeric:tabular-nums;overflow-x:auto;scrollbar-width:none}
-.rr-live-settings-menu{display:grid;gap:6px}
-.rr-live-settings-menu>button,.rr-live-settings-menu>a{display:flex;align-items:center;justify-content:flex-start;min-height:44px;padding:8px 12px;border:1px solid rgb(var(--border));border-radius:8px;background:rgb(var(--bg-input));color:rgb(var(--text-primary));text-decoration:none;font-size:14px}
-.rr-live-settings-menu>button:disabled{opacity:.4}
 .rr-mobile-chart-controls .rr-mobile-chart-symbol{display:flex;align-items:center;justify-content:flex-start;gap:4px}
 .rr-mobile-symbol-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rr-mobile-daily-change{flex:none;white-space:nowrap;font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
@@ -1107,7 +1104,7 @@
 }
 
 /* Reserve the compact phone status bar for essential connection state and Auto.
-   More chart options restores the remaining native scale controls. */
+   The remaining scale choices are in Chart options → More chart settings. */
 [data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale-btn:not([data-scale="auto"]){display:none!important}
 [data-rr-compact-chart][data-rr-mobile-live] .tcw-status-scale{display:flex!important;flex-shrink:0}
 [data-rr-compact-chart][data-rr-mobile-live] .tcw-status-right{gap:6px;max-width:100%;min-width:0}
@@ -1138,3 +1135,16 @@ html:has([data-mobile-trading][data-rr-chart-full]),html:has([data-mobile-tradin
 [data-rr-compact-chart][data-rr-status-info] .tcw-grid-shared-statusbar{display:flex!important}
 [data-rr-compact-chart][data-rr-status-info] .tcw-statusbar>.tcw-status-host{flex:0 1 auto;min-width:0;overflow:hidden;margin-inline-end:8px}
 [data-rr-compact-chart][data-rr-status-info] .tcw-status-right{flex-shrink:0}
+
+/* The phone's Chart options: rows made for a finger. */
+.rr-chart-options{display:grid;gap:6px}
+.rr-chart-option{display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:44px;padding:6px 12px;border:1px solid rgb(var(--border));border-radius:8px;background:rgb(var(--bg-input));color:rgb(var(--text-primary));text-align:left;text-decoration:none;font-size:14px}
+.rr-chart-option.justify-center{justify-content:center}
+.rr-chart-option:disabled{opacity:.4}
+.rr-chart-option[aria-pressed="true"]{border-color:rgb(var(--accent));background:rgb(var(--accent)/.14)}
+.rr-chart-option>svg{flex:none;color:rgb(var(--text-secondary))}
+.rr-chart-option-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:12px;color:rgb(var(--text-secondary))}
+.rr-chart-option-page .rr-setting-choices label{min-height:40px}
+.rr-chart-option-page .rr-setting-choices input:is([type="checkbox"],[type="radio"]){width:20px;height:20px;flex:none}
+.rr-chart-option-page input[type="number"]{font-size:16px;min-height:40px}
+.rr-setting-choices input[type="radio"]{accent-color:rgb(var(--accent))}

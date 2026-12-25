@@ -1,7 +1,7 @@
 // Texts and choices of the Position & Order Monitor settings.
 const CLOSE_MINUTES=[5,10,15,30,60];
 function watchLabel(s,devices){
- if(!devices)return 'Enable notifications on this device first.';
+ if(!devices)return 'Choose a device first.';
  if(!s.enabled)return 'Off';
  if(s.lastSeenAgoMs===null)return 'On · waiting for the first look at your accounts…';
  const seconds=Math.round(s.lastSeenAgoMs/1000);
@@ -33,4 +33,4 @@ function valueText(v){
  const today=v.pnl===null?'Today unknown':'Today '+usd(Math.round(v.pnl*100)/100),balance=v.balance===null?'balance unknown':'balance '+usd(Math.round(v.balance*100)/100);
  return today+' · '+balance+((v.pnl===null||v.balance===null)&&v.reason?' · '+v.reason:'');
 }
-Object.assign(module.exports,{LEVEL_KINDS,levelText,parseLevel,addLevel,valueText});
+Object.assign(module.exports,{usd,LEVEL_KINDS,levelText,parseLevel,addLevel,valueText});

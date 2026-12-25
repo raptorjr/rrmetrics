@@ -132,7 +132,7 @@ const AccountManagementPanel = ({ triggerReload }) => {
   const toggleVisibleSelection = checked => setSelectedIds(checked ? visibleAccounts.map(account => account.id) : []);
   const providerLabel = provider => {
     const normalized = String(provider || '').trim().toLowerCase().replace(/[ _-]+/g, '');
-    if (['projectx', 'toptep', 'topstep'].includes(normalized)) return 'Topstep';
+    if (['projectx', 'toptep', 'topstep'].includes(normalized)) return 'TopstepX';
     if (normalized === 'tradezella') return 'TradeZella';
     const configured = Object.values(BROKER_CONFIGS).find(config =>
       config.key.toLowerCase().replace(/[ _-]+/g, '') === normalized
@@ -142,7 +142,7 @@ const AccountManagementPanel = ({ triggerReload }) => {
   };
   const providerIcon = provider => {
     const label = providerLabel(provider);
-    if (label === 'Topstep') return '/assets/img/topstep.png';
+    if (label === 'TopstepX') return '/assets/img/topstep.png';
     if (label === 'TradeZella') return null;
     const normalized = String(provider || '').trim().toLowerCase().replace(/[ _-]+/g, '');
     const configured = Object.values(BROKER_CONFIGS).find(config =>
@@ -214,7 +214,7 @@ const AccountManagementPanel = ({ triggerReload }) => {
                       <label className="flex items-center gap-2 text-xs text-text-secondary"><input type="checkbox" checked={selectedIds.includes(account.id)} onChange={e => setSelectedIds(prev => e.target.checked ? [...prev, account.id] : prev.filter(id => id !== account.id))} className="w-4 h-4 rounded border-border text-accent focus:ring-accent" />Select</label>
                       <div className="min-w-0">
                         <div className="text-text-primary text-sm font-medium">{account.name}</div>
-                        {providerLabel(expandedProvider) === 'Topstep' && <div className="text-text-tertiary text-xs mt-1">Topstep account: {account.sourceAccountName || account.name} · ID: {account.sourceName}</div>}
+                        {providerLabel(expandedProvider) === 'TopstepX' && <div className="text-text-tertiary text-xs mt-1">Topstep account: {account.sourceAccountName || account.name} · ID: {account.sourceName}</div>}
                         {(account.accountType || account.currencyCode) && (
                           <div className="text-text-tertiary text-xs mt-1">
                             {[account.accountType === 'evaluation' ? 'Evaluation' : account.accountType === 'xfa' ? 'XFA' : account.accountType === 'live_funded' ? 'Live funded' : null, account.currencyCode].filter(Boolean).join(' · ')}

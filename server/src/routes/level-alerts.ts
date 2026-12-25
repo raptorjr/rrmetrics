@@ -25,6 +25,7 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
   try{
    const runtime=runtimeFor(db,c.env.ENCRYPTION_KEY),action=c.req.param('action');
    const status=()=>c.json(runtime.status(owner,site.origin));
+   const watch=(sourceId:string)=>runtime.watch(owner,sourceId,session.credentialId,site.origin);
    if(action==='status')return status();
    if(action==='events'){
     if(!text(body.id,128)||!runtime.alerts.list(owner).some(a=>a.id===body.id))return c.json({error:'Alert not found.'},404);
@@ -76,7 +77,7 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
     if(!runtime.validContract(owner,alert.source_id,alert.contract_id))return c.json({error:'The exact market delivery is unavailable.'},409);
     const ids=new Set(runtime.alerts.list(owner).filter(a=>a.source_id===alert.source_id&&a.status==='armed').map(a=>a.contract_id));ids.add(alert.contract_id);
     if(ids.size>12)return c.json({error:'Market subscription limit reached.'},409);
-    runtime.alerts.setArmed(owner,alert.id,true);return status();
+    runtime.alerts.setArmed(owner,alert.id,true);watch(alert.source_id);return status();
    }
    if(action==='update-row'){
     if(!text(body.id,128))return c.json({error:'Notification not found.'},404);
@@ -112,10 +113,11 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
       return runtime.alerts.create(owner,{...definition,attachedDrawingId:attachment.id});
      })();
      if(!result)return c.json({error:'Shared drawing changed. Wait for synchronization and retry.'},409);
-     return status();
+     watch(sourceId);return status();
     }
     const ok=action==='create-touch'?runtime.alerts.create(owner,definition):runtime.alerts.edit(owner,body.id,definition);
     if(!ok)return c.json({error:'Notification unavailable or limit reached.'},409);
+    if(action==='create-touch')watch(sourceId);
     return status();
    }
    if(action==='create'||action==='edit'){
@@ -145,14 +147,15 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
       return saved.value;
      })();
      if(!result)return c.json({error:'Shared drawing changed or alert unavailable. Refresh and select the line again.'},409);
-     return c.json({...runtime.status(owner,site.origin),sharedDrawings:result});
+     watch(sourceId);return c.json({...runtime.status(owner,site.origin),sharedDrawings:result});
     }
     const ok=action==='create'?runtime.alerts.create(owner,d):text(body.id,128)&&runtime.alerts.edit(owner,body.id,d);
     if(!ok)return c.json({error:'Alert unavailable or alert limit reached.'},409);
+    if(action==='create')watch(sourceId);
     return status();
    }
    return c.json({error:'Unknown alert action.'},404);
-  }catch{return c.json({error:'Level Scanner service unavailable.'},500);}
+  }catch{return c.json({error:'Alerts are unavailable right now.'},500);}
  });
  return app;
 }

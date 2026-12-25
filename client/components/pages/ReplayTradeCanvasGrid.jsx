@@ -65,6 +65,7 @@ const loadReplayData = (widget, bars, baseTimeframe, preserveViewport = true) =>
 };
 
 const MobileChartControls=require('../shared/MobileChartControls');
+const ChartOptionsMenu=require('../shared/ChartOptionsMenu');
 const {AppModal}=require('../shared/AppModal');
 const useChartLevelAlerts=require('../shared/useChartLevelAlerts');
 const useSharedLiveDrawings=require('../shared/useSharedLiveDrawings');
@@ -79,7 +80,7 @@ const ReplayTradeCanvasGrid = ({
   baseTimeframe,
   position, closedTrades=[],
   pendingOrder,
-  onActiveChartChange, onGoTo, onLayoutPreferenceChange, jumpRevision=0, compactLiveHeader=false, mobileToolbarExpanded, chartAlertSourceId=null, chartAlertsVisible=false, showChartAlertControls=false, onManageChartAlerts,
+  onActiveChartChange, onGoTo, onLayoutPreferenceChange, jumpRevision=0, compactLiveHeader=false, chartOptions, chartAlertSourceId=null, chartAlertsVisible=false, showChartAlertControls=false,
   chartFull=false, onToggleChartFull, statusInfo=null,
   onPracticeConfirmations, spec, currentPrice, chartMenuItems, onOrderModify, onOrderQuantityClick, onOrderQuantityDrag, onOrderCancel, onPositionModify, onPositionClose,
 }) => {
@@ -134,16 +135,16 @@ const ReplayTradeCanvasGrid = ({
     setPracticeConfirmations(savedConfirmationsRef.current);setCrosshairSync(savedCrosshairSync.current);setSettingsError('');
   };
   const saveSettings = async () => {
-    if (settingsStatus !== 'ready'||!validExecutionCount(executionHistory.count)) return;
+    if (settingsStatus !== 'ready'||!validExecutionCount(executionHistory.count)) return false;
     setSettingsStatus('saving'); setSettingsError('');
     try {
       const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations,crosshairSync:crosshair}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch,tagSide,showNavigation,executionHistory,onPracticeConfirmations?practiceConfirmations:undefined,crosshairSync);
       if (!mountedRef.current) return;
       savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);savedCrosshairSync.current=crosshair;setCrosshairSync(crosshair);setAppliedCrosshairSync(crosshair);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
-      settingsRef.current?.close();
+      settingsRef.current?.close();return true;
     } catch {
-      if (!mountedRef.current) return;
-      setSettingsStatus('ready'); setSettingsError('Could not save settings to RR Metrics. Retry before closing.');
+      if (!mountedRef.current) return false;
+      setSettingsStatus('ready'); setSettingsError('Could not save settings to RR Metrics. Retry before closing.');return false;
     }
   };
   const gridRef = useRef(null);
@@ -163,9 +164,13 @@ const ReplayTradeCanvasGrid = ({
   const pendingLiveViewsRef=useRef(new Map());
   const restoreStartedRef=useRef(false),restoringViewsRef=useRef(!!restoreLayout);
   const [gridRevision,setGridRevision]=useState(0);
-  const [localMobileExpanded,setMobileExpanded]=useState(false);
-  const mobileExpanded=mobileToolbarExpanded??localMobileExpanded;
-  const mobileHostNotifications=mobile&&liveMode&&!!chartAlertSourceId&&mobileToolbarExpanded!==undefined;
+  // The phone never shows TradeCanvas's own toolbar. Its menu opens from the
+  // Live gear, or from the chart row where a workspace has no gear.
+  const [localOptionsOpen,setLocalOptionsOpen]=useState(false),[,refreshOptions]=useState(0);
+  const optionsOpen=mobile&&(chartOptions?chartOptions.open:localOptionsOpen);
+  const closeOptions=()=>{setLocalOptionsOpen(false);chartOptions?.onClose();};
+  useEffect(()=>{if(optionsOpen)void refreshSettings();},[optionsOpen]);
+  const mobileHostNotifications=mobile&&liveMode&&!!chartAlertSourceId&&!!chartOptions;
   useEffect(()=>{gridRef.current?.setCrosshairSyncMode?.(appliedCrosshairSync);},[appliedCrosshairSync]);
   const [chartTheme,setChartTheme]=useState(()=>readChartTheme());
   const themeRef=useRef(chartTheme), expectedThemeRef=useRef(null);
@@ -203,7 +208,7 @@ const ReplayTradeCanvasGrid = ({
   const rememberSharedDrawing=(w,s)=>{drawingBankRef.current[s]=JSON.parse(JSON.stringify(w.getChart().getDrawings()));};
   const sharedDrawings=useSharedLiveDrawings({sourceId:chartAlertSourceId,visible:chartAlertsVisible,gridRef,ready:restoredRef,marketFor,remember:rememberSharedDrawing,canRead:readDrawingChart,revision:gridRevision});
   const sharedDrawingsRef=useRef(sharedDrawings);sharedDrawingsRef.current=sharedDrawings;
-  const drawingAlerts=useChartLevelAlerts({sourceId:chartAlertSourceId,visible:chartAlertsVisible,gridRef,ready:restoredRef,marketFor,remember:(w,s)=>{drawingBankRef.current[s]=JSON.parse(JSON.stringify(w.getChart().getDrawings()));},canRead:w=>!!w&&gridRef.current?.getWidgets().includes(w)&&restoredRef.current&&widgetStateRef.current.get(w)?.symbol===w.getSymbol()&&!widgetStateRef.current.get(w)?.loading,revision:gridRevision,active:activeChart,showControls:showChartAlertControls,onManage:onManageChartAlerts,onConverted:(w,value)=>sharedDrawingsRef.current.converted(w,value),sharedReady:w=>sharedDrawingsRef.current.ready(w),sharedDefinition:(w,id)=>sharedDrawingsRef.current.linkDefinition(w,id)});
+  const drawingAlerts=useChartLevelAlerts({sourceId:chartAlertSourceId,visible:chartAlertsVisible,gridRef,ready:restoredRef,marketFor,remember:(w,s)=>{drawingBankRef.current[s]=JSON.parse(JSON.stringify(w.getChart().getDrawings()));},canRead:w=>!!w&&gridRef.current?.getWidgets().includes(w)&&restoredRef.current&&widgetStateRef.current.get(w)?.symbol===w.getSymbol()&&!widgetStateRef.current.get(w)?.loading,revision:gridRevision,active:activeChart,showControls:showChartAlertControls,onConverted:(w,value)=>sharedDrawingsRef.current.converted(w,value),sharedReady:w=>sharedDrawingsRef.current.ready(w),sharedDefinition:(w,id)=>sharedDrawingsRef.current.linkDefinition(w,id)});
   const drawingAlertsRef=useRef(drawingAlerts);drawingAlertsRef.current=drawingAlerts;
   const nativeHistoryRef=useRef(null);
   if(!nativeHistoryRef.current)nativeHistoryRef.current=createLiveNativeHistory((...args)=>interactionRef.current.loadLiveHistory(...args),()=>{if(mountedRef.current)setGridRevision(v=>v+1);},Date.now,symbol=>verifiedHolidayScenario(marketFor(symbol)?.key),chartLoadDiagnostics);
@@ -479,7 +484,7 @@ const ReplayTradeCanvasGrid = ({
     // Replay owns the clock and navigation. Native range shortcuts can also
     // change chart intervals, and the live-feed indicators use wall time.
     // Keep the useful price scale switches and chart settings (time zone).
-    const hostNotifications=liveMode&&!!chartAlertSourceId&&(!mobile||mobileToolbarExpanded!==undefined);
+    const hostNotifications=liveMode&&!!chartAlertSourceId&&(!mobile||!!chartOptions);
     const replayWidgetFeatures={...workspaceChartFeatures(liveMode,!!practiceSession?.mask?.hideDates,hostStatus),...(hostNotifications?{alerts:false}:{})};
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
@@ -928,6 +933,24 @@ const ReplayTradeCanvasGrid = ({
     if(!mobileWidget||!trigger||trigger.disabled||!mobileWidget.isFeatureOn('symbolSearch'))return false;
     trigger.click();return true;
   };
+  // Everything here goes through the same controls as the desktop toolbar, so
+  // the choice is saved and undone the same way.
+  const nativeToolbar=selector=>hostRef.current?.querySelector('.tcw-grid-active-toolbar '+selector);
+  const chartMenu=optionsOpen&&mobileWidget?(()=>{
+    const chart=mobileWidget.getChart(),undo=chart.getUndoRedoState(),again=()=>refreshOptions(v=>v+1);
+    // Each chart keeps its closed type menu in the workspace's overlay layer.
+    const typeMenus=[...document.querySelectorAll('.tcw-dropdown')].filter(menu=>menu.querySelector('[data-ct]')),typeMenu=typeMenus[Math.min(activeChart,typeMenus.length-1)];
+    const chartTypes=()=>[...(typeMenu?.querySelectorAll('[data-ct]')??[])].map(item=>({value:item.dataset.ct,label:item.textContent.trim(),icon:item.querySelector('svg')?.outerHTML??'',active:item.dataset.ct===chart.getChartType(),choose:()=>item.click()}));
+    return {chartTypes,chartType:()=>chartTypes().find(t=>t.active)??null,
+      canUndo:undo.canUndo,canRedo:undo.canRedo,undo:()=>{nativeToolbar('[data-role="undo"]')?.click();again();},redo:()=>{nativeToolbar('[data-role="redo"]')?.click();again();},
+      theme:chartTheme,chooseTheme,
+      openNativeSettings:()=>{const trigger=nativeToolbar('button[data-tcw-part~="toolbar.settings"]');if(!trigger||trigger.disabled)return false;trigger.click();return true;},
+      settings:{status:settingsStatus,error:settingsError,retry:refreshSettings,save:saveSettings,cancel:cancelSettings,
+        dirty:()=>JSON.stringify([labelUnits,tagSide,executionHistory,practiceConfirmations])!==JSON.stringify([savedUnitsRef.current,savedTagSideRef.current,savedExecutionHistoryRef.current,savedConfirmationsRef.current]),
+        units:labelUnits,setUnits:setLabelUnits,tagSide,setTagSide,spec,executionHistory,setExecutionHistory,
+        confirmations:onPracticeConfirmations?practiceConfirmations:null,setConfirmations:setPracticeConfirmations,
+        followStatistics:liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null}};
+  })():null;
   const openMobileIndicators=()=>{
     const trigger=hostRef.current?.querySelector('.tcw-grid-active-toolbar button[data-role="indicators"]');
     if(!mobileWidget||!trigger||trigger.disabled||!mobileWidget.isFeatureOn('toolbar.indicators'))return false;
@@ -973,8 +996,8 @@ const ReplayTradeCanvasGrid = ({
       `}</style>
       {sharedDrawings.ui}
       {drawingAlerts.ui}
-      {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} onOpenMarket={openMobileMarket} onOpenNotifications={mobileHostNotifications?()=>drawingAlerts.openNotifications(mobileWidget,true):undefined} notificationsEnabled={chartAlertsVisible} allowed={mobileIntervals} expanded={mobileExpanded} setExpanded={setMobileExpanded} fullScreen={chartFull} onToggleFullScreen={onToggleChartFull} revision={gridRevision}/>}
-      <div data-rr-compact-chart={mobile&&!mobileExpanded?'true':undefined} data-rr-status-info={infoSlot?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
+      {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} onOpenMarket={openMobileMarket} onOpenNotifications={mobileHostNotifications?()=>drawingAlerts.openNotifications(mobileWidget,true):undefined} notificationsEnabled={chartAlertsVisible} allowed={mobileIntervals} onOpenOptions={chartOptions?undefined:()=>setLocalOptionsOpen(true)} fullScreen={chartFull} onToggleFullScreen={onToggleChartFull} revision={gridRevision}/>}
+      <div data-rr-compact-chart={mobile?'true':undefined} data-rr-status-info={infoSlot?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {!compactLiveHeader&&marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
       {infoSlot&&createPortal(statusInfo,infoSlot,'chart-status-info')}
       {historySlot&&(historySummary.issues.length>0||accountNotice||sessionRows.length>0||economicNewsNotice)&&createPortal(
@@ -1025,8 +1048,9 @@ const ReplayTradeCanvasGrid = ({
       {marketFavoriteError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{marketFavoriteError}<button type="button" className="ml-2 underline" onClick={()=>setMarketFavoriteError('')}>Dismiss</button></div>}
       {sharedIndicatorError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{sharedIndicatorError}<button className="ml-2 underline" onClick={()=>void sharedIndicatorsRef.current?.retry()}>Retry</button></div>}
       {!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
-      <ReplayTradingSettings crosshairSync={crosshairSync} onCrosshairSyncChange={setCrosshairSync} crosshairPriceAvailable={typeof gridRef.current?.setCrosshairSyncMode==='function'} practiceConfirmations={onPracticeConfirmations?practiceConfirmations:null} onPracticeConfirmationsChange={setPracticeConfirmations} followStatistics={liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null} dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
-        executionHistory={executionHistory} onExecutionHistoryChange={setExecutionHistory} chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />
+      {chartMenu&&<ChartOptionsMenu chart={chartMenu} onClose={closeOptions} developerTools={!!chartOptions?.developerTools} technical={chartOptions?.technical} showReport={!!chartOptions}/>}
+      {!mobile&&<ReplayTradingSettings crosshairSync={crosshairSync} onCrosshairSyncChange={setCrosshairSync} crosshairPriceAvailable={typeof gridRef.current?.setCrosshairSyncMode==='function'} practiceConfirmations={onPracticeConfirmations?practiceConfirmations:null} onPracticeConfirmationsChange={setPracticeConfirmations} followStatistics={liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null} dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
+        executionHistory={executionHistory} onExecutionHistoryChange={setExecutionHistory} chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />}
     </>
   );
 };

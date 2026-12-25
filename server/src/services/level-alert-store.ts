@@ -43,6 +43,11 @@ export class LevelAlertStore{
   if(!columns('rr_level_alert_events').includes('condition'))db.exec("ALTER TABLE rr_level_alert_events ADD COLUMN condition TEXT NOT NULL DEFAULT 'cross' CHECK(condition IN ('cross','touch'))");
  }
  list(owner:string):AlertRow[]{return this.db.prepare('SELECT a.*,d.drawing_id,d.drawing_type,d.drawing_time FROM rr_level_alerts a LEFT JOIN rr_level_alert_drawings d ON d.alert_id=a.id WHERE a.owner=? ORDER BY a.created_at,a.id').all(owner) as AlertRow[];}
+ // When and at what price each alert last triggered. Rearming keeps it.
+ lastTriggers(owner:string):Map<string,{at:number;price:number}>{
+  const rows=this.db.prepare('SELECT e.alert_id,e.trade_ms AS at,e.price,MAX(e.generation) FROM rr_level_alert_events e JOIN rr_level_alerts a ON a.id=e.alert_id WHERE a.owner=? GROUP BY e.alert_id').all(owner) as {alert_id:string;at:number;price:number}[];
+  return new Map(rows.map(r=>[r.alert_id,{at:r.at,price:r.price}]));
+ }
  events(owner:string,id:string):AlertEvent[]{
   return this.db.prepare('SELECT e.* FROM rr_level_alert_events e JOIN rr_level_alerts a ON a.id=e.alert_id WHERE a.owner=? AND a.id=? ORDER BY e.generation DESC LIMIT 100').all(owner,id) as AlertEvent[];
  }

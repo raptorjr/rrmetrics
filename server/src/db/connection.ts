@@ -7,6 +7,7 @@ import {migrateGenericCsvSourceName} from './GenericCsvSourceNameMigration';
 import {migrateGenericCsvMarketRates} from './GenericCsvMarketRatesMigration';
 import {migrateGenericCsvFixedValues} from './GenericCsvFixedValuesMigration';
 import {migrateProjectXSymbols} from './ProjectXSymbolMigration';
+import {migrateTopstepXLabels} from './TopstepXLabelMigration';
 import {migrateCsvFolderMonitoring} from './CsvFolderModeMigration';
 
 /** The better-sqlite3 database handle type used across the db layer. */
@@ -108,6 +109,7 @@ export function getDb(): Db {
   }
 
   migrateProjectXSymbols(db);
+  migrateTopstepXLabels(db);
 
   instance = db;
   return db;

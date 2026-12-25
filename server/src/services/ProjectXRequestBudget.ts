@@ -22,7 +22,7 @@ export function projectXRetryDelay(header:string|null,now=Date.now()){
 }
 export class ProjectXBudgetError extends Error{
  constructor(public readonly source:LimitSource,public readonly route:string,public readonly retryAfterMs:number){
-  super(source==='provider'?'Topstep API rate limit reached.':'ProjectX API budget reserved for active trading. Retry later.');
+  super(source==='provider'?'TopstepX API rate limit reached.':'TopstepX API budget reserved for active trading. Retry later.');
  }
 }
 export function createProjectXGeneralBudget(now=Date.now){

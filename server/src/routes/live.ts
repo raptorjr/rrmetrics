@@ -138,7 +138,7 @@ live.post('/api/live/connections', async c => {
     const device=deviceAuthenticated?readDeviceSession(db,user.id,getCookie(c,DEVICE_COOKIE),c.req.header('Host')):null;
     const resumeScope=device?createHash('sha256').update(JSON.stringify(['rr-live-intent-v1',user.id,device.credentialId])).digest('hex'):null;
     return c.json({ connections: result,selection:readLiveSelection(db,user.id),tradingExpiresAt,deviceAuthenticated,resumeScope });
-  } catch { return c.json({ error: 'Could not list configured Topstep connections.' }, 500); }
+  } catch { return c.json({ error: 'Could not list configured TopstepX connections.' }, 500); }
 });
 
 live.post('/api/live/lock',c=>{
@@ -344,11 +344,11 @@ function monitorIds(db:Db,id:string):number[]|null{
 }
 live.post('/api/live/mirror-settings',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
- if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a Topstep connection.'},400);
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a TopstepX connection.'},400);
  const ids=normalizeMonitorIds(body?.accountIds);
  if(ids===undefined)return c.json({error:'Invalid monitored accounts.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
- if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Topstep connection not found.'},404);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'TopstepX connection not found.'},404);
  const known=mirrorAccounts.get(id);
  if(!known||known.owner!==user.id||Date.now()-known.at>120_000||(ids!==null&&ids.some(a=>!known.ids.includes(a))))return c.json({error:'Refresh the account list before changing monitoring.'},409);
  db.prepare('INSERT INTO projectx_monitor_settings(broker_connection_id,account_ids_json) VALUES(?,?) ON CONFLICT(broker_connection_id) DO UPDATE SET account_ids_json=excluded.account_ids_json').run(id,JSON.stringify(ids));
@@ -566,10 +566,10 @@ live.post('/api/live/mirror-disconnect',async c=>{
 live.post('/api/live/mirror',async c=>{
  const requestedAt=performance.now();
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
- if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a Topstep connection.'},400);
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a TopstepX connection.'},400);
  const db=c.get('db'),user=c.get('user'),owner=user.id;
  const connection=await brokerDb.findById(db,id);
- if(!connection||connection.owner!==owner||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Topstep connection not found.'},404);
+ if(!connection||connection.owner!==owner||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'TopstepX connection not found.'},404);
  const px=await pxConnDb.findByBrokerConnectionId(db,id);
  if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
  const encryptedToken=px.access_token,monitored=monitorIds(db,id),monitorKey=JSON.stringify(monitored);
@@ -850,9 +850,9 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  const captureProvider=(ms:number)=>{providerMs=ms;};
  const timing=(source:'provider'|'cache',readAt:number)=>({source,serverMs:Math.max(0,Math.round(performance.now()-started)),providerMs,normalizeMs:Math.max(0,Math.round(performance.now()-readAt-providerMs))});
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
- if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a Topstep connection.'},400);
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a TopstepX connection.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
- if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Topstep connection not found.'},404);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'TopstepX connection not found.'},404);
  const now=Date.now();
  for(const [key,value] of chartCatalogues)if(now-value.at>15*60_000&&!chartSlots.busy(key)&&(chartNext.get(key)??0)<now-60000)chartCatalogues.delete(key);
  for(const [key,until] of chartNext)if(until<=now&&!chartSlots.busy(key))chartNext.delete(key);
@@ -1161,7 +1161,7 @@ live.post('/api/live/session', async c => {
   if (!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest())) return c.json({ error: 'Explicit Live access key required for diagnostic session.' }, 403);
   const body = await c.req.json().catch(() => null);
   const id = body?.connectionId;
-  if (typeof id !== 'string' || !id || id.length > 128) return c.json({ error: 'Select a Topstep connection.' }, 400);
+  if (typeof id !== 'string' || !id || id.length > 128) return c.json({ error: 'Select a TopstepX connection.' }, 400);
   const now = Date.now();
   while (recent.length && recent[0] <= now - 60_000) recent.shift();
   if (issuing || recent.length >= 5) return c.json({ error: 'Too many session requests. Retry in a minute.' }, 429);
@@ -1170,19 +1170,19 @@ live.post('/api/live/session', async c => {
   try {
     const db = c.get('db'), user = c.get('user');
     const connection = await brokerDb.findById(db, id);
-    if (!connection || connection.owner !== user.id || connection.broker !== 'projectx'||!liveProviderEnabled(db,id)) return c.json({ error: 'Topstep connection not found.' }, 404);
+    if (!connection || connection.owner !== user.id || connection.broker !== 'projectx'||!liveProviderEnabled(db,id)) return c.json({ error: 'TopstepX connection not found.' }, 404);
     const px = await pxConnDb.findByBrokerConnectionId(db, id);
     if (!px?.username || !px.api_key) return c.json({ error: 'Stored Topstep credentials unavailable.' }, 400);
     // Issue a separate token, not the journal's stored bearer token.
     // No database update, no order endpoint, no raw provider errors.
     const key = await decrypt(px.api_key, c.env.ENCRYPTION_KEY);
     const token = await new ProjectXAPI().authenticate(px.username, key, AbortSignal.timeout(12_000));
-    if (typeof token !== 'string' || !token) return c.json({ error: 'Topstep authentication returned no token.' }, 502);
+    if (typeof token !== 'string' || !token) return c.json({ error: 'TopstepX authentication returned no token.' }, 502);
     // Re-check the admin key after asynchronous authentication in case it
     // was rotated/disabled while this request was running.
     if (!liveRequestAuthorized(c)||!verifyLiveAccess(c.req.header('X-RR-Live-Key'),readLiveAccessDigest())||!liveProviderEnabled(db,id)) return c.json({ error: 'Live access has been revoked.' }, 403);
     return c.json({ token, expiresAt: now + 24 * 60 * 60 * 1000 });
-  } catch { return c.json({ error: 'Could not authenticate the stored Topstep connection.' }, 502); }
+  } catch { return c.json({ error: 'Could not authenticate the stored TopstepX connection.' }, 502); }
   finally { issuing = false; }
 });
 

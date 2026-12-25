@@ -2,8 +2,8 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {watchLabel,toggleAccount}=require('./positionMonitorView');
-test('the switch says what the monitor is doing',()=>{
- assert.match(watchLabel({enabled:false},0),/Enable notifications/);assert.equal(watchLabel({enabled:false},1),'Off');
+test('the status line says what Babylon is doing',()=>{
+ assert.match(watchLabel({enabled:false},0),/Choose a device/);assert.equal(watchLabel({enabled:false},1),'Off');
  assert.match(watchLabel({enabled:true,lastSeenAgoMs:null},1),/waiting/);
  assert.equal(watchLabel({enabled:true,watching:1,lastSeenAgoMs:12000},1),'On · 1 account · last checked 12 seconds ago');
  assert.match(watchLabel({enabled:true,watching:2,lastSeenAgoMs:400000},1),/2 accounts · last checked 7 minutes ago · cannot reach/);

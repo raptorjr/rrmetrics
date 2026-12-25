@@ -64,8 +64,10 @@ function createTradingRecorder({wall=Date.now,mono=()=>typeof performance!=='und
   stopTimer?.unref?.();
   return finish;
  }
- function report(){const src=capture??frozen;return {schema:'rr-trading-trace-v1',clockOriginUtc:new Date(startedAt).toISOString(),recording:!!capture,startedAt:src?.startedAt??null,endedAt:src?.endedAt??null,dropped:capture?dropped:frozen?.dropped??0,scope:'browser document; aliases local to this report; no provider payloads or credentials',events:(src?.events??ring).map(e=>({...e}))};}
- return {record,start,stop,deferStop,report,isRecording,subscribeRecording,status:()=>({recording:!!capture,count:(capture??frozen)?.events.length??ring.length,dropped:capture?dropped:frozen?.dropped??0}),nextOperation:()=>++op,nextRequest:()=>++request};
+ // `recent` ignores an earlier recording: what just happened is always the
+ // rolling history, never an old capture.
+ function report({recent=false}={}){const src=recent?capture:capture??frozen;return {schema:'rr-trading-trace-v1',clockOriginUtc:new Date(startedAt).toISOString(),recording:!!capture,startedAt:src?.startedAt??null,endedAt:src?.endedAt??null,dropped:capture?dropped:frozen?.dropped??0,scope:'browser document; aliases local to this report; no provider payloads or credentials',events:(src?.events??ring).map(e=>({...e}))};}
+ return {record,start,stop,deferStop,report,isRecording,subscribeRecording,status:()=>({recording:!!capture,recorded:!!frozen,count:(capture??frozen)?.events.length??ring.length,dropped:capture?dropped:frozen?.dropped??0}),nextOperation:()=>++op,nextRequest:()=>++request};
 }
 // The relay uses envelopes, not bare orders/positions. Explicit terminal
 // removals have no working object; never inherit stale details.

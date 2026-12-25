@@ -164,10 +164,26 @@ async function main() {
       assert.equal(geometry[1].appearance,'none');
     };
     await checkAccountControlGeometry(44);
-    assert.equal(await phone.getByRole('button',{name:'Notifications',exact:true}).count(),0);
-    assert.equal(await phone.getByRole('button',{name:'Level Scanner',exact:true}).count(),0);
-    assert.equal(await phone.getByRole('link',{name:'Open demo',exact:true}).count(),0);
-    const openLiveAction=async name=>{await phone.getByRole('button',{name:'Live settings',exact:true}).click();const menu=phone.getByRole('dialog',{name:'Live settings'});await menu.getByRole('link',{name:'Open demo',exact:true}).waitFor();await menu.getByRole('button',{name:'Monitored accounts',exact:true}).waitFor();await menu.getByRole('button',{name,exact:true}).click();};
+    // Without a chart the gear still offers what needs none. The demo and the
+    // technical details wait for developer tools.
+    await phone.getByRole('button',{name:'Chart options',exact:true}).click();
+    const gear=phone.getByRole('dialog',{name:'Chart options',exact:true});
+    await gear.getByText('The chart settings appear here when a chart is open.',{exact:true}).waitFor();
+    assert.equal(await gear.getByRole('link',{name:'Open demo'}).count(),0);
+    await gear.getByRole('button',{name:'Report a problem',exact:true}).click();
+    const reportDialog=phone.getByRole('dialog',{name:'Report a problem',exact:true});
+    {
+      const [download]=await Promise.all([phone.waitForEvent('download'),reportDialog.getByRole('button',{name:'Save what just happened',exact:true}).click()]);
+      assert.equal(download.suggestedFilename(),'rr-problem-report.json');
+      const saved=JSON.parse(await require('node:fs/promises').readFile(await download.path(),'utf8'));
+      assert.equal(saved.schema,'rr-trading-trace-v1');assert.equal(saved.recording,false);
+    }
+    await reportDialog.getByRole('button',{name:'Start recording',exact:true}).click();
+    await reportDialog.getByRole('button',{name:'Stop recording',exact:true}).click();
+    await reportDialog.getByRole('button',{name:'Save recording',exact:true}).waitFor();
+    await reportDialog.getByRole('button',{name:'Back',exact:true}).click();
+    await gear.getByRole('button',{name:'Close',exact:true}).click();
+    const openAlertSettings=async()=>{await phone.getByRole('button',{name:'Chart options',exact:true}).click();await gear.getByRole('button',{name:'Alert settings',exact:true}).click();};
     // Stub only browser subscription provisioning; use the real service
     // worker registration, built UI, authenticated API, encryption and DB.
     // The fixture server intercepts exactly this synthetic endpoint.
@@ -184,97 +200,72 @@ async function main() {
         return s;
       };
     },mockSubscription);
-    await openLiveAction('Notifications');
-    const notifications=phone.getByRole('dialog',{name:'Notifications',exact:true});
-    await notifications.getByText('No registered devices.',{exact:true}).waitFor();
+    await openAlertSettings();
+    const alertSettings=phone.getByRole('dialog',{name:'Alert settings',exact:true});
+    await alertSettings.getByRole('button',{name:'Add this device',exact:true}).waitFor();
+    await alertSettings.getByText('No TopstepX connection is enabled for Live.',{exact:true}).waitFor();
     assert.equal(await phone.evaluate(()=>window.rrFixtureSubscribeCount),0,'Must not subscribe before user gesture');
-    await notifications.getByLabel('Device name').fill('Fixture phone');
-    await notifications.getByRole('button',{name:'Enable notifications on this device',exact:true}).click();
-    await notifications.getByText('Fixture phone',{exact:true}).waitFor();
-    await notifications.getByText('This device',{exact:true}).waitFor();
+    await alertSettings.getByRole('button',{name:'Add this device',exact:true}).click();
+    const device=alertSettings.locator('[data-alert-device]');
+    await device.getByText('This device',{exact:true}).waitFor();
     assert.equal(await phone.evaluate(()=>window.rrFixtureSubscribeCount),1);
-    await notifications.getByRole('button',{name:'Close',exact:true}).click();
-    await openLiveAction('Notifications');
-    await notifications.getByRole('button',{name:'Refresh this device',exact:true}).waitFor();
-    assert.equal(await notifications.getByLabel('Device name').inputValue(),'Fixture phone');
-    await notifications.getByRole('button',{name:'Refresh this device',exact:true}).click();
-    await notifications.getByText(/Device refreshed/).waitFor();
-    await notifications.getByText('Fixture phone',{exact:true}).waitFor();
-    await notifications.getByRole('button',{name:'Send test',exact:true}).click();
-    await notifications.getByText(/Push service accepted the test/).waitFor();
-    await notifications.getByText(/HTTP 201/).waitFor();
-    assert.equal(await notifications.getByRole('button',{name:/^Send test \(\d+s\)$/}).isDisabled(),true);
+    await device.getByRole('button',{name:/This device/}).click();
+    await device.getByLabel('Device name').fill('Fixture phone');
+    await device.getByRole('button',{name:'Rename',exact:true}).click();
+    await device.getByText('Fixture phone',{exact:true}).waitFor();
+    await alertSettings.getByRole('button',{name:'Close',exact:true}).click();
+    await openAlertSettings();
+    await device.getByRole('button',{name:/Fixture phone/}).click();
+    await device.getByRole('button',{name:'Reconnect',exact:true}).click();
+    await alertSettings.getByText(/connected again/).waitFor();
+    await device.getByText('Fixture phone',{exact:true}).waitFor();
+    await device.getByRole('button',{name:'Send test',exact:true}).click();
+    await alertSettings.getByText(/Test sent/).waitFor();
+    assert.equal(await device.getByRole('button',{name:/^Send test \(\d+s\)$/}).isDisabled(),true);
     assert.equal(await phone.evaluate(async()=>!!(await navigator.serviceWorker.getRegistration('/'))),true);
-    await notifications.getByRole('button',{name:'Disable',exact:true}).click();
-    await notifications.getByText('Disabled',{exact:true}).waitFor();
-    assert.equal(await notifications.getByRole('button',{name:/^Send test/}).isDisabled(),true);
-    await notifications.getByRole('button',{name:'Enable',exact:true}).click();
-    await notifications.getByText('Enabled',{exact:true}).waitFor();
+    const sendTo=device.getByRole('checkbox',{name:'Send to Fixture phone',exact:true});
+    await sendTo.click();await waitInPhone(on=>document.querySelector('[aria-label="Send to Fixture phone"]').checked===on,false);
+    assert.equal((await post(phone,'notifications/status')).data.devices[0].enabled,false);
+    await sendTo.click();await waitInPhone(on=>document.querySelector('[aria-label="Send to Fixture phone"]').checked===on,true);
+    assert.equal((await post(phone,'notifications/status')).data.devices[0].enabled,true);
     // Seed an exact synthetic delivery into this isolated temporary DB only.
     // No token, key, scheduler or real provider socket is involved.
     const Database=require('better-sqlite3'),fixtureDb=new Database(path.join(dir,'rrmetrics.db'));
     fixtureDb.pragma('foreign_keys = ON');fixtureDb.pragma('busy_timeout = 5000');
     try{
       const owner=fixtureDb.prepare('SELECT id FROM profiles ORDER BY created_at LIMIT 1').get().id;
-      fixtureDb.prepare("INSERT INTO broker_connections(id,owner,broker,label) VALUES (?,?,'projectx','Scanner fixture')").run('scanner-fixture',owner);
-      fixtureDb.prepare("INSERT INTO projectx_connections(id,broker_connection_id) VALUES (?,?)").run('scanner-fixture-px','scanner-fixture');
-      fixtureDb.prepare("INSERT INTO projectx_market_contracts(broker_connection_id,contract_id,market_key,name,tick_size,last_active,first_seen_ms,last_seen_ms,observation_source) VALUES (?,?,?,?,?,1,?,?,'catalogue')").run('scanner-fixture','CON.F.US.MGC.G27','CON.F.US.MGC','Micro Gold',0.1,Date.now(),Date.now());
-      await notifications.getByRole('button',{name:'Close',exact:true}).click();
-      await openLiveAction('Level Scanner');
-      const configuredScanner=phone.getByRole('dialog',{name:'Level Scanner',exact:true});
-      await configuredScanner.getByText('Scanner fixture',{exact:true}).waitFor();
-      await configuredScanner.getByRole('button',{name:'Enable monitoring',exact:true}).click();
-      await phone.getByRole('dialog',{name:'Enable background monitoring?'}).getByRole('button',{name:'Enable monitoring',exact:true}).click();
-      await configuredScanner.getByRole('button',{name:'Disable monitoring',exact:true}).waitFor();
-      await configuredScanner.getByRole('button',{name:'New alert',exact:true}).click();
-      await configuredScanner.getByLabel('Alert name').fill('Fixture gold high');
-      await configuredScanner.getByLabel('Price level').fill('100.1');
-      await configuredScanner.getByRole('button',{name:'Create alert',exact:true}).click();
-      let alert=configuredScanner.locator('[data-level-alert]').filter({hasText:'Fixture gold high'});
-      await alert.getByText('Armed',{exact:true}).waitFor();
-      assert.equal((await post(phone,'level-alerts/status')).data.alerts[0].level,100.1);
-      await configuredScanner.getByRole('button',{name:'Close',exact:true}).click();
-      await openLiveAction('Level Scanner');
-      await alert.getByText('Armed',{exact:true}).waitFor();
-      await alert.getByRole('button',{name:'Pause',exact:true}).click();
-      await alert.getByText('Paused',{exact:true}).waitFor();
-      await alert.getByRole('button',{name:'Rearm',exact:true}).click();
-      await alert.getByText('Armed',{exact:true}).waitFor();
-      await alert.getByRole('button',{name:'Edit',exact:true}).click();
-      await configuredScanner.getByLabel('Price level').fill('101.2');
-      await configuredScanner.getByRole('button',{name:'Save changes',exact:true}).click();
-      await alert.getByText('Armed',{exact:true}).waitFor();
-      const editedTouch=(await post(phone,'level-alerts/status')).data.alerts[0];
-      assert.equal(editedTouch.level,101.2);assert.equal(editedTouch.condition,'touch');assert.equal(editedTouch.timeframe,'1m');
-      await alert.getByRole('button',{name:'History',exact:true}).click();
-      await configuredScanner.getByText('No triggers recorded.',{exact:true}).waitFor();
-      await alert.getByRole('button',{name:'Delete',exact:true}).click();
-      await phone.getByRole('dialog',{name:'Delete alert?'}).getByRole('button',{name:'Delete',exact:true}).click();
-      await configuredScanner.getByText('No alerts yet.',{exact:true}).waitFor();
-      await configuredScanner.getByRole('button',{name:'Disable monitoring',exact:true}).click();
-      await configuredScanner.getByRole('button',{name:'Enable monitoring',exact:true}).waitFor();
+      fixtureDb.prepare("INSERT INTO broker_connections(id,owner,broker,label) VALUES (?,?,'projectx','Alert fixture')").run('alert-fixture',owner);
+      fixtureDb.prepare("INSERT INTO projectx_connections(id,broker_connection_id) VALUES (?,?)").run('alert-fixture-px','alert-fixture');
+      fixtureDb.prepare("INSERT INTO projectx_market_contracts(broker_connection_id,contract_id,market_key,name,tick_size,last_active,first_seen_ms,last_seen_ms,observation_source) VALUES (?,?,?,?,?,1,?,?,'catalogue')").run('alert-fixture','CON.F.US.MGC.G27','CON.F.US.MGC','Micro Gold',0.1,Date.now(),Date.now());
+      // An alert starts its own monitoring; there is no switch to forget.
       assert.equal((await post(phone,'level-alerts/status')).data.sources[0].monitoringEnabled,false);
-      assert.equal(await configuredScanner.evaluate(el=>el.scrollWidth<=el.clientWidth+2),true,'Scanner dialog must fit phone viewport');
-      await configuredScanner.getByRole('button',{name:'Close',exact:true}).click();
+      const created=(await post(phone,'level-alerts/create-touch',{sourceId:'alert-fixture',contractId:'CON.F.US.MGC.G27',name:'MGC @ 100.1',level:100.1,timeframe:'1m'})).data;
+      assert.equal(created.sources[0].monitoringEnabled,true);assert.equal(created.alerts[0].status,'armed');assert.equal(created.alerts[0].lastTrigger,null);
+      // Four choices, off by default, saved as they are tapped.
+      const messages=alertSettings.locator('[data-position-messages="alert-fixture"]');
+      await messages.waitFor();
+      const orders=messages.getByRole('checkbox',{name:/^Order problems/});
+      assert.deepEqual(await messages.getByRole('checkbox').evaluateAll(all=>all.map(x=>x.checked)),[false,false,false,false]);
+      // The explanation is behind the ?, and reading it changes nothing.
+      const about=phone.getByText(/An order still working after its position is closed/);
+      assert.equal(await about.count(),0);
+      await messages.getByRole('button',{name:'About Order problems',exact:true}).click();
+      await about.waitFor();assert.equal(await orders.isChecked(),false);
+      const aboutBox=await about.boundingBox();assert.ok(aboutBox.x>=0&&aboutBox.x+aboutBox.width<=393,'The explanation must fit the phone');
+      await messages.getByRole('button',{name:'About Order problems',exact:true}).click();await about.waitFor({state:'detached'});
+      await orders.click();await messages.getByText(/^On ·/).waitFor();assert.equal(await orders.isChecked(),true);
+      assert.equal((await post(phone,'position-monitor/status')).data.sources[0].options.orders,true);
+      await orders.click();await messages.getByText(/^On ·/).waitFor({state:'detached'});
+      assert.equal((await post(phone,'position-monitor/status')).data.sources[0].enabled,false);
+      assert.equal(await alertSettings.evaluate(el=>el.scrollWidth<=el.clientWidth+2),true,'Alert settings must fit the phone');
     }finally{
-      fixtureDb.prepare("DELETE FROM broker_connections WHERE id='scanner-fixture'").run();
+      fixtureDb.prepare("DELETE FROM broker_connections WHERE id='alert-fixture'").run();
       fixtureDb.close();
     }
-    await openLiveAction('Notifications');
-    await notifications.getByText('Fixture phone',{exact:true}).waitFor();
-    await notifications.getByRole('button',{name:'Remove',exact:true}).click();
-    await phone.getByRole('dialog',{name:'Remove notification device?'}).getByRole('button',{name:'Remove',exact:true}).click();
-    await notifications.getByText('No registered devices.',{exact:true}).waitFor();
-    await notifications.getByRole('button',{name:'Close',exact:true}).click();
-    // Real scanner API and built responsive UI, no provider configured in this fixture.
-    await openLiveAction('Level Scanner');
-    const scanner=phone.getByRole('dialog',{name:'Level Scanner',exact:true});
-    await scanner.getByText('No supported Live providers configured.',{exact:true}).waitFor();
-    await scanner.getByText('No alerts yet.',{exact:true}).waitFor();
-    assert.equal(await scanner.getByRole('button',{name:'New alert',exact:true}).isDisabled(),true);
-    await scanner.getByRole('button',{name:'Manage notifications',exact:true}).click();
-    await notifications.getByText('No registered devices.',{exact:true}).waitFor();
-    await notifications.getByRole('button',{name:'Close',exact:true}).click();
+    await device.getByRole('button',{name:'Remove',exact:true}).click();
+    await phone.getByRole('dialog',{name:'Remove Fixture phone?'}).getByRole('button',{name:'Remove',exact:true}).click();
+    await device.waitFor({state:'detached'});
+    await alertSettings.getByRole('button',{name:'Close',exact:true}).click();
     const deniedPush=await outside.request.post(origin+'/api/notifications/status',{headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},data:{}});
     assert.equal(deniedPush.status(),401);
     for(const [label,section] of [['Positions','positions'],['History','history'],['Stats','stats'],['Trade','trade']]){
@@ -330,13 +321,11 @@ async function main() {
     await phone.locator('.rr-live-desktop-header').waitFor();
     assert.equal(await phone.locator('[data-live-workspace]').getByRole('group',{name:'Statistics period',exact:true}).count(),1);
     assert.equal(await phone.locator('[data-live-workspace]').getByRole('group',{name:'History period',exact:true}).count(),0);
-    assert.equal(await phone.getByRole('button',{name:'Level Scanner',exact:true}).count(),0);
-    assert.equal(await phone.getByRole('button',{name:'Notifications',exact:true}).count(),0);
-    assert.equal(await phone.getByRole('link',{name:'Open demo',exact:true}).count(),0);
     await phone.getByRole('button',{name:'Live settings',exact:true}).click();
-    const desktopGear=phone.getByRole('dialog',{name:'Live settings',exact:true});
-    await desktopGear.getByRole('link',{name:'Open demo',exact:true}).waitFor();
-    await desktopGear.getByRole('button',{name:'Monitored accounts',exact:true}).waitFor();
+    // Nothing else is in the desktop gear, so it opens on the report itself.
+    const desktopGear=phone.getByRole('dialog',{name:'Report a problem',exact:true});
+    await desktopGear.getByRole('button',{name:'Save what just happened',exact:true}).waitFor();
+    assert.equal(await desktopGear.getByRole('button',{name:'Back',exact:true}).count(),0);
     await desktopGear.getByRole('button',{name:'Close',exact:true}).click();
     assert.equal(await phone.locator('[data-mobile-trading]').count(),0);
     await touch.send('Emulation.setTouchEmulationEnabled',{enabled:false});
@@ -383,6 +372,21 @@ async function main() {
     await resumeSwitch.waitFor();
     await Promise.all([phone.waitForRequest(req=>new URL(req.url()).pathname==='/api/live/mirror'),resumeSwitch.click()]);
     await phone.locator('[role="switch"][aria-label="Connect Resume fixture"][aria-checked="true"]').waitFor();
+    // The plug holds the connection, the accounts and the lock, nothing else.
+    const plug=phone.locator('[data-connections-menu]');
+    const shownAccounts=plug.getByRole('button',{name:/^Accounts shown in Live/});
+    await waitInPhone(()=>[...document.querySelectorAll('[data-connections-menu] button')].some(b=>b.textContent.startsWith('Accounts shown in Live')&&!b.disabled));
+    await plug.getByRole('button',{name:'Lock browser',exact:true}).waitFor();
+    assert.doesNotMatch(await plug.innerText(),/Diagnostics|History collection|device check|REST monitoring/);
+    if(process.env.RR_MENU_SHOTS)await phone.screenshot({path:path.join(process.env.RR_MENU_SHOTS,'plug.png')});
+    await shownAccounts.click();
+    const accountsDialog=phone.getByRole('dialog',{name:'Accounts shown in Live',exact:true});
+    const allAccounts=accountsDialog.getByRole('checkbox',{name:'All active accounts, also new ones',exact:true});
+    assert.equal(await allAccounts.isChecked(),true);
+    await allAccounts.uncheck();
+    await accountsDialog.getByText('New accounts are not added by themselves while you choose them here.',{exact:true}).waitFor();
+    if(process.env.RR_MENU_SHOTS)await phone.screenshot({path:path.join(process.env.RR_MENU_SHOTS,'accounts.png')});
+    await accountsDialog.getByRole('button',{name:'Cancel',exact:true}).click();
     failConnectionList=true;
     await Promise.all([phone.waitForRequest(req=>new URL(req.url()).pathname==='/api/live/mirror',{timeout:20000}),phone.reload()]);
     // The failed first local verification retries automatically, then restores
@@ -478,18 +482,11 @@ async function main() {
     assert.equal(await tfPicker.getByRole('button',{name:'15m',exact:true}).count(),0);
     await phone.mouse.click(3,3);
     await tfPicker.waitFor({state:'hidden'});
-    // Verify the compact edit in the full chart menu, and the reverse path.
-    await chartControls.getByRole('button',{name:'More chart options'}).click();
-    const fullToolbar=demo.locator('.tcw-grid-active-toolbar');
-    await fullToolbar.waitFor({state:'visible'});
-    await fullToolbar.locator('.tcw-tf-more').click();
-    const nativeStar=phone.locator('[data-tf-star="15m"]:visible').first();
-    await nativeStar.waitFor();
-    assert.equal(await nativeStar.getAttribute('aria-pressed'),'false');
-    await nativeStar.click();
-    assert.equal(await nativeStar.getAttribute('aria-pressed'),'true');
-    await phone.mouse.click(3,3);
-    await chartControls.getByRole('button',{name:'More chart options'}).click();
+    // A favourite chosen in one selector is in the other; no full toolbar.
+    await tfButton.click({delay:650});
+    const tfFavourites=phone.getByRole('dialog',{name:'Timeframe favourites',exact:true});
+    await tfFavourites.getByRole('button',{name:'Favourite 15m',exact:true}).click();
+    await tfFavourites.getByRole('button',{name:'Done',exact:true}).click();
     await tfButton.click();
     await tfPicker.getByRole('button',{name:'15m',exact:true}).waitFor();
     await phone.mouse.click(3,3);
@@ -515,9 +512,39 @@ async function main() {
     await draw.click();
     await waitInPhone(()=>document.querySelector('.rr-mobile-chart-controls')?.dataset.activeTool==='trendLine');
     await draw.click();
-    await chartControls.getByRole('button',{name:'More chart options'}).click();
-    await demo.locator('.tcw-grid-active-toolbar').waitFor({state:'visible'});
-    await chartControls.getByRole('button',{name:'More chart options'}).click();
+    // Chart options: undo what was drawn or changed, choose the chart type,
+    // and save a setting by leaving its page.
+    await chartControls.getByRole('button',{name:'Chart options',exact:true}).click();
+    const options=phone.getByRole('dialog',{name:'Chart options',exact:true});
+    assert.equal(await options.getByRole('button',{name:'Report a problem'}).count(),0,'the demo has nothing to report');
+    await options.getByRole('button',{name:/^Chart type/}).click();
+    const types=phone.getByRole('dialog',{name:'Chart type',exact:true});
+    assert.equal(await types.locator('[aria-pressed="true"]').count(),1);
+    await types.getByRole('button',{name:'Line',exact:true}).click();
+    await types.waitFor({state:'detached'});
+    await chartControls.getByRole('button',{name:'Chart options',exact:true}).click();
+    await options.getByRole('button',{name:/^Chart type\s*Line$/}).waitFor();
+    await options.getByRole('button',{name:'Undo',exact:true}).click();
+    assert.equal(await options.getByRole('button',{name:/^Chart type\s*Line$/}).count(),0);
+    assert.equal(await options.getByRole('button',{name:'Redo',exact:true}).isDisabled(),false);
+    await options.getByRole('button',{name:/^Order labels/}).click();
+    const labels=phone.getByRole('dialog',{name:'Order labels',exact:true});
+    await labels.getByRole('checkbox',{name:'Ticks',exact:true}).check();
+    await labels.getByRole('button',{name:'Back',exact:true}).click();
+    await options.getByRole('button',{name:/^Order labels\s*\$, Ticks · right$/}).waitFor();
+    await options.getByRole('button',{name:/^Trades on chart/}).click();
+    const trades=phone.getByRole('dialog',{name:'Trades on chart',exact:true});
+    await trades.getByRole('radio',{name:'Last',exact:true}).check();
+    await trades.getByLabel('Number of completed trades').fill('0');
+    assert.equal(await trades.getByRole('button',{name:'Done',exact:true}).isDisabled(),true);
+    await trades.getByLabel('Number of completed trades').fill('7');
+    await trades.getByRole('button',{name:'Done',exact:true}).click();
+    await options.getByRole('button',{name:/^Trades on chart\s*Last 7$/}).waitFor();
+    await options.getByRole('button',{name:'More chart settings',exact:true}).click();
+    const nativeSettings=phone.locator('.tcw-set[role="dialog"]');
+    await nativeSettings.waitFor();
+    await nativeSettings.locator('.tcw-modal-close').click();
+    await nativeSettings.waitFor({state:'hidden'});
     await compact.waitFor();
     assert.equal(await compact.locator('.tcw-grid-active-toolbar').isVisible(),false);
     await chartControls.getByRole('button',{name:'Indicators',exact:true}).click();

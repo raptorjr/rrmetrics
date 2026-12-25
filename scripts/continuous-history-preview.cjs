@@ -126,6 +126,8 @@ async function verifyPreview() {
         }else assert.equal(action,'status');
         return route.fulfill({json:action==='create'?{...scanner,sharedDrawings}:scanner});
       }
+      if(url.pathname==='/api/position-monitor/status')return route.fulfill({json:{running:true,devices:1,sources:[],messages:[]}});
+      if(url.pathname==='/api/notifications/status')return route.fulfill({json:{publicKey:'AA',serverNow:Date.now(),devices:[],currentId:null}});
       if (url.pathname.startsWith('/api/') && url.pathname !== '/api/live/market-continuous-preview') return route.fulfill({json:{}});
       assert.equal(url.pathname, '/api/live/market-continuous-preview');
       const request=route.request().postDataJSON(),tf=request.timeframe??'1d';
@@ -591,9 +593,9 @@ async function verifyPreview() {
           await hiddenFixture.locator('.tcw-grid-active-toolbar .tcw-toolbar-more').click();
           await page.getByRole('menuitemcheckbox',{name:'Price alerts',exact:true}).click();
         }
-        await page.getByRole('dialog',{name:'Price notifications',exact:true}).waitFor();
+        await page.getByRole('dialog',{name:'Alerts',exact:true}).waitFor();
       };
-      const notificationDialog=page.getByRole('dialog',{name:'Price notifications',exact:true});
+      const notificationDialog=page.getByRole('dialog',{name:'Alerts',exact:true});
       const closeNotifications=()=>notificationDialog.getByRole('button',{name:'Close',exact:true}).click();
       const highlightedRow=()=>notificationDialog.locator('[data-highlighted="true"]');
       await page.evaluate(id=>window.scannerChart().selectDrawing(id),ordinaryRay);
@@ -623,8 +625,8 @@ async function verifyPreview() {
       await highlightedRow().getByText('15m',{exact:true}).waitFor();
       assert.equal(scanner.alerts.find(a=>a.attached_drawing_id===ordinaryRay).status,'paused');
       assert.equal(await page.evaluate(()=>window.scannerWidget().getTimeframe()),'1m');
-      // Both scanner timestamp displays must use RR preferences rather than
-      // the browser locale or local clock (the chosen instant crosses midnight).
+      // Times must use RR preferences rather than the browser locale or local
+      // clock (the chosen instant crosses midnight).
       const previousDatePreferences=await page.evaluate(()=>{
         const keys=['rrmetrics_date_format','rrmetrics_time_format','rrmetrics_time_zone'];
         const previous=keys.map(key=>[key,localStorage.getItem(key)]);
@@ -632,23 +634,15 @@ async function verifyPreview() {
         return previous;
       });
       // Opening settings must preserve the list and selection.
-      await notificationDialog.getByRole('button',{name:'Monitoring settings',exact:true}).click();
-      const monitoringDialog=page.getByRole('dialog',{name:'Level Scanner',exact:true});
-      await monitoringDialog.locator('[data-level-scanner]').waitFor();
-      await monitoringDialog.getByText('Subscribed to market feed · Last trade 10.11.2026 00:30',{exact:true}).waitFor();
-      await monitoringDialog.locator('[data-level-alert]').first().getByRole('button',{name:'History',exact:true}).click();
-      await monitoringDialog.getByText('10.11.2026 00:45 · CON.F.US.MGC.G27',{exact:true}).waitFor();
-      await monitoringDialog.getByRole('button',{name:'Close',exact:true}).click();
-      await monitoringDialog.waitFor({state:'detached'});
+      // when the alert last triggered is shown in the same way.
+      scanner.alerts.find(a=>a.attached_drawing_id===ordinaryRay).lastTrigger={at:Date.UTC(2026,10,9,23,45),price:3800};
+      await highlightedRow().getByText(/Last 10\.11\.2026 00:45/).waitFor();
+      const settingsDialog=page.getByRole('dialog',{name:'Alert settings',exact:true});
+      await notificationDialog.getByRole('button',{name:'Alert settings',exact:true}).click();
+      await settingsDialog.locator('[data-alert-settings]').waitFor();
+      await settingsDialog.getByRole('button',{name:'Back',exact:true}).click();
       await highlightedRow().getByText('15m',{exact:true}).waitFor();
-      await notificationDialog.getByRole('button',{name:'Monitoring settings',exact:true}).click();
-      await monitoringDialog.waitFor();
-      await monitoringDialog.getByText('Subscribed to market feed · Last trade 10.11.2026 00:30',{exact:true}).waitFor();
       await page.evaluate(previous=>{for(const [key,value] of previous){if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);}},previousDatePreferences);
-      assert.equal(await monitoringDialog.evaluate(el=>el.contains(document.activeElement)||el===document.activeElement),true,'focus must belong to top modal');
-      assert.equal(await monitoringDialog.getAttribute('aria-modal'),'true');
-      await page.keyboard.press('Escape');
-      await monitoringDialog.waitFor({state:'detached'});
       await highlightedRow().waitFor();
       assert.equal(scannerRequests.filter(r=>r.action==='create-touch').length,1);
       await highlightedRow().getByRole('button',{name:/^Arm /}).click();
@@ -658,9 +652,10 @@ async function verifyPreview() {
       assert.equal(scanner.alerts.some(a=>a.attached_drawing_id===ordinaryRay),false);
       assert.deepEqual(sharedDrawings.drawings.find(d=>d.id===ordinaryRay),movedRay);
       assert.equal(await page.evaluate(id=>window.scannerChart().getDrawings().find(d=>d.id===id).anchors[0].price,ordinaryRay),movedRay.anchors[0].price);
-      await notificationDialog.getByRole('button',{name:'+ Add manual level',exact:true}).click();
+      await notificationDialog.getByRole('button',{name:'+ Add alert',exact:true}).click();
+      await notificationDialog.getByRole('button',{name:'Price',exact:true}).click();
       await notificationDialog.getByLabel('Price level',{exact:true}).fill('3700');
-      await notificationDialog.getByRole('button',{name:'Add level',exact:true}).click();
+      await notificationDialog.getByRole('button',{name:'Add alert',exact:true}).click();
       const manualRow=notificationDialog.locator('[data-notification-id]').filter({hasText:/MGC @\s*3,?700\.0/});
       await manualRow.waitFor();
       assert.equal(scanner.alerts.find(a=>a.level===3700)?.condition,'touch');
@@ -735,13 +730,13 @@ async function verifyPreview() {
     await page.waitForFunction(()=>window.mobilePersistenceWidget?.()?.getChart().getData().length>20);
     {
       const mobileControls=mobileWorkspace.getByRole('toolbar',{name:'Mobile chart controls'});
-      const bell=mobileControls.getByRole('button',{name:'Price notifications'});
+      const bell=mobileControls.getByRole('button',{name:'Alerts'});
       await bell.waitFor({state:'visible'});
-      assert.equal(await mobileControls.getByRole('button',{name:'More chart options'}).count(),0);
+      assert.equal(await mobileControls.getByRole('button',{name:'Chart options'}).count(),0);
       const bellBox=await bell.boundingBox(),controlsBox=await mobileControls.boundingBox();
       assert.ok(bellBox.x+bellBox.width<=controlsBox.x+controlsBox.width+1,'Bell fits in the mobile toolbar');
       await bell.click();
-      const mobileNotifications=page.getByRole('dialog',{name:'Price notifications',exact:true});
+      const mobileNotifications=page.getByRole('dialog',{name:'Alerts',exact:true});
       await mobileNotifications.waitFor({state:'visible'});
       await mobileNotifications.getByRole('button',{name:'Close',exact:true}).click();
       await mobileControls.getByRole('button',{name:'Select market'}).click();
@@ -749,14 +744,13 @@ async function verifyPreview() {
       await marketPicker.waitFor({state:'visible'});
       await marketPicker.getByRole('button',{name:'Close',exact:true}).click();
       assert.equal(await mobileWorkspace.locator('[data-rr-compact-chart]').count(),1);
-      await mobileWorkspace.getByRole('button',{name:'Live settings'}).click();
-      await page.getByRole('dialog',{name:'Live settings'}).getByRole('button',{name:'Chart options',exact:true}).click();
-      await mobileWorkspace.locator('.tcw-grid-active-toolbar').waitFor({state:'visible'});
-      assert.equal(await mobileWorkspace.locator('[data-rr-compact-chart]').count(),0);
-      await mobileWorkspace.getByRole('button',{name:'Live settings'}).click();
-      await page.getByRole('dialog',{name:'Live settings'}).getByRole('button',{name:'Hide chart options',exact:true}).click();
-      await mobileWorkspace.locator('[data-rr-compact-chart]').waitFor({state:'visible'});
-      await mobileWorkspace.locator('.tcw-grid-active-toolbar').waitFor({state:'hidden'});
+      await mobileWorkspace.getByRole('button',{name:'Chart options'}).click();
+      const chartMenu=page.getByRole('dialog',{name:'Chart options',exact:true});
+      await chartMenu.getByRole('button',{name:/^Chart type/}).waitFor();
+      await chartMenu.getByRole('button',{name:'Report a problem',exact:true}).waitFor();
+      assert.equal(await mobileWorkspace.locator('.tcw-grid-active-toolbar').isVisible(),false,'the menu never takes room from the chart');
+      await chartMenu.getByRole('button',{name:'Close',exact:true}).click();
+      assert.equal(await mobileWorkspace.locator('[data-rr-compact-chart]').count(),1);
     }
     const chartHeight=await mobileWorkspace.locator('.rr-mobile-chart').evaluate(el=>el.getBoundingClientRect().height);
     assert.ok(Math.abs(chartHeight-852*.49)<3,`Portrait chart height: ${chartHeight}`);

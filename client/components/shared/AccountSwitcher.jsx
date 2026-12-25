@@ -19,7 +19,7 @@ const BROKER_ICONS = {
   blue_guardian: { icon: '/assets/img/blueguardian.png', label: 'Blue Guardian Futures' },
   robinhood: { icon: '/assets/img/robinhood.svg', label: 'Robinhood' },
   webull: { icon: '/assets/img/webull.svg', label: 'Webull' },
-  projectx: { icon: '/assets/img/topstep.png', label: 'Topstep' },
+  projectx: { icon: '/assets/img/topstep.png', label: 'TopstepX' },
   tradezella: { icon: null, label: 'TradeZella' },
   'generic-csv': { icon: null, label: 'Generic CSV' },
   'csv-test': {icon:null,label:'CSV Test Accounts'},

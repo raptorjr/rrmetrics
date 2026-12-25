@@ -177,12 +177,12 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  }
  async function start(initialLayout=null){
   try{
-   onStatus('Loading Topstep markets…');
+   onStatus('Loading TopstepX markets…');
    const result=await serial('market-catalogue',{});
    if(!alive())return;
    archiveEnabled=result.archiveSupported===true;
    markets=providerChartMarkets(result.contracts,result.continuousHistories??result.continuousHistory);
-   if(!markets.length){onStatus('No contracts returned by Topstep.');publish();return;}
+   if(!markets.length){onStatus('No contracts returned by TopstepX.');publish();return;}
    const savedLayout=await initialLayout;
    if(!alive())return;
    primary=selectLiveStartupMarket(markets,savedLayout);

@@ -29,10 +29,13 @@ const MAX_ATTEMPTS=8,KEEP=100,START_MS=120000;
 const PRICE_EVERY_MS=10000,PRICE_VALID_MS=45000;
 export function monitorOptions(value:unknown):MonitorOptions|null{
  if(!value||typeof value!=='object'||Array.isArray(value))return null;
- const v=value as Record<string,unknown>;
- if(Object.keys(v).sort().join()!==Object.keys(DEFAULT_OPTIONS).sort().join()||[v.exits,v.beforeClose,v.noStop].some(x=>typeof x!=='boolean')||![5,10,15,30,60].includes(v.closeMinutes as number))return null;
+ // Settings saved before `orders` was a choice always had those messages.
+ const v={orders:true,...value} as Record<string,unknown>;
+ if(Object.keys(v).sort().join()!==Object.keys(DEFAULT_OPTIONS).sort().join()||[v.orders,v.exits,v.beforeClose,v.noStop].some(x=>typeof x!=='boolean')||![5,10,15,30,60].includes(v.closeMinutes as number))return null;
  return v as MonitorOptions;
 }
+// Babylon follows the account only while something here can send a message.
+export const monitorNeeded=(g:{options:MonitorOptions;levels:readonly Level[]})=>g.options.orders||g.options.exits||g.options.beforeClose||g.options.noStop||g.levels.length>0;
 export function monitorAccounts(value:unknown):number[]|null|undefined{
  if(value===null)return null;
  return Array.isArray(value)&&value.length>0&&value.length<=50&&value.every(n=>Number.isSafeInteger(n)&&n>0)&&new Set(value).size===value.length?value:undefined;
@@ -75,7 +78,7 @@ export class PositionMonitor{
    PRIMARY KEY(message_id,device_id));`);
  }
  connect(source:AccountSource){this.source=source;}
- private convert=(r:Row):Grant=>({owner:r.owner,source_id:r.source_id,credential_id:r.credential_id,origin:r.origin,generation:r.generation,accounts:JSON.parse(r.accounts_json),options:{...DEFAULT_OPTIONS,...JSON.parse(r.options_json)},levels:validLevels(JSON.parse(r.levels_json))??[]});
+ private convert=(r:Row):Grant=>({owner:r.owner,source_id:r.source_id,credential_id:r.credential_id,origin:r.origin,generation:r.generation,accounts:JSON.parse(r.accounts_json),options:{...DEFAULT_OPTIONS,orders:true,...JSON.parse(r.options_json)},levels:validLevels(JSON.parse(r.levels_json))??[]});
  private rows(origin:string|null):Row[]{
   return origin?this.db.prepare(`SELECT m.* FROM rr_position_monitor m JOIN device_auth_credentials c ON c.id=m.credential_id AND c.owner=m.owner AND c.origin=m.origin
    JOIN broker_connections b ON b.id=m.source_id AND b.owner=m.owner AND b.broker='projectx' WHERE m.origin=? LIMIT 64`).all(origin) as Row[]:[];
@@ -136,6 +139,12 @@ export class PositionMonitor{
   for(const row of this.rows(this.origin())){
    const g=this.convert(row),scope={owner:g.owner,sourceId:g.source_id};
    if(!this.liveEnabled()||!liveProviderEnabled(this.db,g.source_id)){this.source?.release(scope);continue;}
+   if(!monitorNeeded(g)){
+    // Start afresh next time: an old view is not a lost one.
+    this.source?.release(scope);this.states.delete(g.source_id);
+    if(row.state_json)this.db.prepare('UPDATE rr_position_monitor SET state_json=NULL WHERE owner=? AND source_id=? AND generation=?').run(g.owner,g.source_id,g.generation);
+    continue;
+   }
    this.source?.retain(scope,now+60000,()=>this.current(g));
    const seen=this.source?.observe(scope)??null;
    // After a restart the first read takes a moment; what was seen before it
@@ -198,7 +207,7 @@ export class PositionMonitor{
    sources:this.sources(owner).map(s=>{
     const g=grants.find(g=>g.source_id===s.id),state=g&&this.states.get(s.id),seen=this.source?.observe({owner,sourceId:s.id})??null;
     const watched=Object.entries(state?.accounts??{}).map(([,a])=>a.readAt);
-    return {...s,enabled:!!g,accounts:g?.accounts??null,options:g?.options??DEFAULT_OPTIONS,levels:g?.levels??[],
+    return {...s,enabled:!!g&&monitorNeeded(g),accounts:g?.accounts??null,options:g?.options??DEFAULT_OPTIONS,levels:g?.levels??[],
      values:g?Object.entries(this.values(g,seen,now)).map(([accountId,v])=>({accountId:Number(accountId),pnl:v.pnl,balance:v.balance,reason:v.reason??null})):[],
      available:(seen?.accounts??[]).filter(a=>seen!.snapshots.some(x=>x.accountId===a.id)).map(a=>({id:a.id,name:a.name})),
      watching:watched.length,lastSeenAgoMs:watched.length?Math.max(0,now-Math.min(...watched)):null};
