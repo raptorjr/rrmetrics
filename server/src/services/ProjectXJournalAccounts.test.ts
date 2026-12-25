@@ -75,6 +75,10 @@ test('adding, removing and returning accounts never touches other trades or make
   db.prepare("UPDATE broker_connections SET last_sync_time=?").run(new Date(now-10*DAY).toISOString());trade(8,'CON.F.US.MNQ.H27',8*DAY);assert.equal((await sync()).newTradesImported,1);assert.ok(!calls.some(c=>c.start.startsWith('2020')));
   // A corrected type reaches trades already there.
   await save([7,'xfa'],[8,'evaluation']);await sync();assert.ok(rows().filter(r=>r.account==='50KTC-V2-1').every(r=>r.is_eval===0));assert.equal(rows().length,5);
+  // A setup saved by the previous version: names and display names, no new fields.
+  db.prepare("UPDATE projectx_connections SET account_settings=? WHERE id='px'").run(JSON.stringify({7:{type:'xfa',displayName:'Main',currencyCode:'USD',accountName:'50KTC-V2-1'},8:{type:'evaluation',displayName:'',currencyCode:'USD',accountName:'100KTC-V2-2'},9:{type:'other',displayName:'',currencyCode:'USD',accountName:'PRAC-V2-1'}}));
+  s=await status();assert.deepEqual(s.accounts.map((a:any)=>[a.name,a.selected,a.isNew,a.importing]).sort(),[['100KTC-V2-2',true,false,false],['Main',true,false,false],['PRAC-V2-1',false,false,false]]);
+  const ids=rows().map(r=>r.id);assert.equal((await sync()).newTradesImported,0);assert.ok(!calls.some(c=>c.start.startsWith('2020')));assert.deepEqual(rows().map(r=>r.id),ids);assert.equal(rows().filter(r=>r.account==='Main').length,3);
   assert.equal((await post('auto-sync',{enabled:false})).status,200);assert.equal((await status()).autoSyncEnabled,false);assert.equal((await app.request('/api/projectx/reset-setup',{method:'POST'})).status,404);
  }finally{globalThis.fetch=real;}
 });
