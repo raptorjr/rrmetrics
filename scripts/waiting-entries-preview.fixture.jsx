@@ -42,6 +42,7 @@ window.fetch=async(url,init={})=>{const u=new URL(url,location.href),body=init.b
  T.misses.push(u.pathname);return json({},404);};
 const snap=()=>({accountReceivedAt:Date.now(),nextPollMs:10000,accounts:[{id:7,name:'PRAC-V2-1-1',displayName:'Practice',balance:50000,canTrade:true,practiceEligible:true}],snapshots:[{accountId:7,available:true,receivedAt:Date.now(),orderCoverage:'complete',positions:T.position?[{id:5,contractId,side:T.position.type===1?'Long':'Short',size:T.position.size,averagePrice:T.position.averagePrice}]:[],orders:T.orders.map(o=>({...o,side:o.side===0?'Buy':'Sell'}))}],histories:[]});
 const noop=()=>{};
+require('../client/utils/developerTools').setDeveloperTools(true);
 function App(){
  const [s,set]=React.useState(snap);React.useEffect(()=>{const f=()=>set(snap());listeners.add(f);const t=setInterval(f,4000);return()=>{listeners.delete(f);clearInterval(t);};},[]);
  const request=React.useCallback(async(action,body)=>{const end=Math.floor(Date.now()/60000)*60,bar=(time,i,n)=>{const p=i===n-1?3642.4:r(3642.4+Math.sin(i/6)*7),o=i?r(p-.8*Math.cos(i/6)):p;return {time,open:o,high:r(Math.max(o,p)+1.2),low:r(Math.min(o,p)-1.2),close:p,volume:10};};

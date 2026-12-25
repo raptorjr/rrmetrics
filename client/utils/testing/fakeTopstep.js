@@ -4,7 +4,7 @@ const {createBracketTrading,bracketView}=require('../practiceBracketTrading');
 const {validPlan}=require('../practiceWaitingEntries');
 const accountId=77,contractId='CON.F.US.MGC.G27',tick=.1;
 const r=v=>Number((Math.round(v/tick)*tick).toPrecision(14));
-function topstep({tick=.1,price=3642.4,contractId='CON.F.US.MGC.G27',risk=500,bracket=true,target=true,lag=0,answer={},fill=true,readFails=0,others=[]}={}){
+function topstep({tick=.1,price=3642.4,contractId='CON.F.US.MGC.G27',risk=500,bracket=true,target=true,lag=0,answer={},fill=true,readFails=0,others=[],walk=null,turnBracket=true}={}){
  const r=v=>Number((Math.round(v/tick)*tick).toPrecision(14));
  let next=100,mark=price,position=null,orders=[...others],at=0,history=[],lastId=null,saves=true;const sent=[],ended=new Map(),stored=new Map();
  const plans={load:async()=>structuredClone([...stored.values()]),save:async p=>{if(!saves)throw Error('save');assert.ok(validPlan(p),JSON.stringify(p));stored.set(p.tag,structuredClone(p));},remove:async tag=>{stored.delete(tag);}};
@@ -22,8 +22,11 @@ function topstep({tick=.1,price=3642.4,contractId='CON.F.US.MGC.G27',risk=500,br
  const trade=(side,size)=>{
   const n=(position?sign()*position.size:0)+(side===0?1:-1)*size,opened=!position;
   const flip=!!position&&n!==0&&Math.sign(n)!==sign();if(flip){position=null;sync();}
-  position=n?{id:5,accountId,contractId,type:n>0?1:2,size:Math.abs(n),averagePrice:position?.averagePrice??mark}:null;sync(opened||flip);
+  position=n?{id:5,accountId,contractId,type:n>0?1:2,size:Math.abs(n),averagePrice:position?.averagePrice??mark}:null;sync(opened||flip&&turnBracket);
  };
+ // walk: a market that moves with time and fills what it touches.
+ let moving=false;
+ const delay=async ms=>{at+=ms;if(!walk||moving)return;moving=true;for(let i=0;i<Math.ceil(ms/500);i++){mark=r(mark+walk()*tick);for(const o of [...orders]){if(!orders.includes(o)||o.foreign)continue;const buy=o.side===0,hit=o.type===4?(buy?mark>=o.stopPrice:mark<=o.stopPrice):(buy?mark<=o.limitPrice:mark>=o.limitPrice);if(!hit)continue;const native=!o.customTag;fillOrder(orders.find(x=>x.id===o.id));if(native)break;}}moving=false;};
  const io={accountId,authorize:async()=>answer.locked!==true,
   readBook:async()=>{if(readFails-->0)throw Error('read');if(lag&&history.length){const old=history.filter(h=>h.until>at);if(old.length)return old[0].book;}return snap();},
   send:async(route,b)=>{
@@ -49,7 +52,8 @@ function topstep({tick=.1,price=3642.4,contractId='CON.F.US.MGC.G27',risk=500,br
  const check=()=>{for(const type of [1,4])assert.ok(orders.filter(o=>o.type===type&&/^rrp-in-/.test(o.customTag??'')).reduce((n,o)=>n+o.size,0)<=(position?.size??0),'too many separate orders');};
  const fillOrder=(o,n=o.size-(o.fillVolume??0),price=o.limitPrice??o.stopPrice)=>{const filled=(o.fillVolume??0)+n;orders=orders.filter(x=>x.id!==o.id);if(filled<o.size)orders.push({...o,fillVolume:filled});else ended.set(o.id,{...o,status:2,fillVolume:filled,updateTimestamp:String(1000+ended.size)});if(!position)mark=price;trade(o.side,n);};
  io.readOrder=async n=>{const o=ended.get(n);if(!o)throw Error('unknown');return {...o};};
- const engine=createBracketTrading({io,plans,contractId,tickSize:tick,mark:()=>mark,delay:async ms=>{at+=ms;},clock:()=>at});
- return {engine,sent,io,plans:()=>[...stored.values()],failSaves:()=>{saves=false;},answer,view:()=>bracketView(snap(),contractId),setMark:m=>{mark=m;},routes:()=>sent.map(s=>s[0]),seen:()=>{const p=bracketView(snap(),contractId).position;return p&&{side:p.side,size:p.size};},trade,fillOrder,size:()=>position?.size??0,orders:()=>orders,rough:list=>{orders=list(orders);}};
+ const engine=createBracketTrading({io,plans,contractId,tickSize:tick,mark:()=>mark,delay,clock:()=>at});
+ io.verifyPractice=async()=>{};
+ return {engine,sent,io,delay,clock:()=>at,mark:()=>mark,plans:()=>[...stored.values()],failSaves:()=>{saves=false;},answer,view:()=>bracketView(snap(),contractId),setMark:m=>{mark=m;},routes:()=>sent.map(s=>s[0]),seen:()=>{const p=bracketView(snap(),contractId).position;return p&&{side:p.side,size:p.size};},trade,fillOrder,size:()=>position?.size??0,orders:()=>orders,rough:list=>{orders=list(orders);}};
 }
 module.exports={topstep,accountId,contractId,tick,r};

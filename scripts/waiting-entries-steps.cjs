@@ -35,4 +35,12 @@ module.exports=async({page,T,orders,shot,assert})=>{
  await place('limit',3648,'SELL');await wait(()=>window.T.orders.some(o=>o.limitPrice===3648),'TP line');assert.equal(await waiting(),0);
  await place('limit',3640,'BUY');await wait(()=>window.T.prefs.waitingEntries[0]?.orderId,'order that adds');await page.evaluate(()=>{for(const e of document.querySelectorAll('*'))e.scrollTop=0;});await page.waitForTimeout(700);await shot('adding');
  const close=await button('closePosition');await page.touchscreen.tap(close.x,close.y);await wait(()=>!window.T.position&&window.T.orders.length===0&&window.T.prefs.waitingEntries.length===0,'closed with its waiting order');
+ // 8. The Practice tests for the phone, one of them run through the panel.
+ await page.getByRole('button',{name:/Independent order tests/}).click();
+ for(const name of [/^10\./,/^11\./,/^12\./,/^13\./,/^14\./])await page.getByLabel(name).uncheck();
+ await page.getByLabel(/TopstepX is set to/).check();await page.getByRole('button',{name:/Independent order tests/}).evaluate(e=>e.scrollIntoView({block:'start'}));await page.waitForTimeout(300);await shot('tests');
+ await page.getByRole('button',{name:'Run selected tests'}).click();
+ for(let i=0;i<2;i++){await page.waitForFunction(()=>window.T.orders.some(o=>/^rrp-en/.test(o.customTag??'')),null,{timeout:20000});await page.waitForTimeout(1200);await T(()=>window.T.fill(0));if(!i)await page.waitForFunction(()=>!window.T.orders.some(o=>/^rrp-en/.test(o.customTag??''))&&window.T.position?.type===1,null,{timeout:10000});await page.waitForTimeout(500);}
+ await page.getByText(/All tests answered/).waitFor({timeout:40000});await page.getByText(/Works as intended/).evaluate(e=>e.scrollIntoView({block:'center'}));await page.waitForTimeout(300);await shot('tests-result');
+ assert.deepEqual(await T(()=>[window.T.orders.length,window.T.position]),[0,null]);
 };

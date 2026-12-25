@@ -165,4 +165,4 @@ Owner decisions, a trial to be judged in use:
 
 `settle` runs when the account view no longer matches the plans. It decides from TopstepX's own answers, including what became of an order that is gone (`Order/searchById`), and does nothing while an answer is missing.
 
-Tested offline only, and in a real browser at phone size (`scripts/waiting-entries-preview.cjs`). **Not yet known at TopstepX:** whether a waiting order that fills gets both native orders (ORDER-11 showed the stop), partial fills, and how the bracket behaves when an opposite order turns the position around. Trailing entries are not part of this.
+Tested offline only, and in a real browser at phone size (`scripts/waiting-entries-preview.cjs`). **Not yet known at TopstepX:** whether a waiting order that fills gets both native orders (ORDER-11 showed the stop), partial fills, and how the bracket behaves when an opposite order turns the position around. ORDER-11 tests 9–14 ask TopstepX this from the phone. Trailing entries are not part of this.
