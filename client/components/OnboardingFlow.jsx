@@ -112,7 +112,7 @@ const MORE_BROKERS = [
   { key: 'top_one_futures', label: 'Top One Futures', icon: '/assets/img/toponefutures.png', subtitle: 'Prop firm' },
   { key: 'fundednext_futures', label: 'FundedNext Futures', icon: '/assets/img/fundednext.png', subtitle: 'Prop firm' },
   { key: 'blue_guardian', label: 'Blue Guardian Futures', icon: '/assets/img/blueguardian.png', subtitle: 'Prop firm' },
-  { key: 'topstep', label: 'Topstep (ProjectX)', icon: '/assets/img/topstep.png', subtitle: 'Prop firm', separate: true },
+  { key: 'topstep', label: 'TopstepX', icon: '/assets/img/topstep.png', subtitle: 'Prop firm', separate: true },
 ];
 
 const ALL_ONBOARD_BROKERS = [...PRIMARY_BROKERS, ...MORE_BROKERS];

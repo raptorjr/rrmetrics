@@ -24,8 +24,8 @@ function syncRefreshState(previous,connections){
 // Separate manual and automatic notices: a background poll must not hide an
 // in-flight manual request or allow a duplicate manual submission.
 function automaticImportNotice(result){
- if(result?.error)return createSyncNotice('Topstep automatic sync failed: '+result.error,{error:true,duration:6000});
- if(result?.partial||result?.openPositionMismatch)return createSyncNotice('Topstep reconciliation needs attention. Check provider settings.',{error:true,duration:6000});
+ if(result?.error)return createSyncNotice('TopstepX automatic sync failed: '+result.error,{error:true,duration:6000});
+ if(result?.partial||result?.openPositionMismatch)return createSyncNotice('TopstepX reconciliation needs attention. Check provider settings.',{error:true,duration:6000});
  return null;
 }
 function createSyncNotice(message,{busy=false,error=false,duration=4000}={}){

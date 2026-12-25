@@ -648,3 +648,6 @@ The owner requested removing the arbitrary fixed bracket 1000-tick ceiling for a
 
 ### Compact position bracket Practice experiment
 See E-COMPACT-PRACTICE. MGC only, explicit session opt-in, real fixed native 10,000-tick pair per unit, exact verified child identity before chart compaction; account order details remain authoritative. No durable cross-device presentation or unattended repricing. Owner Practice acceptance pending.
+
+### Phone menus and naming (owner decisions, 2026-12-25)
+One clear job per icon on the phone: gear = the chart, plug = the TopstepX connection, bell = Alerts. No separate monitoring switches: an alert or a chosen message is itself the request to watch. No warning-type message is on without the user's choice. Alerts show their last trigger, not a history. Report a problem must stay reachable on the phone without developer tools, because Live on the phone has no way to Settings. Say TopstepX for the platform and Topstep only for the company. RR's own chart settings live once, in `client/components/settings/ChartSettingGroups.jsx`; the desktop Settings dialog still shows them as one list and is to be restructured with the owner at the PC.

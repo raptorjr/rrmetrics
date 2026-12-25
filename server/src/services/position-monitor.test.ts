@@ -33,19 +33,20 @@ async function fixture(){
  return {db,w,post,run,register,messages,restart:()=>{monitor=make();},get monitor(){return monitor;}};
 }
 const stop=(id:number,size:number)=>({id,contractId:C,side:'Sell',size,type:4,status:1,stopPrice:6890});
+const ORDERS={...DEFAULT_OPTIONS,orders:true};
 test('off until the user turns it on from a signed-in device with notifications',async()=>{
- const f=await fixture(),save={sourceId:'one',accounts:null,options:DEFAULT_OPTIONS,levels:[] as unknown[]};
+ const f=await fixture(),save={sourceId:'one',accounts:null,options:ORDERS,levels:[] as unknown[]};
  assert.notEqual((await f.post('status',{},false)).status,200);assert.equal((await f.post('status',{},true,'https://evil.example')).status,403);
- const s=(await f.post('status')).data;assert.equal(s.sources.length,1);assert.equal(s.sources[0].enabled,false);assert.deepEqual(s.sources[0].options,{exits:false,beforeClose:false,noStop:false,closeMinutes:15});
+ const s=(await f.post('status')).data;assert.equal(s.sources.length,1);assert.equal(s.sources[0].enabled,false);assert.deepEqual(s.sources[0].options,{orders:false,exits:false,beforeClose:false,noStop:false,closeMinutes:15});
  f.w.position={contractId:C,side:'Long',size:2,averagePrice:6900};await f.run(5);assert.equal(f.w.retained,null);
  assert.equal((await f.post('save',save)).status,409);await f.register();
- for(const bad of [{...save,accounts:[]},{...save,accounts:[1.5]},{...save,options:{...DEFAULT_OPTIONS,closeMinutes:7}},{...save,options:{}},{...save,levels:[{accountId:7,kind:'day-loss',amount:-5}]},{...save,levels:'x'}])assert.equal((await f.post('save',bad)).status,400);
+ for(const bad of [{...save,accounts:[]},{...save,accounts:[1.5]},{...save,options:{...ORDERS,closeMinutes:7}},{...save,options:{}},{...save,levels:[{accountId:7,kind:'day-loss',amount:-5}]},{...save,levels:'x'}])assert.equal((await f.post('save',bad)).status,400);
  assert.equal((await f.post('save',{...save,sourceId:'theirs'})).status,404);
  const on=await f.post('save',save);assert.equal(on.data.sources[0].enabled,true);await f.run(1);assert.equal(f.w.retained!(),true);
  const off=await f.post('disable',{sourceId:'one'});assert.equal(off.data.sources[0].enabled,false);assert.ok(f.w.released);f.db.close();
 });
 test('a leftover order on a Combine reaches the phone once, also across a restart, and nothing is sent to the provider',async()=>{
- const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:[7],options:DEFAULT_OPTIONS,levels:[] as unknown[]});
+ const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:[7],options:ORDERS,levels:[] as unknown[]});
  f.w.position={contractId:C,side:'Long',size:3,averagePrice:6900};f.w.orders=[stop(1,3),stop(2,1)];await f.run(10);assert.equal(f.w.sent,0);
  f.restart();f.w.reading=false;await f.run(30);assert.deepEqual(f.messages(),[]);f.w.reading=true;
  f.w.position=null;f.w.orders=[stop(2,1)];await f.run(4);assert.equal(f.w.sent,0);assert.ok(f.w.checks);await f.run(4);
@@ -55,7 +56,7 @@ test('a leftover order on a Combine reaches the phone once, also across a restar
 });
 test('a failed message is tried again, but not once the problem is gone or the permission is withdrawn',async()=>{
  for(const after of ['retry','solved','off'] as const){
-  const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:DEFAULT_OPTIONS,levels:[] as unknown[]});
+  const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:ORDERS,levels:[] as unknown[]});
   f.w.position={contractId:C,side:'Long',size:3,averagePrice:6900};f.w.orders=[stop(1,3),stop(2,1)];await f.run(3);
   f.w.status=503;f.w.position=null;f.w.orders=[stop(2,1)];await f.run(8);const failed=f.w.sent;assert.ok(failed>=1);
   f.w.status=201;if(after==='solved')f.w.orders=[];if(after==='off')f.w.live=false;await f.run(60);
@@ -63,13 +64,13 @@ test('a failed message is tried again, but not once the problem is gone or the p
  }
 });
 test('two problems at once do not wait for the pause between price alerts',async()=>{
- const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:DEFAULT_OPTIONS,levels:[] as unknown[]});
+ const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:ORDERS,levels:[] as unknown[]});
  const other={...stop(9,2),contractId:'CON.F.US.MGC.G27'};f.w.position={contractId:C,side:'Long',size:3,averagePrice:6900};f.w.orders=[stop(1,3)];await f.run(3);
  f.w.position={...f.w.position,contractId:other.contractId};f.w.orders=[stop(1,3),other];await f.run(3);f.w.position=null;await f.run(9);
  assert.equal(f.messages().length,2);assert.equal(f.w.sent,2);f.db.close();
 });
 test('removing the passkey ends the permission',async()=>{
- const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:DEFAULT_OPTIONS,levels:[] as unknown[]});assert.equal(f.monitor.grants().length,1);
+ const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:ORDERS,levels:[] as unknown[]});assert.equal(f.monitor.grants().length,1);
  f.db.prepare("DELETE FROM device_auth_credentials WHERE id='phone'").run();assert.equal(f.monitor.grants().length,0);f.db.close();
 });
 test('the closing time follows each market; a short pause is not a close',()=>{
@@ -83,7 +84,7 @@ test('the closing time follows each market; a short pause is not a close',()=>{
 test('own levels: today\'s loss with the open position, once a day, on any account',async()=>{
  const f=await fixture();await f.register();f.db.prepare("INSERT INTO projectx_market_contracts(broker_connection_id,contract_id,market_key,name,tick_size,tick_value,last_active,first_seen_ms,last_seen_ms,observation_source) VALUES('one',?,'CON.F.US.EP','ESH7',.25,12.5,1,1,1,'catalogue')").run(C);
  const levels=[{accountId:7,kind:'day-loss',amount:1800},{accountId:7,kind:'balance-below',amount:48000}];
- await f.post('save',{sourceId:'one',accounts:null,options:DEFAULT_OPTIONS,levels});await f.run(3);assert.equal(f.w.priceReads,0);
+ await f.post('save',{sourceId:'one',accounts:null,options:ORDERS,levels});await f.run(3);assert.equal(f.w.priceReads,0);
  // Lost 1,000 and 5 in costs today; long 2 from 6900, $50 a point.
  f.w.balance=48995;f.w.trades=[{id:1,accountId:7,contractId:C,creationTimestamp:new Date(f.w.now-1000).toISOString(),price:6900,profitAndLoss:-1000,fees:4,commissions:1,side:1,size:1,voided:false,orderId:1,fillId:1}];
  f.w.position={contractId:C,side:'Long',size:2,averagePrice:6900};f.w.orders=[stop(1,2)];f.w.price=6893;await f.run(20);
@@ -94,7 +95,24 @@ test('own levels: today\'s loss with the open position, once a day, on any accou
  assert.ok(f.w.priceReads<=17,'about every ten seconds: '+f.w.priceReads);f.db.close();
 });
 test('own levels: a result that cannot be calculated is said, not guessed',async()=>{
- const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:DEFAULT_OPTIONS,levels:[{accountId:7,kind:'day-loss',amount:100}]});
+ const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:ORDERS,levels:[{accountId:7,kind:'day-loss',amount:100}]});
  f.w.position={contractId:C,side:'Long',size:2,averagePrice:6900};f.w.price=6000;await f.run(170);assert.deepEqual(f.messages(),[]);await f.run(30);
  assert.deepEqual(f.messages().map(m=>m.title),['Cannot check your levels · 50K Combine']);assert.match(f.messages()[0].body,/No recent price for ES\./);await f.run(300);assert.equal(f.messages().length,1);f.db.close();
+});
+test('Babylon watches only while a message or an amount is chosen, and forgets the old view in between',async()=>{
+ const f=await fixture(),save={sourceId:'one',accounts:[7],options:ORDERS,levels:[] as unknown[]};await f.register();
+ assert.equal((await f.post('save',save)).data.sources[0].enabled,true);f.w.position={contractId:C,side:'Long',size:2,averagePrice:6900};await f.run(3);f.w.released=0;
+ const off=(await f.post('save',{...save,options:DEFAULT_OPTIONS})).data.sources[0];assert.equal(off.enabled,false);assert.deepEqual(off.accounts,[7]);
+ await f.run(1);assert.ok(f.w.released);f.w.retained=null;await f.run(300);assert.equal(f.w.retained,null);assert.equal(f.w.sent,0);
+ await f.post('save',{...save,options:DEFAULT_OPTIONS,levels:[{accountId:7,kind:'day-loss',amount:1800}]});await f.run(1);assert.ok(f.w.retained);
+ await f.post('save',save);await f.run(5);assert.deepEqual(f.messages(),[]);f.db.close();
+});
+test('the last message can be turned off without a device',async()=>{
+ const f=await fixture(),save={sourceId:'one',accounts:null,options:DEFAULT_OPTIONS,levels:[] as unknown[]};
+ assert.equal((await f.post('save',save)).status,200);assert.equal((await f.post('save',{...save,options:ORDERS})).status,409);f.db.close();
+});
+test('settings from before the choice keep the order problem messages',async()=>{
+ const f=await fixture();await f.register();const {orders,...old}=ORDERS;
+ const s=(await f.post('save',{sourceId:'one',accounts:null,options:old,levels:[]})).data.sources[0];assert.equal(s.options.orders,true);
+ f.db.prepare("UPDATE rr_position_monitor SET options_json=?").run(JSON.stringify(old));assert.equal((await f.post('status')).data.sources[0].options.orders,true);f.db.close();
 });

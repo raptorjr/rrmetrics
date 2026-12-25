@@ -33,19 +33,19 @@ async function run(){
    if(diagnostics){await mkdir(diagnostics,{recursive:true});await context.tracing.start({screenshots:true,snapshots:true,sources:false});}
    try{
     await page.goto('http://preview.test/');
-    const dialog=page.getByRole('dialog',{name:'Price notifications'});
+    const dialog=page.getByRole('dialog',{name:'Alerts'});
     const manual=dialog.locator('[data-notification-id="manual"]');
     const linked=dialog.locator('[data-notification-id="linked"]');
     const price=manual.getByRole('button',{name:/Edit price MGC/});
     await price.waitFor();
-    await dialog.getByRole('button',{name:'+ Add manual level',exact:true}).click();
+    await dialog.getByRole('button',{name:'+ Add alert',exact:true}).click();
     const marketSelect=dialog.getByRole('combobox',{name:'Market',exact:true});
     await marketSelect.locator('option').first().waitFor({state:'attached'});
     assert.deepEqual(await marketSelect.locator('option').allTextContents(),['MGCZ6 · Micro Gold','MNQH27 · Micro Nasdaq','ZZH27 · Provider instrument']);
     await marketSelect.selectOption({label:'MNQH27 · Micro Nasdaq'});
     assert.equal(await marketSelect.inputValue(),'CON.F.US.MNQ.H27');
     await dialog.getByLabel('Price level',{exact:true}).fill('21000.25');
-    await dialog.getByRole('button',{name:'Add level',exact:true}).click();
+    await dialog.getByRole('button',{name:'Add alert',exact:true}).click();
     await marketSelect.waitFor({state:'detached'});
     assert.equal(await price.innerText(),'4,000.0');
     assert.equal(await linked.getByRole('button',{name:/Edit price/}).count(),0);

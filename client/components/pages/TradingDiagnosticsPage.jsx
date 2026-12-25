@@ -2,17 +2,45 @@ const React=require('react');
 const {useState,useEffect,useSyncExternalStore}=React;
 const trace=require('../../utils/tradingDiagnostics');
 const {liveRequest}=require('../../utils/liveAccess');
+// A phone's home-screen app has no download folder; there the share sheet
+// saves or sends the file. Everywhere else it is an ordinary download.
+async function deliverReport(report){
+ const name='rr-problem-report.json',text=JSON.stringify(report,null,2);
+ if(window.matchMedia?.('(pointer: coarse)').matches&&navigator.canShare){
+  for(const type of ['application/json','text/plain']){
+   const file=new File([text],type==='text/plain'?name.replace('.json','.txt'):name,{type});
+   if(!navigator.canShare({files:[file]}))continue;
+   try{await navigator.share({files:[file]});return 'Report ready.';}
+   catch(e){if(e?.name==='AbortError')return '';break;}
+  }
+ }
+ const url=URL.createObjectURL(new Blob([text],{type:'application/json'})),a=document.createElement('a');
+ a.href=url;a.download=name;document.body.appendChild(a);
+ try{a.click();return 'Report saved.';}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+}
 function TradingDiagnosticsControls(){
  const [status,setStatus]=useState(()=>trace.status()),[message,setMessage]=useState('');
  useEffect(()=>{const timer=setInterval(()=>setStatus(trace.status()),500);return()=>clearInterval(timer);},[]);
  const run=fn=>{fn();setStatus(trace.status());setMessage('');};
- async function copy(){
-  try{await navigator.clipboard.writeText(JSON.stringify(trace.report(),null,2));setMessage('Diagnostic report copied.');}
-  catch{setMessage('Clipboard unavailable. Use Save report instead.');}
- }
- function save(){try{const url=URL.createObjectURL(new Blob([JSON.stringify(trace.report(),null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='rr-trading-diagnostics.json';document.body.appendChild(a);try{a.click();setMessage('Report download requested.');}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}}catch{setMessage('Could not save report. Use Copy diagnostic report instead.');}}
- const button='rounded border border-border px-3 py-2 text-sm disabled:opacity-40';
- return <div className="space-y-4"><p className="text-sm text-text-secondary">Start recording, close this panel or return to Live, perform your normal operations, then return here to stop and export one chronological report. Recent history is included automatically.</p><div role="status" className="text-sm">{status.recording?'Recording':'Not recording'} · {status.count} events{status.dropped?' · '+status.dropped+' events omitted (recording limit)':''}</div><div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={status.recording} onClick={()=>run(trace.start)}>Start recording</button><button type="button" className={button} disabled={!status.recording} onClick={()=>run(trace.stop)}>Stop recording</button><button type="button" className={button} onClick={copy}>Copy diagnostic report</button><button type="button" className={button} onClick={save}>Save report</button></div>{message&&<p role="status" className="text-sm">{message}</p>}<p className="text-xs text-text-secondary">Local to this browser tab. No additional provider calls. Up to 10,000 events or 30 minutes per recording, with a bounded recent-history buffer. No passwords, tokens, account IDs or raw payloads. Includes operational market prices and timings; review before sharing. Reloading the page clears the recording.</p><p className="text-xs text-text-secondary">For a single-button automated test, use Automated Practice test in the connected Live Practice order panel.</p></div>;
+ const save=async options=>{try{setMessage(await deliverReport(trace.report(options)));}catch{setMessage('Could not save the report. Use Copy instead.');}};
+ const copy=async options=>{
+  try{await navigator.clipboard.writeText(JSON.stringify(trace.report(options),null,2));setMessage('Report copied.');}
+  catch{setMessage('Could not copy the report. Use Save instead.');}
+ };
+ const button='w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm min-h-[44px] disabled:opacity-40',note='text-xs text-text-secondary';
+ const recorded=!status.recording&&status.recorded;
+ return <div className="space-y-4" data-problem-report>
+  {!status.recording&&<div className="space-y-2"><strong className="block text-sm">Something just went wrong</strong><p className={note}>Saves about the last 3 minutes. Do this before you reload RR.</p>
+   <button type="button" className={button+' font-semibold'} onClick={()=>save({recent:true})}>Save what just happened</button>
+   <button type="button" className="text-xs underline text-text-secondary min-h-[32px]" onClick={()=>copy({recent:true})}>Copy instead</button></div>}
+  <div className="space-y-2"><strong className="block text-sm">I can make it happen again</strong>
+   <p role="status" className={note}>{status.recording?'Recording · '+status.count+' events. Close this and repeat the problem, then come back and stop.':recorded?'Recording finished · '+status.count+' events'+(status.dropped?' · '+status.dropped+' left out (limit reached)':'')+'.':'Records for up to 30 minutes, including the minutes before you start.'}</p>
+   {status.recording?<button type="button" className={button+' font-semibold'} onClick={()=>run(trace.stop)}>Stop recording</button>
+    :<button type="button" className={button} onClick={()=>run(trace.start)}>{recorded?'Start a new recording':'Start recording'}</button>}
+   {recorded&&<div className="flex gap-2"><button type="button" className={button} onClick={()=>save()}>Save recording</button><button type="button" className={button} onClick={()=>copy()}>Copy recording</button></div>}</div>
+  {message&&<p role="status" className="text-sm">{message}</p>}
+  <p className={note}>The report holds what RR did, with prices and quantities, but no passwords, account names or account numbers. It stays on this device until you send it.</p>
+ </div>;
 }
 const KIND_LABELS={'order-missing':'Order the stream never sent','order-stale':'Order shown with older state','order-extra':'Order the stream still showed','position-missing':'Position the stream never sent','position-stale':'Position shown with older state','position-extra':'Position the stream still showed','trade-missing':'Fill the stream never sent'};
 const seconds=ms=>ms==null?'–':(ms/1000).toFixed(ms<10000?1:0)+' s';
@@ -25,7 +53,7 @@ function StreamReliability(){
  const t=data?.total,kinds=t?Object.entries(t.byKind??{}).filter(([,v])=>v.late||v.missed):[];
  return <section className="space-y-2 rounded border border-border p-4" aria-labelledby="stream-reliability">
   <div className="flex items-center justify-between"><h2 id="stream-reliability" className="font-semibold">Live stream reliability</h2><button type="button" className="rounded border border-border px-3 py-1 text-sm" onClick={load}>Refresh</button></div>
-  <p className="text-sm text-text-secondary">Each Topstep REST check (every 10 s with Live open) is compared with what the live stream alone showed. Missed = the stream never delivered the change; late = it arrived after REST had shown it. Observation only.</p>
+  <p className="text-sm text-text-secondary">Each TopstepX REST check (every 10 s with Live open) is compared with what the live stream alone showed. Missed = the stream never delivered the change; late = it arrived after REST had shown it. Observation only.</p>
   {error&&<p role="alert" className="text-sm text-red-500">{error}</p>}
   {t&&<><dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
    <div><dt className="text-text-secondary">Checks</dt><dd>{t.checks.toLocaleString()}</dd></div>

@@ -101,3 +101,9 @@ test('manual trading phase timings are exported without journal observation cont
  assert.equal(verified.actionToVerificationMs,680);assert.equal(verified.submitToVerificationMs,560);
  assert.doesNotMatch(JSON.stringify(r.report()),/private|drawings|strategy/);
 });
+test('what just happened is never replaced by an older recording',()=>{
+ let ms=0;const trace=createTradingRecorder({wall:()=>1000+ms,mono:()=>ms,preMs:1000});
+ assert.equal(trace.status().recorded,false);trace.start();trace.record('submit-start');trace.stop();assert.equal(trace.status().recorded,true);
+ ms=5000;trace.record('submit-error');
+ assert.deepEqual(trace.report({recent:true}).events.map(e=>e.event),['submit-error']);assert.ok(trace.report().events.some(e=>e.event==='submit-start'));
+});

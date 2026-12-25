@@ -230,7 +230,7 @@ const SyncPopup = ({ isOpen, onClose, triggerReload }) => {
                   {activePxConnections.map((conn) => (
                     <ConnectionRow
                       key={conn.connectionId}
-                      name="Topstep"
+                      name="TopstepX"
                       connection={conn}
                       brokerType="projectx"
                       onSync={triggerReload}

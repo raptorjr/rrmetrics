@@ -283,7 +283,7 @@ const App = () => {
     { apiBase: '/api/robinhood', brokerParam: null,                  label: 'Robinhood' },
     // Topstep has its own server-side scheduler. Do not sync it again from the
     // browser on every application mount or page refresh.
-    { apiBase: '/api/projectx',  brokerParam: null,                  label: 'Topstep', autoSyncOnMount: false },
+    { apiBase: '/api/projectx',  brokerParam: null,                  label: 'TopstepX', autoSyncOnMount: false },
   ];
 
   // Auto-sync brokers on mount
@@ -409,7 +409,7 @@ const App = () => {
 
       for (const conn of conns) {
         try {
-          const isTopstep = broker.name === 'Topstep';
+          const isTopstep = broker.name === 'TopstepX';
           const res = await authFetch(`${broker.apiBase}/sync`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -430,10 +430,10 @@ const App = () => {
         }
       }
 
-      if (broker.name === 'Topstep') {
+      if (broker.name === 'TopstepX') {
         setManualSyncNotice(createSyncNotice(syncFailed
-          ? 'Topstep sync failed'
-          : `Topstep incremental sync complete — ${totalNewTrades} new trade${totalNewTrades === 1 ? '' : 's'} imported`,{error:syncFailed}));
+          ? 'TopstepX sync failed'
+          : `TopstepX incremental sync complete — ${totalNewTrades} new trade${totalNewTrades === 1 ? '' : 's'} imported`,{error:syncFailed}));
       } else if (totalSynced > 0) {
         setManualSyncNotice(createSyncNotice(`Synced ${totalSynced} new trade${totalSynced !== 1 ? 's' : ''} from ${broker.name}`));
       } else if (syncFailed) {

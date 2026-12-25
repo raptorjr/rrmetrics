@@ -87,3 +87,25 @@ test('authenticated scanner API defaults off, validates exact markets, and deliv
  live=false;assert.equal((await post('arm',{id})).status,403);assert.equal((await post('disable',{sourceId:'one'})).status,200);
  }finally{runtime.close();db.close();}
 });
+
+test('an armed alert is watched without a switch, and shows when it last triggered',async()=>{
+ const db=new Database(':memory:');db.pragma('foreign_keys=ON');
+ db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'); CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT,label TEXT,created_at TEXT); INSERT INTO broker_connections VALUES ('one','owner','projectx','TopstepX','2026-01-01'); CREATE TABLE projectx_connections(broker_connection_id TEXT PRIMARY KEY); INSERT INTO projectx_connections VALUES ('one'); CREATE TABLE live_provider_settings(broker_connection_id TEXT PRIMARY KEY,enabled INTEGER); CREATE TABLE replay_chart_settings(user_id TEXT PRIMARY KEY,settings_json TEXT); CREATE TABLE projectx_market_contracts(broker_connection_id TEXT,contract_id TEXT,name TEXT,tick_size REAL,last_active INTEGER); INSERT INTO projectx_market_contracts VALUES ('one','A','Gold',0.1,1)");
+ deviceStore(db).registerVerifiedAndIssueSession(owner,{id:'phone',name:'Phone',publicKey:Uint8Array.of(1),counter:0,...site});
+ let live=true;const runtime=new LevelAlertRuntime(db,secret,()=>site.origin,()=>live,async()=>null);
+ const watching=()=>runtime.status(owner,site.origin).sources[0].monitoringEnabled;
+ assert.equal(runtime.watch(owner,'one','phone',site.origin),false,'no device yet');
+ const ec=createECDH('prime256v1');ec.generateKeys();
+ const device=await runtime.push.register(owner,'phone',site.origin,'Phone',{endpoint:'https://fcm.googleapis.com/fcm/send/fixture',keys:{p256dh:ec.getPublicKey().toString('base64url'),auth:randomBytes(16).toString('base64url')}},()=>true);
+ live=false;assert.equal(runtime.watch(owner,'one','phone',site.origin),false,'Live access off');live=true;assert.equal(watching(),false);
+ assert.equal(runtime.watch(owner,'missing','phone',site.origin),false);
+ assert.equal(runtime.watch(owner,'one','phone',site.origin),true);assert.equal(watching(),true);
+ const before=runtime.grants.list(site.origin)[0].generation;assert.equal(runtime.watch(owner,'one','phone',site.origin),true);assert.equal(runtime.grants.list(site.origin)[0].generation,before,'an existing permission is not replaced');
+ const market={provider:'projectx',sourceId:'one',contractId:'A'},id=runtime.alerts.create(owner,{name:'Gold',market,direction:'above',condition:'touch',timeframe:'1m',level:100})!;
+ const row=()=>runtime.status(owner,site.origin).alerts[0];assert.equal(row().lastTrigger,null);
+ for(const [i,at] of [1000,2000].entries()){runtime.alerts.setArmed(owner,id,true);runtime.alerts.recordTrades(owner,market,[{market,epoch:'e'+i,sequence:1,ms:at,price:100+i/10},{market,epoch:'e'+i,sequence:2,ms:at+1,price:100}]);}
+ runtime.alerts.setArmed(owner,id,true);assert.equal(row().status,'armed');assert.ok(row().lastTrigger!.at>=2000);assert.equal(row().lastTrigger!.price,100);
+ assert.equal(runtime.push.rename(owner,site.origin,device!,' My phone '),true);assert.equal(runtime.push.list(owner,site.origin).devices[0].name,'My phone');
+ for(const bad of ['','x'.repeat(65),'a\nb',5])assert.equal(runtime.push.rename(owner,site.origin,device!,bad),false);assert.equal(runtime.push.rename('other',site.origin,device!,'Nope'),false);
+ db.close();
+});

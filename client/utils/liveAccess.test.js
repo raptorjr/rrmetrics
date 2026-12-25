@@ -14,7 +14,7 @@ test('invalid keys and operations never hit the server; provider error bodies ar
  const noFetch=()=>{throw Error('unexpected network')};
  await assert.rejects(liveRequest('session','bad',{},undefined,noFetch),/Enter your RR/);
  await assert.rejects(liveRequest('order','a'.repeat(64),{},undefined,noFetch),/Invalid Live/);
- await assert.rejects(liveRequest('session','a'.repeat(64),{},undefined,async()=>({ok:false,status:502,json:async()=>({error:'secret'})})),/Stored Topstep authentication failed/);
+ await assert.rejects(liveRequest('session','a'.repeat(64),{},undefined,async()=>({ok:false,status:502,json:async()=>({error:'secret'})})),/Stored TopstepX authentication failed/);
 });
 
 test('mirror uses stored-session read route without returning any token, and expiry is distinguishable',async()=>{

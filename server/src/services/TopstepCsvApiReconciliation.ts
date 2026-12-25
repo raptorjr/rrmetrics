@@ -69,7 +69,7 @@ export function planTopstepCsvApiReconciliation(
   throw Error('CSV and API evidence must belong to the explicitly bound account.');
  }
  if(new Set(binding.contractIds.values()).size !== binding.contractIds.size){
-  throw Error('Each CSV contract needs a distinct ProjectX contract mapping.');
+  throw Error('Each CSV contract needs a distinct TopstepX contract mapping.');
  }
  const projection = reconstructProjectXPositions(api.legs,api.reinstatedVoidedOrderKeys);
  const unsafe = new Set(projection.unsafeInstrumentKeys);

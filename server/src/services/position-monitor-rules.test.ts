@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {BLIND_MS,DEFAULT_OPTIONS,emptyState,evaluateMonitor,type MonitorOptions,type MonitorState,type Observation,type Order,type Trade} from './position-monitor-rules';
-const C='CON.F.US.MGC.G27',ON:MonitorOptions={exits:true,beforeClose:true,noStop:true,closeMinutes:15};
+const C='CON.F.US.MGC.G27',ON:MonitorOptions={orders:true,exits:true,beforeClose:true,noStop:true,closeMinutes:15},ORDERS:MonitorOptions={...DEFAULT_OPTIONS,orders:true};
 const order=(id:number,type:number,size:number,price:number,side='Sell',more:Partial<Order>={}):Order=>({id,contractId:C,side,size,type,status:1,...(type===1?{limitPrice:price}:{stopPrice:price}),...more});
-function world(options:MonitorOptions=DEFAULT_OPTIONS,watched:number[]|null=null,closeAt:number|null=null){
+function world(options:MonitorOptions=ORDERS,watched:number[]|null=null,closeAt:number|null=null){
  let now=1_000_000,state:MonitorState=emptyState(now);
  const w={position:null as null|{side:string;size:number},orders:[] as Order[],trades:[] as Trade[],reading:true,options,sent:[] as string[],checks:0,
   // Babylon reads every 5 s when asked, otherwise once a minute.
@@ -70,4 +70,9 @@ test('an account that is not chosen is never reported, and a restart keeps what 
  const w=world();w.position={side:'Long',size:2};w.orders=[order(1,4,2,3640),order(2,4,1,3645)];w.step(61);
  // world() already stores and reloads the state as JSON at every step.
  w.reading=false;w.position=null;w.orders=[order(2,4,1,3645)];w.reading=true;assert.equal(w.step(80).length,1);
+});
+test('order problems are a choice: off means silent, and turning them on starts with what is there',()=>{
+ const w=world(DEFAULT_OPTIONS);w.position={side:'Long',size:3};w.orders=[order(1,4,3,3640),order(3,4,2,3645)];w.step(61);
+ w.position=null;w.orders=[order(3,4,2,3645)];assert.deepEqual(w.step(100),[]);w.reading=false;assert.deepEqual(w.step(400),[]);assert.deepEqual(w.state().blind,{});assert.equal(w.checks,0);
+ w.reading=true;w.options=ORDERS;assert.match(w.step(80).join(),/Leftover order/);
 });

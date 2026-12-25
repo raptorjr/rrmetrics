@@ -3,6 +3,8 @@ const {useState,useRef,useEffect}=React;
 const {authFetch}=require('../../helper');
 const {AppModal}=require('./AppModal');
 const ChartNotificationList=require('./ChartNotificationList');
+const AlertSettings=require('../settings/AlertSettings');
+const usePositionMonitor=require('./usePositionMonitor');
 const {widgetTimeframeFavorites}=require('../../utils/mobileChartControls');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
 const {chartStatusReadCurrent}=require('../../utils/chartReadRecovery');
@@ -14,16 +16,21 @@ const request=(action,body={},signal)=>action==='status'
 async function send(action,body,signal){
  const r=await authFetch('/api/level-alerts/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
  if(action==='status'&&!r.ok)throw Object.assign(Error('Alert read unavailable.'),{status:r.status});
- const value=await r.json();if(!r.ok)throw Error(value.error||'Scanner request failed.');return value;
+ const value=await r.json();if(!r.ok)throw Error(value.error||'Alerts are unavailable right now.');return value;
 };
 const btn='rounded-md border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
-function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onManage,onConverted,sharedReady,sharedDefinition,showControls=false}){
+// Mounted only while the popup is open, so nothing extra is read otherwise.
+function AlertsDialog(props){
+ const account=usePositionMonitor();
+ return <ChartNotificationList {...props} account={account} settings={<AlertSettings monitor={account}/>}/>;
+}
+function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onConverted,sharedReady,sharedDefinition,showControls=false}){
  const [data,setData]=useState(null),[actionError,setError]=useState(''),[readError,setReadError]=useState(''),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[selectionRevision,redraw]=useState(0);
  const [notificationContext,setNotificationContext]=useState(null),[highlight,setHighlight]=useState(null);
  const error=actionError||readError;
  const attempted=useRef(null);
  const latest=useRef(null),mutationRevision=useRef(0),pending=useRef(0),serial=useRef(Promise.resolve()),reading=useRef(null),failed=useRef(null),live=useRef(false),pointer=useRef(false),draftRef=useRef(null),config=useRef(null);
- config.current={sourceId,visible,gridRef,ready,marketFor,remember,canRead,onManage,onConverted,sharedReady,sharedDefinition};
+ config.current={sourceId,visible,gridRef,ready,marketFor,remember,canRead,onConverted,sharedReady,sharedDefinition};
  draftRef.current=draft;
  const publish=value=>{latest.current=value;if(live.current)setData(value);};
  useEffect(()=>{
@@ -53,7 +60,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
    if(after)after(value);
    failed.current=null;publish(value);setReadError('');
   });
-  serial.current=work.catch(e=>{failed.current={action,body,after};if(live.current)setError((e.message||'Scanner change failed.')+' The server may still be monitoring the previous level. Retry the change.');});
+  serial.current=work.catch(e=>{failed.current={action,body,after};if(live.current)setError((e.message||'The change was not saved.')+' Babylon may still watch the previous price. Try again.');});
   return serial.current.finally(()=>{pending.current--;if(live.current)setBusy(pending.current>0);});
  };
  const retry=()=>{const f=failed.current;if(f)void mutate(f.action,f.body,f.after);};
@@ -81,10 +88,10 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
   const existing=matchSelected(data,ctx);
   if(existing){attempted.current=ctx;setHighlight(existing.id);return;}
   if(isLinkedId(ctx.selected.id)){attempted.current=ctx;return;}
-  if(!data.liveEnabled||!data.sources?.some(s=>s.id===ctx.sourceId&&s.enabled&&s.contracts?.some(x=>x.contract_id===ctx.contractId))){attempted.current=ctx;setError('Selected market is unavailable for notifications.');return;}
-  if(!c.canRead(ctx.widget)||ctx.widget.getSymbol()!==ctx.symbol){attempted.current=ctx;setError('Selected chart changed. Open notifications again.');return;}
+  if(!data.liveEnabled||!data.sources?.some(s=>s.id===ctx.sourceId&&s.enabled&&s.contracts?.some(x=>x.contract_id===ctx.contractId))){attempted.current=ctx;setError('This market is unavailable for alerts.');return;}
+  if(!c.canRead(ctx.widget)||ctx.widget.getSymbol()!==ctx.symbol){attempted.current=ctx;setError('Selected chart changed. Open Alerts again.');return;}
   const current=levelDrawing(ctx.widget.getChart().getDrawings().find(d=>d.id===ctx.selected.id));
-  if(!current||current.level!==ctx.selected.level||current.time!==ctx.selected.time){attempted.current=ctx;setError('Selected drawing changed. Open notifications again.');return;}
+  if(!current||current.level!==ctx.selected.level||current.time!==ctx.selected.time){attempted.current=ctx;setError('Selected drawing changed. Open Alerts again.');return;}
   const shared=c.sharedDefinition?.(ctx.widget,current.id);
   if(!shared)return; // wait for the revision-checked shared save
   attempted.current=ctx;
@@ -146,8 +153,8 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
    if(live.current)setDraft(null);
   });
  };
- const notificationUi=notificationContext&&sourceId&&visible?<ChartNotificationList context={notificationContext} data={data} highlight={highlight} busy={busy} error={error} waiting={!!notificationContext.selected&&!busy&&!error&&attempted.current!==notificationContext} onRetry={failed.current?retry:null}
- onClose={()=>setNotificationContext(null)} onManage={onManage||null}
+ const notificationUi=notificationContext&&sourceId&&visible?<AlertsDialog context={notificationContext} data={data} highlight={highlight} busy={busy} error={error} waiting={!!notificationContext.selected&&!busy&&!error&&attempted.current!==notificationContext} onRetry={failed.current?retry:null}
+ onClose={()=>setNotificationContext(null)} onStart={id=>void mutate('enable',{sourceId:id,confirm:true})}
  onCreate={(body,done)=>void mutate('create-touch',body,done)}
  onEdit={(id,patch,done)=>void mutate('update-row',{id,...patch},done)}
  onRemove={a=>{
@@ -158,14 +165,14 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  }}
  onArm={(id,done)=>void mutate('arm',{id},done)} onPause={(id,done)=>void mutate('pause',{id},done)}/>:null;
  const ui=sourceId&&visible?<>{notificationUi}{(d||error&&!notificationContext)&&<div className={showControls?'shrink-0 flex flex-wrap gap-2 items-center px-2 py-1 border-b border-border bg-bg-surface text-xs':'absolute top-14 left-2 z-30 max-w-[min(30rem,90%)] flex flex-wrap gap-2 items-center p-2 rounded border border-border bg-bg-surface text-xs shadow'}>
-  {d&&<><span className="text-text-secondary">{d.type==='horizontalRay'?'Horizontal ray':'Horizontal line'} · {d.level}</span>{linked?<button className={btn} onClick={onManage} aria-label="Manage drawing alert">Alert · {linked.status}</button>:<button type="button" className={btn} disabled={busy||!sharedReady?.(w)||!source?.enabled||!data?.liveEnabled||!source.contracts?.some(c=>c.contract_id===key)} onClick={start} aria-label="Set price alert on drawing"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="inline mr-1"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg>Set alert</button>}</>}
+  {d&&<><span className="text-text-secondary">{d.type==='horizontalRay'?'Horizontal ray':'Horizontal line'} · {d.level}</span>{linked?<button className={btn} onClick={()=>openNotifications(w)} aria-label="Manage drawing alert">Alert · {linked.status}</button>:<button type="button" className={btn} disabled={busy||!sharedReady?.(w)||!source?.enabled||!data?.liveEnabled||!source.contracts?.some(c=>c.contract_id===key)} onClick={start} aria-label="Set price alert on drawing"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="inline mr-1"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg>Set alert</button>}</>}
   {error&&<span role="alert" className="text-warning break-words">{error}</span>}{failed.current&&<button className={btn} disabled={busy} onClick={()=>{const f=failed.current;if(f)void mutate(f.action,f.body,f.after);}}>Retry alert change</button>}
  </div>}
  {showControls&&draft&&<AppModal title="Price alert from drawing" busy={busy} onCancel={()=>setDraft(null)}><form className="space-y-3" onSubmit={create}>
  <p className="text-sm text-text-secondary">{draft.key} · {draft.d.level}</p>
  <label className="block text-xs text-text-secondary">Alert name<input className="block w-full rounded-md border border-border bg-bg-input p-2 text-base text-text-primary" maxLength={80} required value={draft.name} onChange={e=>setDraft(v=>({...v,name:e.target.value}))}/></label>
  <label className="block text-xs text-text-secondary">Direction<select className="block w-full rounded-md border border-border bg-bg-input p-2 text-base text-text-primary" value={draft.direction} onChange={e=>setDraft(v=>({...v,direction:e.target.value}))}><option value="above">Cross above</option><option value="below">Cross below</option></select></label>
- {!source?.monitoringEnabled&&<p className="text-xs text-warning">Background monitoring is off for this source. Enable it in Level Scanner to receive alerts.</p>}
+ {!data?.devices&&<p className="text-xs text-warning">No device receives messages yet. Choose one in Alerts.</p>}
  {error&&<p role="alert" className="text-xs text-warning">{error}</p>}
  <div className="flex gap-2"><button type="submit" className="rounded-md bg-accent text-accent-text p-2 text-sm" disabled={busy||!!failed.current}>Create alert</button><button type="button" className={btn} disabled={busy} onClick={()=>setDraft(null)}>Cancel</button></div>
  </form></AppModal>}
