@@ -1,3 +1,9 @@
+## TradeRaptor brand preview themes (trial, 2026-12-25)
+
+- Settings → Appearance has two new built-in themes, **TradeRaptor Teal** and **TradeRaptor Amber**, so the owner can compare the two candidate brand colours in real use. Both use the same dark/light neutrals and the shared profit/loss colours; only the brand accent differs. Amber moves the warning colour to coral red so warnings stay distinct from the brand.
+- While a TradeRaptor theme is active, the sidebar shows the raptor mark and the TradeRaptor working name instead of the RR Metrics logo. All other themes, and the favicon, are unchanged. RR Metrics remains the approved name; TradeRaptor is a trial.
+- No stored-data, schema or chart changes. To end the trial, remove the two presets and the sidebar block, or switch back to another theme.
+
 ## TopstepX provider tile (2026-12-25)
 
 - Settings → Providers → TopstepX is rebuilt around three stages: connect, choose accounts, daily use. One list, "Accounts in your journal", with a tick, the number of trades and a suggested type; new accounts are marked. Two switches: Import trades automatically and Use in Live. Before connecting, the tile offers two choices: connect, or import CSV files without an API subscription. History collection, Import everything again, another login and Disconnect are under More.
