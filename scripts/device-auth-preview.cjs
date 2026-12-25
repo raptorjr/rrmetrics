@@ -246,6 +246,13 @@ async function main() {
       await messages.waitFor();
       const orders=messages.getByRole('checkbox',{name:/^Order problems/});
       assert.deepEqual(await messages.getByRole('checkbox').evaluateAll(all=>all.map(x=>x.checked)),[false,false,false,false]);
+      // The explanation is behind the ?, and reading it changes nothing.
+      const about=phone.getByText(/An order still working after its position is closed/);
+      assert.equal(await about.count(),0);
+      await messages.getByRole('button',{name:'About Order problems',exact:true}).click();
+      await about.waitFor();assert.equal(await orders.isChecked(),false);
+      const aboutBox=await about.boundingBox();assert.ok(aboutBox.x>=0&&aboutBox.x+aboutBox.width<=393,'The explanation must fit the phone');
+      await messages.getByRole('button',{name:'About Order problems',exact:true}).click();await about.waitFor({state:'detached'});
       await orders.click();await messages.getByText(/^On ·/).waitFor();assert.equal(await orders.isChecked(),true);
       assert.equal((await post(phone,'position-monitor/status')).data.sources[0].options.orders,true);
       await orders.click();await messages.getByText(/^On ·/).waitFor({state:'detached'});

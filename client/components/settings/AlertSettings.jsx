@@ -3,6 +3,7 @@ const {useState,useEffect,useRef}=React;
 const {authFetch}=require('../../helper');
 const {useConfirm}=require('../shared/AppModal');
 const usePositionMonitor=require('../shared/usePositionMonitor');
+const InfoTooltip=require('../shared/InfoTooltip');
 const {watchLabel,toggleAccount,CLOSE_MINUTES}=require('../../utils/positionMonitorView');
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 const btn='rounded-lg border border-border bg-bg-input px-3 py-2 text-sm min-h-[44px] disabled:opacity-40';
@@ -100,8 +101,9 @@ function Devices({onChange}){
   {error&&<p role="alert" className="text-sm text-warning">{error}</p>}{message&&<p role="status" className="text-sm text-positive">{message}</p>}
  </div>;
 }
+// The ? is outside the label, so reading about a message never turns it on.
 function Choice({title,text,checked,disabled,onChange,children}){
- return <div><label className="flex items-start gap-3 min-h-[44px] py-1"><input type="checkbox" className={'mt-0.5 '+box} checked={checked} disabled={disabled} onChange={e=>onChange(e.target.checked)}/><span><span className="block text-sm text-text-primary">{title}</span><span className={'block '+note}>{text}</span></span></label>{children}</div>;
+ return <div><div className="flex items-center gap-2"><label className="flex items-center gap-3 min-h-[44px] text-sm text-text-primary"><input type="checkbox" className={box} checked={checked} disabled={disabled} onChange={e=>onChange(e.target.checked)}/>{title}</label><InfoTooltip text={text} label={'About '+title}/></div>{children}</div>;
 }
 // Position messages only ever inform; there is no trading function here.
 function PositionMessages({monitor}){
