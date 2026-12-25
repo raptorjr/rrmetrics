@@ -9,7 +9,7 @@ test('approved theme palettes retain supplied colors and original RR values',()=
   graphite:{dark:'17191C 24272B 2D3035 3B3F45 C68B59 8C949E E5E5E5 A1A5AB 777C83',light:'F0F0EE FFFFFF E6E6E3 D1D1CC 92592F 656D76 25272A 595E64 777C83'},
   midnight:{dark:'0B1220 151F32 1D2A40 2C3C55 6495ED A5B4D4 E2E8F0 94A3B8 64748B',light:'EDF2FA FFFFFF E1E9F5 C9D5E6 315FAD 647CA8 1A2940 506580 708099'}
  };
- assert.equal(PRESETS.length,4);assert.equal(PRESETS[0].name,'RR Classic');
+ assert.equal(PRESETS.length,6);assert.equal(PRESETS[0].name,'RR Classic');
  assert.equal(PRESETS[0].palettes.dark.accent,'#bfff00');assert.equal(PRESETS[0].palettes.dark.bgPage,'#050505');
  assert.equal(PRESETS[0].palettes.light.accent,'#10b981');assert.equal(PRESETS[0].palettes.light.bgPage,'#f5f5f5');
  for(const preset of PRESETS)for(const mode of ['dark','light']){
@@ -17,7 +17,7 @@ test('approved theme palettes retain supplied colors and original RR values',()=
   assert.equal(Object.keys(colors).length,FIELDS.length);
   assert.deepEqual(activeTheme(validateAppearance(settings(preset.id,mode))),resolveTheme(preset,mode));
   assert.ok(contrast(colors.accent,accentText(colors.accent))>=4.5);
-  if(preset.id!=='rr-classic'){
+  if(expected[preset.id]){
    assert.deepEqual(keys.map(k=>colors[k]),expected[preset.id][mode].split(' ').map(v=>'#'+v.toLowerCase()));
    assert.deepEqual([colors.positive,colors.negative,colors.warning],mode==='dark'?['#65b88a','#e57373','#d4a853']:['#247a4c','#c03939','#946b19']);
   }
@@ -61,4 +61,22 @@ test('mode changes preserve theme identity and replace all CSS variables',()=>{
  applyTheme(root,activeTheme(settings()));
  assert.equal(variables['--accent'],'191 255 0');assert.equal(variables['--bg-page'],'5 5 5');assert.equal(variables['--scrollbar-track'],'#0a0a0a');
  assert.ok(contrastWarnings({...PRESETS[0].palettes.dark,textPrimary:PRESETS[0].palettes.dark.bgSurface}).length);
+});
+test('TradeRaptor preview themes share neutrals, keep P/L semantics and keep warnings apart from the brand colour',()=>{
+ const teal=PRESETS.find(p=>p.id==='traderaptor-teal'),amber=PRESETS.find(p=>p.id==='traderaptor-amber');
+ assert.ok(teal&&amber);
+ for(const mode of ['dark','light']){
+  const t=teal.palettes[mode],a=amber.palettes[mode];
+  for(const key of ['bgPage','bgSurface','bgInput','border','textPrimary','textSecondary','textMuted','positive','negative'])assert.equal(t[key],a[key]);
+  assert.deepEqual([t.positive,t.negative],mode==='dark'?['#65b88a','#e57373']:['#247a4c','#c03939']);
+  assert.notEqual(t.accent,a.accent);
+  assert.notEqual(a.warning,t.warning);
+  for(const colors of [t,a]){
+   assert.equal(Object.keys(colors).length,FIELDS.length);
+   assert.deepEqual(contrastWarnings(colors),[]);
+   assert.ok(contrast(colors.accent,accentText(colors.accent))>=4.5);
+  }
+ }
+ assert.equal(teal.palettes.dark.accent,'#2dd4bf');assert.equal(amber.palettes.dark.accent,'#f5a524');
+ assert.equal(amber.palettes.dark.warning,'#f0855f');assert.equal(amber.palettes.light.warning,'#b6431f');
 });

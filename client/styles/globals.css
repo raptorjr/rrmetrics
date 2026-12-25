@@ -1148,3 +1148,9 @@ html:has([data-mobile-trading][data-rr-chart-full]),html:has([data-mobile-tradin
 .rr-chart-option-page .rr-setting-choices input:is([type="checkbox"],[type="radio"]){width:20px;height:20px;flex:none}
 .rr-chart-option-page input[type="number"]{font-size:16px;min-height:40px}
 .rr-setting-choices input[type="radio"]{accent-color:rgb(var(--accent))}
+
+/* TradeRaptor brand preview (owner trial 2026-12-25): the TradeRaptor themes
+   swap the sidebar logo; every other theme keeps the RR Metrics logo. */
+.rr-brand-raptor { display: none; }
+[data-appearance^="traderaptor"] .rr-brand-raptor { display: flex; }
+[data-appearance^="traderaptor"] .rr-brand-classic { display: none; }

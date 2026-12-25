@@ -5,6 +5,7 @@ const Icons = require('./shared/Icons');
 const AccountSwitcher = require('./shared/AccountSwitcher');
 const {useCsvImportAvailability}=require('./settings/CsvSandbox');
 const { cn } = require('../lib/utils');
+const { RaptorMark } = require('./shared/LogoIcon');
 
 const {MIN_WIDTH,COLLAPSE_THRESHOLD,MAX_WIDTH,readSidebarLayout,saveSidebarLayout,toggleSidebarLayout,snapWidth,sidebarPreviewRect}=require('../utils/sidebarLayout');
 
@@ -162,7 +163,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
       >
         {/* Logo */}
         <div className={cn('px-3 pt-4 pb-3 border-b border-border flex items-center justify-between gap-1', isCollapsed && 'justify-center')}>
-          <div className={cn('flex items-center gap-2.5 min-w-0 px-1', isCollapsed && 'px-0')}>
+          <div className={cn('rr-brand-classic flex items-center gap-2.5 min-w-0 px-1', isCollapsed && 'px-0')}>
             <div
               className="w-8 h-8 flex-shrink-0 bg-accent rounded-md"
               style={{ WebkitMaskImage: 'url(/assets/img/logo.svg)', WebkitMaskSize: 'contain', maskImage: 'url(/assets/img/logo.svg)', maskSize: 'contain' }}
@@ -171,6 +172,13 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
             />
             <span className={`text-text-primary font-semibold text-[15px] tracking-[3px] uppercase whitespace-nowrap truncate transition-opacity duration-200 ${isCollapsed ? 'hidden' : 'opacity-100'}`}>
               RR Metrics
+            </span>
+          </div>
+          {/* TradeRaptor brand preview: shown only by the TradeRaptor themes (globals.css). */}
+          <div className={cn('rr-brand-raptor items-center gap-2.5 min-w-0 px-1', isCollapsed && 'px-0')}>
+            <RaptorMark className="w-8 h-8 flex-shrink-0" />
+            <span className={`text-text-primary font-semibold text-[15px] tracking-[2px] uppercase whitespace-nowrap truncate transition-opacity duration-200 ${isCollapsed ? 'hidden' : 'opacity-100'}`}>
+              TradeRaptor
             </span>
           </div>
           <button type="button" className="lg:hidden shrink-0 rounded-md p-1 text-text-secondary hover:bg-bg-surface" aria-label="Close menu" onClick={()=>setSidebarOpen(false)}><Icons.ChevronLeft className="w-5 h-5"/></button>
