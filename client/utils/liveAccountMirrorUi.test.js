@@ -150,7 +150,7 @@ test('Live statistics and history share one period and keep prior same-account c
 
 test('history collection is in Settings, away from Live, and refreshes locally while it is shown',()=>{
  const mirror=read('../components/settings/HistoryCollectionPanel.jsx'),panel=read('../components/pages/HistoricalDataProgress.jsx');
- assert.doesNotMatch(read('../components/pages/LiveAccountMirror.jsx'),/HistoricalDataProgress/);assert.match(read('../components/pages/SettingsPage.jsx'),/<HistoryCollectionPanel connectionId=/);
+ assert.doesNotMatch(read('../components/pages/LiveAccountMirror.jsx'),/HistoricalDataProgress/);assert.match(read('../components/settings/TopstepXProvider.jsx'),/<HistoryCollectionPanel connectionId=/);
  assert.match(mirror,/progressOnly:true/);assert.match(mirror,/setTimeout\(refresh,10000\)/);
  assert.match(mirror,/controller.abort\(\);clearTimeout\(timer\)/);
  assert.match(panel,/Contract discovery/);assert.match(panel,/Minute history/);assert.match(panel,/Hourly history/);

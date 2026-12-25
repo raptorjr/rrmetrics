@@ -82,6 +82,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node scripts/csv-import-preview.cjs
 
+      - name: TopstepX tile (Chromium)
+        if: ${{ !cancelled() }}
+        run: node scripts/topstepx-tile-preview.cjs
+
       - name: Notification row interactions (Chromium)
         if: ${{ !cancelled() }}
         env:

@@ -111,6 +111,11 @@ jobs:
           CHROMIUM_PATH="$(command -v google-chrome)" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/csv-import-preview.cjs
 
+      - name: Test the TopstepX tile in Chromium
+        run: |
+          CHROMIUM_PATH="$(command -v google-chrome)" \
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/topstepx-tile-preview.cjs
+
       - name: Test notification row interactions in Chromium
         run: |
           CHROMIUM_PATH="$(command -v google-chrome)" \

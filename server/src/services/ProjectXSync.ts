@@ -210,7 +210,8 @@ export function reconcileProjectXHistory(
     rawLegs: result.rawLegCount,
     positions: result.positions.length,
     newTradesImported: result.newTradesImported,
-    openPositions: result.openPositions.length,
+    // The provider is only asked about the chosen accounts.
+    openPositions: result.openPositions.filter(p => selectedAccountIds.includes(p.accountId)).length,
     warnings: result.warnings,
     reinstatedVoidedOrders: reinstatedVoidedOrderKeys.size,
   };
