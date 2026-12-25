@@ -48,7 +48,7 @@ async function run(){
     if(p.endsWith('/auto-sync')){conn.autoSyncEnabled=body.enabled;return route.fulfill({json:{}});}
     if(p.endsWith('/live-settings')){conn.liveEnabled=body.enabled;return route.fulfill({json:{}});}
     if(request.method()==='DELETE'){state.connections=[];return route.fulfill({json:{message:'Connection deleted'}});}
-    if(p.endsWith('/availability'))return route.fulfill({json:{profile:'p',enabled:false}});
+    if(p.endsWith('/availability')){if(body)state.csv=body.enabled;return route.fulfill({json:{profile:'p',enabled:state.csv===true}});}
     if(p.endsWith('/market-archive-step'))return route.fulfill({json:{asOf:Date.now(),collectionEnabled:true,marketCount:0,markets:[],truncated:false}});
     return route.fulfill({json:{}});
    });
@@ -60,6 +60,11 @@ async function run(){
    await tile.getByText('Not connected').waitFor();
    assert.equal(await tile.getByRole('button',{name:'Connect',exact:true}).isDisabled(),true);
    await shot('1-connect');
+   // CSV import needs no connection.
+   const csv=tile.locator('[data-topstepx-csv]').getByRole('checkbox',{name:/Enable CSV import/});
+   await csv.click();await page.waitForFunction(()=>document.querySelector('[data-topstepx-csv] input[type=checkbox]').checked);
+   assert.equal(state.csv,true);assert.equal(state.connections.length,0);await tile.getByText('Not connected').waitFor();
+   await shot('1b-csv-on');
    await tile.getByLabel('Username').fill('example');await tile.getByLabel('API key').fill('wrong');
    await tile.getByRole('button',{name:'Connect',exact:true}).click();
    await tile.getByRole('alert').getByText('did not accept').waitFor();

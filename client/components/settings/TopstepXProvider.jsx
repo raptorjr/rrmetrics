@@ -37,7 +37,7 @@ function ConnectForm({onConnected,onCancel}){
   try{await post('connect',{username:username.trim(),apiKey:apiKey.trim()});setApiKey('');await onConnected();}catch(problem){setError(problem.message);}finally{setBusy(false);}
  };
  return <form className="space-y-3" autoComplete="off" onSubmit={submit}>
-  <p className={note}>Imports your trades and lets you trade in Live. You need Topstep's API subscription ($29 a month).</p>
+  <div><h4 className="text-sm font-semibold">Connect to TopstepX</h4><p className={note+' mt-1'}>Imports your trades automatically and lets you trade in Live. Needs Topstep's API subscription ($29 a month).</p></div>
   <label className="block text-xs text-text-secondary">Username<input className={field} required value={username} placeholder="Your TopstepX username" onChange={e=>setUsername(e.target.value)}/></label>
   <label className="block text-xs text-text-secondary">API key<input className={field} type="password" autoComplete="off" required value={apiKey} placeholder="Your TopstepX API key" onChange={e=>setApiKey(e.target.value)}/></label>
   {error&&<p role="alert" className="text-sm text-warning">{error}</p>}
@@ -111,7 +111,7 @@ function TopstepXProvider({connections,refresh,onSyncComplete}){
   {!connections?<p role="status" className={note}>Loading…</p>:<>
    {list.map((conn,i)=><div key={conn.connectionId} className={i?'border-t border-border pt-5':''}><Connection conn={conn} titled={list.length>1} refresh={refresh} onSyncComplete={onSyncComplete} onAnother={()=>setAdding(true)}/></div>)}
    {(!list.length||adding)&&<div className={list.length?'border-t border-border pt-5':''}><ConnectForm onConnected={async()=>{setAdding(false);await refresh();}} onCancel={adding?()=>setAdding(false):undefined}/></div>}
-   {!list.length&&<div className="border-t border-border pt-4"><TopstepCsvImportEntry/></div>}
+   {!list.length&&<div className="border-t border-border pt-5 space-y-3" data-topstepx-csv><div><h4 className="text-sm font-semibold">Import CSV files</h4><p className={note+' mt-1'}>For journaling without the API subscription. Export the files from TopstepX and add them under Tools → CSV import.</p></div><TopstepCsvImportEntry/></div>}
   </>}
  </div>;
 }
