@@ -70,6 +70,10 @@ export function getDb(): Db {
   if (!projectxColumns.has('setup_completed')) db.exec('ALTER TABLE projectx_connections ADD COLUMN setup_completed INTEGER NOT NULL DEFAULT 0');
   db.exec("UPDATE projectx_connections SET setup_completed = 1 WHERE setup_completed = 0 AND selected_accounts IS NOT NULL AND selected_accounts != '[]' AND EXISTS (SELECT 1 FROM broker_connections bc WHERE bc.id = projectx_connections.broker_connection_id AND bc.last_sync_time IS NOT NULL)");
 
+  // Automatic import is one choice (2026-12-25): it always follows the live
+  // connection, with the timed check as its fallback.
+  db.exec('UPDATE projectx_connections SET auto_sync_events_enabled = 1 WHERE auto_sync_enabled = 1 AND auto_sync_events_enabled = 0');
+
   const wakeColumns = new Set((db.prepare('PRAGMA table_info(projectx_import_wake)').all() as Array<{name:string}>).map(c=>c.name));
   if (!wakeColumns.has('full_retry_after_ms')) db.exec('ALTER TABLE projectx_import_wake ADD COLUMN full_retry_after_ms INTEGER NOT NULL DEFAULT 0');
 

@@ -1,3 +1,9 @@
+## TopstepX provider tile (2026-12-25)
+
+- Settings → Providers → TopstepX is rebuilt around three stages: connect, choose accounts, daily use. One list, "Accounts in your journal", with a tick, the number of trades and a suggested type; new accounts are marked. Two switches: Import trades automatically and Use in Live. Before connecting, the tile offers two choices: connect, or import CSV files without an API subscription. History collection, Import everything again, another login and Disconnect are under More.
+- Changing the accounts no longer re-imports everything: only a newly ticked account reads its full history. Unticking keeps the trades. After a longer pause an import goes back to the last successful one instead of only 24 hours.
+- Removed: weekly full import setting, interval choice, copy-trading options, currency choice, display names and clearing the setup. Saved multipliers and display names still apply. No schema change; existing setups need no new import. See [TOPSTEP-SYNC.md](TOPSTEP-SYNC.md).
+
 ## Phone price column (2026-12-25)
 
 - Phone charts in Live and Demo let the price column fit its numbers instead of always taking 70 px, so the chart is wider in and out of full screen. Longer prices, tags and the crosshair's price still widen it. Desktop is unchanged. Uses the new `minPriceAxisWidth` chart option in TradeCanvas `2b168d6`; independent of the full screen trial.

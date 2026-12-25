@@ -17,22 +17,17 @@ The importer validates the execution sequence. If an instrument's history contai
 
 The raw execution history is retained locally so positions can be rebuilt after incremental syncs. Verified overrides for fully filled orders whose trade legs are marked voided are refreshed only for accounts whose Orders history was successfully queried. If an account is deselected, or its Orders query fails, its prior corroboration is retained alongside its historical raw executions. A successful query that no longer confirms an override clears that account's stale override. The importer does not silently discard anomalous records to make the journal appear complete; inspect the detailed sync diagnostics when warnings are reported.
 
-## Incremental sync and historical reconciliation
+## How far back an import reads
 
-Topstep sync uses a rolling 24-hour window for normal operation. This applies to both manual **Sync Now** and scheduled automatic syncs.
+- **First import, and an account that is ticked:** the account's full history (from 2020-01-01). Only that account is read in full; other accounts continue as usual.
+- **Every other import:** from 24 hours before the last successful import. The overlap catches late fills and recent corrections, and after a longer pause nothing in between is missed.
+- **Import everything again** (under More): the full history of all ticked accounts, on request only. There is no weekly full import.
 
-- **Initial sync:** fetches full available history (from 2020-01-01) to build the local execution history and imported positions. Adding or removing selected accounts, or changing the copy-trading lead account, also resets the checkpoint so the next sync performs a full import for the new account selection.
-- **Normal syncs:** fetch trades and orders from the last 24 hours. The overlap catches delayed fills and recent broker corrections without repeatedly downloading years of history.
-- **Weekly reconciliation:** the first sync after seven days since the last full-history pass automatically fetches full history again.
-- **Manual full reconciliation:** the **Full reconciliation** action explicitly requests all available history, regardless of the weekly schedule. It asks for confirmation because it uses more API requests.
-
-Incremental responses are merged into the locally stored execution history by account and trade ID. Position reconstruction still uses the complete local history, not only the recent 24-hour response. Older raw executions are retained and are not deleted by an incremental sync. The locally stored history remains the source used to rebuild journal positions.
-
-The connection status shows when the last full-history reconciliation occurred. Clearing imported data resets that checkpoint, so the next sync performs a new initial full import.
+Responses are merged into the locally stored execution history by account and trade ID, so reading the same trades again never adds them twice. Position reconstruction uses the complete local history. Older raw executions are retained.
 
 ## Historical correction and order reconciliation
 
-Broker history can be revised, including older executions being marked voided. The weekly full-history reconciliation is retained to detect those older corrections; normal 24-hour syncs do not repeatedly download the complete history.
+Broker history can be revised, including older executions being marked voided. Corrections within the 24-hour overlap are picked up by normal imports; for older ones use **Import everything again**.
 
 The importer also requests order history as an independent cross-check. A voided trade-leg set is only reinstated in the narrow case where all of the following are true:
 
@@ -46,57 +41,37 @@ The check is scoped to the affected order. It does not make voided executions ge
 
 The sync also compares reconstructed open positions with the broker's current open-position snapshot where that endpoint is available. Warnings and discrepancies are shown in the connection's detailed sync status.
 
-## Topstep accounts and account-level settings
+## Accounts in your journal
 
-After connecting, RR Metrics fetches the accounts available to the supplied Topstep credentials and displays them directly in the Topstep integration panel. The list is refreshed from Topstep when connection status is loaded.
+Settings → Providers → TopstepX lists the accounts of the login. For each account:
 
-For each account, the user can:
+- **Tick** it to import its trades. The first time, nothing is read until **Import** is pressed; after that each tick is saved at once. Unticking only stops new imports: the trades stay, with their names. Ticking again reads the account's full history, so the trades in between are added.
+- **Type** is suggested from the name (Combine, XFA, Live Funded, Practice) and can be changed. Combine trades are marked as Eval.
+- **New** marks an unticked account that appeared after setup, for 14 days.
 
-- Select whether that account should be included in imports.
-- Classify it as **Evaluation**, **Express Funded (XFA)**, **Live Funded**, or **Other / Practice**.
-- Set an optional friendly display name. The original Topstep account ID and name remain the broker identity used for matching; the friendly name is used for the account label on imported trades.
-
-These settings are saved per account, not per Topstep login. This allows one login to contain Evaluation and funded accounts without applying one global Eval switch to every account.
-
-RR Metrics currently stores the Evaluation distinction in its existing boolean trade field (`is_eval`). Evaluation accounts are marked as Eval; XFA, Live Funded, and Other / Practice are marked as non-Eval. The more specific account type is retained in the Topstep connection settings for account-level configuration and future use, while the existing trade model does not yet distinguish XFA from Live Funded as separate trade flags.
-
-Older connections may still have the legacy connection-level Eval flag. When no per-account settings have been saved yet, that legacy flag and the existing account-name `EV` heuristic provide a compatibility fallback. Once account settings are saved, the explicit per-account classification takes precedence.
-
-Account selection, account type, and friendly names are edited inline in the Topstep panel; there is no separate Topstep **Settings** button for these controls. Copy-trading options remain available separately.
+At least one account stays ticked. Settings are saved per account, not per login. Existing setups are kept as they are and need no new import. A copy-trading multiplier or display name saved by an earlier version still applies; there are no controls for them any more.
 
 ## Automatic sync
 
 Automatic sync runs in the RR Metrics server process, not in the browser. Closing the Settings page therefore does not stop scheduled syncs.
 
-### Enable it
+### Switches
 
-1. Open **Settings** and find the relevant Topstep connection.
-2. Enable **Automatic sync**.
-3. Select an interval: 1, 5, 10, 15, or 30 minutes.
+- **Import trades automatically** is turned on by the first import and can be turned off. It covers both the live executions and the timed check (5 minutes, hourly while the live connection is healthy). Connections that had automatic sync on now also use live executions.
+- **Use in Live** decides whether the login is offered in Live.
 
-The default interval is 5 minutes. Automatic sync is disabled by default, including for connections that already existed before this feature was installed.
+The server checks for due connections every 15 seconds.
 
-The server checks for due connections every 15 seconds. The configured interval is the delay after a sync completes; actual start time can be up to one poll interval later. The attempt start time and in-progress state are persisted before the importer starts, so the UI does not keep showing an old overdue schedule while a sync is running.
+### Status
 
-### Status and diagnostics
+One line says when trades were last checked and when the last trade was; it is only a warning when the sign-in or the last import failed. Routine imports are silent. The journal observer uses a local-only status endpoint, never a Topstep account request.
 
-The connection card shows:
-
-- Whether automatic sync is enabled.
-- The configured interval.
-- The next scheduled sync.
-- The last automatic attempt.
-- Any error from the last attempt.
-
-Routine successful automatic imports are silent, including recovered trades. Failures and material reconstruction/open-position discrepancies remain visible; manual sync retains feedback. The journal observer uses a local-only status endpoint, never a Topstep account request.
-
-Manual **Sync Now** remains available. Scheduled sync requests have a two-minute timeout; timed-out requests record an error and release the scheduler lock so later attempts can proceed. The request is also aborted where supported. The in-progress marker is recovered after a server restart if it has been left stale for longer than the timeout. Manual and scheduled sync requests for the same connection remain protected by a per-connection in-process lock.
+**Check for new trades now** remains available. Scheduled sync requests have a two-minute timeout; timed-out requests record an error and release the scheduler lock so later attempts can proceed. The request is also aborted where supported. The in-progress marker is recovered after a server restart if it has been left stale for longer than the timeout. Manual and scheduled sync requests for the same connection remain protected by a per-connection in-process lock.
 
 ### Data and credentials
 
 - Enabling automatic sync does not clear or replace imported trades.
 - The existing Topstep credentials and selected account settings are retained.
-- **Clear imported data** remains a separate, explicit action. It clears imported positions and raw execution history, not the connection credentials or selected account configuration.
 - Automatic sync settings are stored in the local SQLite database. The schema changes are additive and are applied when the server opens the database.
 
 ### Operational notes
@@ -117,7 +92,6 @@ docker compose build
 docker compose up -d --force-recreate
 ```
 
-Automatic sync remains disabled after deployment until enabled per connection in Settings.
 
 ### Journal refresh after sync
 

@@ -15,6 +15,7 @@ import {liveProviderEnabled,setLiveProviderEnabled} from '../db/live-preferences
 import {backgroundProjectXImports} from '../services/ProjectXBackgroundImport';
 import {readImportWake} from '../services/ProjectXImportWake';
 import {projectXContractTicker} from '../services/ProjectXTradeIdentity';
+import {chooseJournalAccounts,historyFetched,historyPlan,journalAccountNames,lastJournalTrade,listJournalAccounts,rememberAccounts,type AccountSettings,type ProviderAccount} from '../services/ProjectXJournalAccounts';
 import {streamImportRevision,verifyStreamLegs,clearStreamImport,invalidateStreamImport} from '../services/ProjectXStreamImport';
 
 type HonoEnv = {
@@ -122,8 +123,7 @@ projectx.get(
           tokenExpired = new Date(pxConn.token_expires_at) < new Date();
         }
 
-        let accounts: any[] = [];
-        const configured = hasToken && !tokenExpired;
+        let accounts: ProviderAccount[] | null = null;
 
         // If connected (or expired but has credentials), try to fetch accounts
         if (hasToken && pxConn) {
@@ -154,27 +154,20 @@ projectx.get(
           environment: bc.environment,
           label: bc.label,
           configured: hasToken && !tokenExpired,
-          legacyIsEval: bc.is_eval,
           expired: hasToken && tokenExpired,
-          selectedAccounts: pxConn?.selected_accounts || [],
-          accountSettings: pxConn?.account_settings || {},
-          lastFullSyncTime: pxConn?.last_full_sync_time || null,
           liveEnabled: liveProviderEnabled(serviceClient,bc.id),
-          fullSyncEnabled: !!(pxConn as any)?.full_sync_enabled,
           setupCompleted: !!(pxConn as any)?.setup_completed,
-          copytradeConfig: pxConn?.copytrade_config || null,
           lastSyncTime: bc.last_sync_time,
           autoSyncEnabled: pxConn?.auto_sync_enabled || false,
           autoSyncEventsEnabled: !!pxConn?.auto_sync_events_enabled,
           autoSyncEventPending: !!pxConn?.auto_sync_events_enabled&&!!readImportWake(serviceClient,bc.id)?.pending,
           autoSyncEventState: pxConn?.auto_sync_events_enabled?backgroundProjectXImports(serviceClient,c.env.ENCRYPTION_KEY).status(bc.id):'disabled',
-          autoSyncIntervalMinutes: pxConn?.auto_sync_interval_minutes || 5,
-          autoSyncNextAt: pxConn?.auto_sync_next_at || null,
           autoSyncStartedAt: pxConn?.auto_sync_started_at || null,
           autoSyncLastAttemptAt: pxConn?.auto_sync_last_attempt_at || null,
           autoSyncLastError: pxConn?.auto_sync_last_error || null,
           autoSyncLastResult: pxConn?.auto_sync_last_result || null,
-          accounts,
+          lastTradeTime: lastJournalTrade(serviceClient, user.id, bc.id),
+          accounts: listJournalAccounts(serviceClient, user.id, bc.id, { selected: pxConn?.selected_accounts ?? [], settings: (pxConn?.account_settings ?? {}) as AccountSettings, setupCompleted: !!(pxConn as any)?.setup_completed }, accounts),
         });
       }
 
@@ -193,7 +186,8 @@ projectx.get(
 
 /**
  * POST /api/projectx/accounts
- * Save selected accounts and copytrade configuration for a connection.
+ * Choose which accounts the journal follows, at setup or later. Unticking an
+ * account only stops new imports; its trades stay.
  */
 projectx.post(
   '/api/projectx/accounts',
@@ -201,64 +195,34 @@ projectx.post(
   async (c) => {
     const user = c.get('user');
     const body = await c.req.json();
-    const { connectionId, selectedAccounts, copytradeConfig, accountSettings } = body as {
-      connectionId?: string;
-      selectedAccounts?: number[];
-      copytradeConfig?: { leadAccountId: number; multiplier: number } | null;
-      accountSettings?: Record<string, { type: 'evaluation' | 'xfa' | 'live_funded' | 'other'; displayName: string; currencyCode?: string }>;
-    };
-
-    if (!connectionId) {
-      return c.json({ error: 'Missing connectionId' }, 400);
-    }
-
-    if (!selectedAccounts || !Array.isArray(selectedAccounts) || selectedAccounts.length === 0) {
-      return c.json({ error: 'Select at least one account' }, 400);
-    }
-
-    const supportedCurrencies = new Set(['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'CHF', 'JPY']);
-    if (accountSettings && Object.values(accountSettings).some(setting => setting.currencyCode && !supportedCurrencies.has(setting.currencyCode.toUpperCase()))) {
-      return c.json({ error: 'Unsupported account currency' }, 400);
-    }
-
-    // Validate copytrade config if provided
-    if (copytradeConfig) {
-      if (!selectedAccounts.includes(copytradeConfig.leadAccountId)) {
-        return c.json({ error: 'Lead account must be one of the selected accounts' }, 400);
-      }
-      if (!copytradeConfig.multiplier || copytradeConfig.multiplier < 1) {
-        return c.json({ error: 'Multiplier must be at least 1' }, 400);
-      }
-    }
-
+    const { connectionId } = (body ?? {}) as { connectionId?: string };
+    if (!connectionId) return c.json({ error: 'Missing connectionId' }, 400);
     try {
-      const serviceClient = getDb();
-
-      // Verify connection ownership
-      const brokerConn = await brokerDb.findById(serviceClient, connectionId);
-      if (!brokerConn || brokerConn.owner !== user.id) {
-        return c.json({ error: 'Connection not found' }, 404);
-      }
-
-      const existingPxConn = await pxConnDb.findByBrokerConnectionId(serviceClient, connectionId);
-      if ((existingPxConn as any)?.setup_completed) return c.json({ error: 'Topstep setup is already completed. Reset the setup before changing imported accounts or their settings.' }, 409);
-      // Preserve settings for historical accounts that are no longer returned
-      // by ProjectX. The account settings are a durable local record, not a
-      // mirror of the broker's current account list.
-      const mergedAccountSettings = {
-        ...(existingPxConn?.account_settings || {}),
-        ...(accountSettings || {}),
-      };
-
-      await pxConnDb.updateByBrokerConnectionId(serviceClient, connectionId, {
-        selected_accounts: selectedAccounts as any,
-        ...(accountSettings ? { account_settings: mergedAccountSettings as any } : {}),
-        copytrade_config: copytradeConfig as any,
-        setup_completed: true,
-        last_full_sync_time: null,
+      const db = getDb();
+      const connection = await brokerDb.findById(db, connectionId);
+      if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'TopstepX connection not found' }, 404);
+      const before = await pxConnDb.findByBrokerConnectionId(db, connectionId);
+      if (!before?.access_token) return c.json({ error: 'TopstepX is not connected' }, 400);
+      // Names of accounts RR has not seen before come from TopstepX itself.
+      let provider: ProviderAccount[] = [];
+      try { provider = await new ProjectXAPI().getAccounts(await decrypt(before.access_token, c.env.ENCRYPTION_KEY)); } catch {/* known accounts can still be changed */}
+      // A running import works with the previous choice; let it finish first.
+      for (let i = 0; i < 40 && activeSyncs.has(connectionId); i++) await new Promise(resolve => setTimeout(resolve, 500));
+      if (activeSyncs.has(connectionId)) return c.json({ error: 'An import is running. Try again when it is finished.' }, 409);
+      const px = await pxConnDb.findByBrokerConnectionId(db, connectionId);
+      if (!px) return c.json({ error: 'TopstepX connection not found' }, 404);
+      const setupCompleted = !!(px as any).setup_completed;
+      const next = chooseJournalAccounts({ selected: px.selected_accounts ?? [], settings: (px.account_settings ?? {}) as AccountSettings, setupCompleted }, body, provider);
+      if (!next) return c.json({ error: 'Choose at least one of your TopstepX accounts.' }, 400);
+      invalidateStreamImport(db, connectionId);
+      // Accounts the user saw here and left out are not "new" later.
+      const settings = rememberAccounts(next.settings, provider, false);
+      await pxConnDb.updateByBrokerConnectionId(db, connectionId, {
+        selected_accounts: next.selected, account_settings: settings, setup_completed: true,
+        // The first choice also starts automatic imports; they can be turned off.
+        ...(setupCompleted ? {} : { auto_sync_enabled: true, auto_sync_events_enabled: true, auto_sync_interval_minutes: 5, auto_sync_next_at: new Date(Date.now() + 10 * 60_000).toISOString(), last_full_sync_time: null }),
       });
-
-      return c.json({ message: 'Account settings saved' });
+      return c.json({ message: 'Accounts saved', pending: next.selected.filter(id => next.settings[id]?.historyPending) });
     } catch (err: any) {
       console.error('ProjectX accounts save error:', err.message);
       return c.json({ error: 'Failed to save account settings' }, 500);
@@ -305,56 +269,26 @@ projectx.post('/api/projectx/live-settings', requiresLogin, async c=>{
  setLiveProviderEnabled(db,id,enabled);
  return c.json({enabled});
 });
-projectx.post('/api/projectx/full-sync-settings', requiresLogin, async (c) => {
-  const user = c.get('user'); const body = await c.req.json();
-  const { connectionId, enabled } = body as { connectionId?: string; enabled?: boolean };
-  if (!connectionId || typeof enabled !== 'boolean') return c.json({ error: 'Missing connectionId or enabled' }, 400);
-  const db = getDb(); const connection = await brokerDb.findById(db, connectionId);
-  if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'TopstepX connection not found' }, 404);
-  await pxConnDb.updateByBrokerConnectionId(db, connectionId, { full_sync_enabled: enabled } as any);
-  return c.json({ message: enabled ? 'Weekly complete-history refresh enabled' : 'Weekly complete-history refresh disabled' });
-});
-
-projectx.post('/api/projectx/reset-setup', requiresLogin, async (c) => {
-  const user = c.get('user'); const body = await c.req.json();
-  const { connectionId } = body as { connectionId?: string };
-  if (!connectionId) return c.json({ error: 'Missing connectionId' }, 400);
-  const db = getDb(); const connection = await brokerDb.findById(db, connectionId);
-  if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'TopstepX connection not found' }, 404);
-  if (activeSyncs.has(connectionId)) return c.json({ error: 'Wait for the current sync to finish before resetting setup' }, 409);
-  if(hasCsvBinding(db,user.id,connectionId))return c.json({error:linkedMessage},409);
-  const cleared = clearProjectXImport(db, user.id, connectionId);
-  clearStreamImport(db,connectionId);
-  await pxConnDb.updateByBrokerConnectionId(db, connectionId, {
-    selected_accounts: [], account_settings: {}, copytrade_config: null,
-    last_full_sync_time: null, reinstated_order_keys: [],
-    setup_completed: false, full_sync_enabled: false,
-  } as any);
-  return c.json({ message: 'Topstep setup reset. Imported trade history was cleared.', ...cleared });
-});
-
 projectx.post('/api/projectx/auto-sync', requiresLogin, async (c) => {
   const user = c.get('user');
   const body = await c.req.json();
-  const { connectionId, enabled, intervalMinutes, eventDriven } = body as { connectionId?: string; enabled?: boolean; intervalMinutes?: number; eventDriven?: boolean };
-  if(eventDriven!==undefined&&typeof eventDriven!=='boolean')return c.json({error:'Invalid event import mode'},400);
+  const { connectionId, enabled } = body as { connectionId?: string; enabled?: boolean };
   if (!connectionId || typeof enabled !== 'boolean') return c.json({ error: 'Missing connectionId or enabled' }, 400);
-  const interval = intervalMinutes ?? 5;
-  if (![1, 5, 10, 15, 30].includes(interval)) return c.json({ error: 'Interval must be 1, 5, 10, 15, or 30 minutes' }, 400);
   const db = getDb();
   const connection = await brokerDb.findById(db, connectionId);
   if (!connection || connection.owner !== user.id || connection.broker !== 'projectx') return c.json({ error: 'TopstepX connection not found' }, 404);
   const pxConn = await pxConnDb.findByBrokerConnectionId(db, connectionId);
-  if (!pxConn?.access_token) return c.json({ error: 'Topstep is not connected' }, 400);
-  const nextAt = enabled ? new Date(Date.now() + interval * 60_000).toISOString() : null;
-  await pxConnDb.updateByBrokerConnectionId(db, connectionId, { auto_sync_enabled: enabled, ...(eventDriven!==undefined?{auto_sync_events_enabled:eventDriven}:{}), auto_sync_interval_minutes: interval, auto_sync_next_at: nextAt, auto_sync_last_error: null });
-  return c.json({ message: enabled ? 'Automatic sync enabled' : 'Automatic sync disabled', nextAt });
+  if (!pxConn?.access_token) return c.json({ error: 'TopstepX is not connected' }, 400);
+  // One choice: import when a trade happens. RR checks every 5 minutes by
+  // itself while the live connection is down.
+  await pxConnDb.updateByBrokerConnectionId(db, connectionId, { auto_sync_enabled: enabled, auto_sync_events_enabled: enabled, auto_sync_interval_minutes: 5, auto_sync_next_at: enabled ? new Date().toISOString() : null, auto_sync_last_error: null });
+  return c.json({ message: enabled ? 'Trades are imported automatically' : 'Automatic import is off' });
 });
 
 /**
  * POST /api/projectx/sync
- * Incremental Topstep sync with periodic full-history reconciliation. Initial sync
- * and weekly reconciliation fetch all history; normal syncs fetch a rolling 24h window.
+ * Import trades. The first import, a newly chosen account and an explicit request
+ * fetch all history; other imports go back 24 hours before the last successful one.
  */
 projectx.post(
   '/api/projectx/sync',
@@ -434,34 +368,17 @@ projectx.post(
         ? [pxConn.copytrade_config.leadAccountId]
         : selectedAccounts;
       const firstImport = !brokerConn.last_sync_time;
-      const fullReconciliationDue = !!(pxConn as any).full_sync_enabled && (!pxConn.last_full_sync_time
-        || Date.now() - Date.parse(pxConn.last_full_sync_time) >= 7 * 24 * 60 * 60 * 1000);
-      // Dashboard-triggered syncs are always incremental. Initial imports and
-      // scheduled weekly reconciliations retain their full-history behaviour.
       const isFullHistory = forceIncremental === true
         ? false
-        : forceFullHistory === true || firstImport || fullReconciliationDue;
-      const historyStart = isFullHistory
-        ? '2020-01-01T00:00:00Z'
-        : new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+        : forceFullHistory === true || firstImport;
+      const plan = historyPlan(accountsToSync, (pxConn.account_settings ?? {}) as AccountSettings, brokerConn.last_sync_time ?? null, isFullHistory);
       const multiplier = pxConn.copytrade_config?.multiplier || 1;
 
       const accounts = await api.getAccounts(token);
-      const accountNameMap = new Map<number, string>(
-        accounts.map(account => [account.id, account.name]),
-      );
       // Persist the broker-provided name independently from the editable local display name.
-      const accountSettingsWithSourceNames = { ...(pxConn.account_settings || {}) };
-      for (const account of accounts) {
-        const key = String(account.id);
-        accountSettingsWithSourceNames[key] = {
-          ...(accountSettingsWithSourceNames[key] || { type: 'other', displayName: '', currencyCode: 'USD' }),
-          accountName: account.name,
-        } as any;
-      }
-      await pxConnDb.updateByBrokerConnectionId(serviceClient, connectionId, {
-        account_settings: accountSettingsWithSourceNames as any,
-      });
+      const settings = rememberAccounts((pxConn.account_settings ?? {}) as AccountSettings, accounts, !!(pxConn as any).setup_completed);
+      await pxConnDb.updateByBrokerConnectionId(serviceClient, connectionId, { account_settings: settings });
+      const accountNames = journalAccountNames(settings, accounts);
 
       const allTrades: import('../services/ProjectXAPI').Trade[] = [];
       const allOrders: import('../services/ProjectXAPI').ProjectXOrder[] = [];
@@ -479,8 +396,7 @@ projectx.post(
       const positionCheckErrors: string[] = [];
 
       for (const accountId of accountsToSync) {
-        // Normal syncs overlap the previous 24 hours to catch delayed fills and corrections.
-        // Full history is reserved for the first sync, weekly reconciliation, or an explicit request.
+        const historyStart = plan.start(accountId);
         const history = await api.searchTrades(token, accountId, historyStart);
         allTrades.push(...history.map(trade => ({
           ...trade,
@@ -508,7 +424,7 @@ projectx.post(
           const currentPositions = await api.searchOpenPositions(token, accountId);
           brokerOpenPositions.push(...currentPositions.map(position => ({
             ...position,
-            accountName: accountNameMap.get(accountId) || `ProjectX ${accountId}`,
+            accountName: accountNames.get(accountId) || `TopstepX ${accountId}`,
           })));
         } catch (error: any) {
           if(error instanceof ProjectXBudgetError)throw error;
@@ -522,7 +438,9 @@ projectx.post(
       const mergedTrades = new Map<string, import('../services/ProjectXAPI').Trade>();
       for (const row of storedLegRows) {
         const trade = JSON.parse(row.raw_json) as import('../services/ProjectXAPI').Trade;
-        if (accountsToSync.includes(trade.accountId)) mergedTrades.set(`${trade.accountId}:${trade.id}`, trade);
+        // Trades of an account that is no longer ticked are rebuilt too, and
+        // keep their market names.
+        mergedTrades.set(`${trade.accountId}:${trade.id}`, trade);
       }
       for (const trade of allTrades) mergedTrades.set(`${trade.accountId}:${trade.id}`, trade);
 
@@ -534,9 +452,7 @@ projectx.post(
       // An incremental Orders query covers only the recent window. Its
       // missing historical orders must not revoke previously verified
       // overrides. Only a full-history query can replace account-wide evidence.
-      const fullyRefreshedOrderAccountIds = isFullHistory
-        ? orderCheckSuccessfulAccountIds
-        : new Set<number>();
+      const fullyRefreshedOrderAccountIds = new Set([...orderCheckSuccessfulAccountIds].filter(id => plan.complete.has(id)));
       const reinstatedOrderKeys = mergeVoidedOrderOverrides(
         pxConn.reinstated_order_keys || [],
         freshOrderOverrides,
@@ -555,18 +471,13 @@ projectx.post(
         user.id,
         connectionId,
         allTrades,
-        new Map([
-          ...accounts.map(account => [account.id, pxConn.account_settings?.[String(account.id)]?.displayName?.trim() || account.name] as [number, string]),
-          ...Object.entries(pxConn.account_settings || {})
-            .filter(([, setting]) => !!setting.displayName?.trim())
-            .map(([accountId, setting]) => [Number(accountId), setting.displayName.trim()] as [number, string]),
-        ]),
+        accountNames,
         contractNames,
         multiplier,
         brokerConn.is_eval,
         accountsToSync,
         reinstatedOrderKeys,
-        pxConn.account_settings || {},
+        settings,
       );
 
       verifyStreamLegs(db,connectionId,allTrades);
@@ -576,7 +487,11 @@ projectx.post(
       await pxConnDb.updateByBrokerConnectionId(serviceClient, connectionId, {
         reinstated_order_keys: [...reinstatedOrderKeys],
         ...(fullReconciliationCompleted ? { last_full_sync_time: syncedAt } : {}),
+        auto_sync_last_error: null,
       });
+      // Read again: a name may have been changed while this import ran.
+      const latest = await pxConnDb.findByBrokerConnectionId(serviceClient, connectionId);
+      if (latest) await pxConnDb.updateByBrokerConnectionId(serviceClient, connectionId, { account_settings: historyFetched((latest.account_settings ?? {}) as AccountSettings, plan.complete) });
 
       const openPositionMismatch = positionCheckErrors.length === 0
         && brokerOpenPositions.length !== result.openPositions;
@@ -608,14 +523,9 @@ projectx.post(
         positionCheckErrors,
         warnings: result.warnings,
         syncMode: isFullHistory ? 'full' : 'incremental',
-        historyStart,
+        historyStart: isFullHistory ? '2020-01-01T00:00:00Z' : plan.recent,
         fullReconciliationCompleted,
         lastFullSyncTime: fullReconciliationCompleted ? syncedAt : pxConn.last_full_sync_time,
-        nextFullReconciliationDue: fullReconciliationCompleted
-          ? new Date(Date.parse(syncedAt) + 7 * 24 * 60 * 60 * 1000).toISOString()
-          : pxConn.last_full_sync_time
-            ? new Date(Date.parse(pxConn.last_full_sync_time) + 7 * 24 * 60 * 60 * 1000).toISOString()
-            : null,
       });
     } catch (err: any) {
       if(err instanceof ProjectXBudgetError){c.header('Retry-After',String(Math.ceil(err.retryAfterMs/1000)));return c.json({error:err.message,code:err.source==='provider'?'provider_rate_limited':'projectx_budget_deferred',retryAfterMs:err.retryAfterMs},429);}
