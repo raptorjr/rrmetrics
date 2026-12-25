@@ -79,6 +79,19 @@ module.exports = async function checkFullScreen(browser, output) {
         await shot(width + 'x' + height);
       }
       await page.setViewportSize({ width: 393, height: 852 });
+      // A page taller than the screen, as on an iPhone, must not slide the chart.
+      await page.addStyleTag({ content: '#root{min-height:calc(100vh + 59px)}' });
+      for (const [width, height] of [[393, 852], [852, 393], [393, 852]]) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(() => window.scrollTo(0, 59));
+        await page.waitForTimeout(200);
+        const pinned = await page.evaluate(() => {
+          const r = document.querySelector('.rr-mobile-chart').getBoundingClientRect();
+          return { pageHeight: document.documentElement.scrollHeight, top: r.top, bottom: r.bottom, lock: getComputedStyle(document.documentElement).overflowY };
+        });
+        assert.ok(pinned.pageHeight > height, 'the test page must be able to slide');
+        assert.ok(Math.abs(pinned.top) <= 1 && Math.abs(pinned.bottom - height) <= 1 && pinned.lock === 'hidden', JSON.stringify({ width, height, ...pinned }));
+      }
       // A genuine unresolved-order marker, as another tab would leave it.
       await page.evaluate(() => {
         localStorage.setItem('rr:practice-unresolved:v1', 'fixture');
@@ -96,6 +109,8 @@ module.exports = async function checkFullScreen(browser, output) {
       await exit.click();
       await closeAll.waitFor({ state: 'visible' });
       assert.equal(await info.count(), 0);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY), 'visible', 'the page lock must end with full screen');
+      assert.ok(await page.evaluate(() => { const s = document.querySelector('.rr-mobile-scroll'); s.scrollTop = 40; return s.scrollTop > 0; }), 'the ticket must scroll again');
       assert.equal(await page.evaluate(() => window.mobilePersistenceWidget().getChart().rrFullProbe), true, 'chart must not remount');
       assert.deepEqual(errors, []);
     } catch (error) {

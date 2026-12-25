@@ -5,6 +5,7 @@
 ## Full screen (trial, 2026-12-24)
 
 - Phone Live and Demo: a full screen button in the chart's top row shows only the chart; the same button returns. Account header, ticket, statistics and history are hidden with CSS but stay mounted, so the chart, drawings, streams and all chart order gestures continue unchanged. Implemented in RR rather than with the browser Fullscreen API, which iPhone Safari offers only for video. A lock or lost chart brings the header back.
+- The page is locked and the chart pinned to the screen while phone full screen is on, so dragging cannot slide the chart off (2026-12-25).
 - While full screen, the free space left of the market status shows position and unrealized P/L, working orders, or why trading is paused. Ticket messages appear on the chart: ordinary refusals fade, uncertain or unresolved order results stay until dismissed or resolved and offer **Show ticket**.
 - Desktop: chart-only full screen is deliberately not offered. Live now has the same whole-workspace fullscreen button as Virtual, replacing the chart library's button that expanded a single chart cell.
 - Owner approved this as a trial that may be reversed. It is one self-contained change without stored settings, schema or TradeCanvas changes: revert the merge commit to remove it.

@@ -1127,6 +1127,11 @@
 [data-mobile-trading][data-rr-chart-full] .rr-mobile-scroll{display:flex;flex-direction:column;overflow:hidden;container-type:normal}
 [data-mobile-trading][data-rr-chart-full] .rr-mobile-body{display:flex;flex:1;min-height:0}
 [data-mobile-trading][data-rr-chart-full] .rr-mobile-chart{position:relative;flex:1;align-self:auto;height:auto;min-height:0;border-right:0}
+/* The page can be taller than the workspace on an iPhone (100vh against
+   100dvh), so it could be dragged away from under the chart. Pin the chart and
+   lock the page only while full screen is on and Live or Demo is shown. */
+[data-mobile-trading][data-rr-chart-full]{position:fixed;inset:0;height:auto!important}
+html:has([data-mobile-trading][data-rr-chart-full]),html:has([data-mobile-trading][data-rr-chart-full]) body{overflow:hidden;overscroll-behavior:none}
 /* Keep the market name readable beside the extra button on the narrowest phones. */
 @media (max-width:359px){.rr-mobile-chart-controls .rr-mobile-daily-change{display:none}}
 /* Market status and warnings on the right keep their room; the info shrinks. */
