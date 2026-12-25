@@ -33,6 +33,6 @@ module.exports=async({page,T,orders,shot,assert})=>{
  //    X on the position takes that one along.
  await page.getByLabel('Order type').selectOption('market');await page.getByRole('button',{name:/^BUY 2/}).click();await wait(()=>window.T.position?.size===2&&window.T.orders.length===2&&window.T.orders[0].stopPrice===3635,'market entry');
  await place('limit',3648,'SELL');await wait(()=>window.T.orders.some(o=>o.limitPrice===3648),'TP line');assert.equal(await waiting(),0);
- await place('limit',3640,'BUY');await wait(()=>window.T.prefs.waitingEntries[0]?.orderId,'order that adds');await page.waitForTimeout(500);await shot('adding');
+ await place('limit',3640,'BUY');await wait(()=>window.T.prefs.waitingEntries[0]?.orderId,'order that adds');await page.evaluate(()=>{for(const e of document.querySelectorAll('*'))e.scrollTop=0;});await page.waitForTimeout(700);await shot('adding');
  const close=await button('closePosition');await page.touchscreen.tap(close.x,close.y);await wait(()=>!window.T.position&&window.T.orders.length===0&&window.T.prefs.waitingEntries.length===0,'closed with its waiting order');
 };
