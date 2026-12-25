@@ -154,31 +154,6 @@ export interface WebullConnectionRow {
   account_id: string | null;
 }
 
-export interface SyncerConfigRow {
-  id: string;
-  owner: string;
-  leader_connection_id: string | null;
-  leader_account_id: number | null;
-  follower_accounts: Array<{ connectionId: string; accountId: number; multiplier: number }>;
-  is_active: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface SyncerOrderLogRow {
-  id: string;
-  config_id: string;
-  leader_order_id: number;
-  leader_action: string | null;
-  leader_symbol: string | null;
-  leader_qty: number | null;
-  follower_account_id: number;
-  follower_order_id: number | null;
-  status: string;
-  error_message: string | null;
-  created_at: string;
-}
-
 /** Variables set on the Hono context by the auth middleware. */
 export interface AuthContext {
   user: AuthUser;
