@@ -18,8 +18,11 @@ function workspaceChartFeatures(liveMode=false,hideDates=false,hostStatus=false)
 // The headless chart's separate trading capability must start enabled:
 // TradeCanvas initializes both TradingManager.config.enabled and pointer
 // handlers only in its constructor. Runtime setFeatures(true) is not enough.
+// The phone gives the chart what short prices leave empty in the price column.
+// It still widens for longer prices, tags and the crosshair's price.
+const PHONE_PRICE_AXIS_MIN=48;
 function hostTradingOptions(overlayContainer,timeFormatter,intervals,mobile=false){
- return {overlayContainer,trading:false,chartOptions:{timeFormatter,features:{trading:true,tradingContextMenu:false,volume:false,pinnedTooltip:!mobile,touchDrawingHold:mobile,defaultTimeframeFavorites:intervals.defaults,timeframes:intervals.menu}}};
+ return {overlayContainer,trading:false,chartOptions:{timeFormatter,...(mobile?{minPriceAxisWidth:PHONE_PRICE_AXIS_MIN}:{}),features:{trading:true,tradingContextMenu:false,volume:false,pinnedTooltip:!mobile,touchDrawingHold:mobile,defaultTimeframeFavorites:intervals.defaults,timeframes:intervals.menu}}};
 }
 function workspaceAllowsExecution(liveMode,paperMode){return !liveMode||!!paperMode;}
 module.exports={workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution};

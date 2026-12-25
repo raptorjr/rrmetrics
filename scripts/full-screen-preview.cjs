@@ -29,6 +29,11 @@ module.exports = async function checkFullScreen(browser, output) {
       await page.waitForFunction(() => window.mobilePersistenceWidget?.()?.getChart().getData().length > 20);
       const root = page.locator('[data-live-workspace]');
       await root.getByRole('button', { name: 'Close all (Practice)', exact: true }).waitFor();
+      const priceColumn = () => page.evaluate(() => { const c = window.mobilePersistenceWidget().getChart(); return Math.round(c.priceAxisWidth ?? 0); });
+      const column = await priceColumn();
+      console.log('Price column', phone ? 'phone' : 'desktop', column);
+      if (phone) assert.ok(column >= 48 && column < 70, 'phone price column ' + column);
+      else assert.ok(column >= 70, 'desktop price column ' + column);
       if (!phone) {
         assert.equal(await root.locator('[data-rr-chart-full-toggle]').count(), 0);
         assert.equal(await root.locator('.tcw-toolbar [data-role="fullscreen"]:visible').count(), 0, 'single-cell full screen must be gone');

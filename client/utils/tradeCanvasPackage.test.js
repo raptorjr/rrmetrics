@@ -280,3 +280,11 @@ test('drawing hold is enabled for mobile workspaces only, independently of nativ
  }
  assert.equal(typeof InteractionManager.prototype.setTouchDrawingHold,'function');
 });
+
+test('phone charts let the price column fit its numbers; desktop keeps the default',()=>{
+ const {hostTradingOptions}=require('./workspaceChartFeatures'),intervals={defaults:['1m'],menu:['1m','5m']};
+ assert.equal(hostTradingOptions(undefined,()=>'',intervals,true).chartOptions.minPriceAxisWidth,48);
+ assert.equal('minPriceAxisWidth' in hostTradingOptions(undefined,()=>'',intervals).chartOptions,false);
+ const {Chart}=require('@tradecanvas/chart');
+ assert.match(String(Chart),/minPriceAxisWidth/,'the installed chart must support the option');
+});
