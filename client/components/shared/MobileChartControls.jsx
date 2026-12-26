@@ -130,20 +130,18 @@ function MobileChartControls({widget,allowed,onOpenOptions,onOpenIndicators,onOp
    <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog('openIndicators')}><ToolIcon name="plus"/> Add indicators</button>
   </AppModal>}
   {dialog==='tf'&&<TimeframeQuickPicker favorites={favorites} value={tf} onCancel={()=>{if(!changing)setDialog(null);}} busy={changing} error={error} emptyMessage="No favourite timeframes. Hold the timeframe button to edit favourites." onSelect={value=>void chooseTf(value)}/>}
-  {dialog==='favorites'&&<AppModal title="Timeframe favourites" onCancel={()=>setDialog(null)} dismissOnBackdrop>
+  {dialog==='favorites'&&<AppModal title="Timeframe favourites" onCancel={()=>setDialog(null)} closeButton dismissOnBackdrop>
    <p className="text-xs text-text-secondary mb-2">Choose the timeframes shown in both chart selectors on this device. At least one stays selected.</p>
    <div className="rr-mobile-favorite-grid">{allowed.map(value=><button key={value} type="button" aria-label={'Favourite '+value} aria-pressed={favorites.includes(value)} onClick={()=>{if(toggleWidgetTimeframeFavorite(widget,value,allowed))refreshFavorites(v=>v+1);}}><span>{value}</span><ToolIcon name="star"/></button>)}</div>
-   <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog(null)}>Done</button>
   </AppModal>}
   {dialog==='tools'&&<AppModal title="Drawing tools" onCancel={()=>setDialog(null)} dismissOnBackdrop>
    <div className="rr-mobile-tool-list"><button type="button" onClick={()=>selectTool(null)}><ToolIcon name="cursor"/> Cursor / cancel drawing</button>{favoriteTools.map(id=><button type="button" key={id} aria-pressed={prefs.tool===id} onClick={()=>selectTool(id)}><ToolIcon name={id}/>{toolName(id)}</button>)}</div>
    <button type="button" className="rr-mobile-picker-action" onClick={()=>{setToolSearch('');setDialog('toolFavorites');}}><ToolIcon name="star"/> Edit favourite tools</button>
   </AppModal>}
-  {dialog==='toolFavorites'&&<AppModal title="Favourite drawing tools" onCancel={()=>setDialog('tools')} dismissOnBackdrop>
+  {dialog==='toolFavorites'&&<AppModal title="Favourite drawing tools" onCancel={()=>setDialog(null)} onBack={()=>setDialog('tools')} closeButton dismissOnBackdrop>
    <p className="text-xs text-text-secondary mb-2">Star the tools you want in the quick picker. At least one stays selected; the last used tool is remembered independently.</p>
    <input className="rr-mobile-tool-search" type="search" placeholder="Find a drawing tool" aria-label="Find a drawing tool" value={toolSearch} onChange={e=>setToolSearch(e.target.value)}/>
    <div className="rr-mobile-tool-catalogue">{filteredGroups.map(g=><section key={g.label}><h4>{g.label}</h4><div className="rr-mobile-tool-list">{g.tools.map(([id])=><button type="button" key={id} className="rr-mobile-tool-favorite" aria-label={'Favourite tool '+toolName(id)} aria-pressed={favoriteTools.includes(id)} onClick={()=>setPrefs(p=>toggleToolFavorite(p,id,allowedTools))}><ToolIcon name={id}/><span>{toolName(id)}</span><ToolIcon name="star"/></button>)}</div></section>)}{!filteredGroups.length&&<p className="text-xs text-text-secondary">No matching tools.</p>}</div>
-   <button type="button" className="rr-mobile-picker-action" onClick={()=>setDialog('tools')}>Done</button>
   </AppModal>}
  </>;
 }

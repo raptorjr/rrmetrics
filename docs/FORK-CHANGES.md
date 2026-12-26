@@ -15,6 +15,10 @@
 - Phone charts in Live, Demo and Virtual no longer repeat the market and timeframe inside the chart; the row above it already shows them. Open, high, low and close get that room and normally fit on one row.
 - The candle's change is off on the phone and can be turned on in Chart options → Candle change. On an iPhone it still fits on one row for Micro Gold; longer prices such as Micro Nasdaq may need a second. Saved per user (`phoneCandleChange` in the chart settings; no schema change). Desktop is unchanged and TradeCanvas needs no change.
 
+## Phone settings without Done (2026-12-26)
+
+- The pages in Chart options, and the favourites for timeframes and drawing tools, no longer have a Done button. They save by themselves; Back and Close are at the top.
+
 ## Phone price column (2026-12-25)
 
 - Phone charts in Live and Demo let the price column fit its numbers instead of always taking 70 px, so the chart is wider in and out of full screen. Longer prices, tags and the crosshair's price still widen it. Desktop is unchanged. Uses the new `minPriceAxisWidth` chart option in TradeCanvas `2b168d6`; independent of the full screen trial.
