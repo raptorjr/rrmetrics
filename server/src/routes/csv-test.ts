@@ -1,6 +1,6 @@
 import {listGenericFolderWatches,setGenericFolderMode,startGenericBrowserWatch,checkGenericBrowserWatch,ingestGenericBrowserFiles,readGenericPendingFile,ignoreGenericPendingFile} from '../services/GenericCsvFolderMonitor';
 import {getGenericAccount,listGenericAccounts,importGenericFile,saveGenericFixedValues,saveGenericMarketRates,saveReportTimeZone,changeGenericAccountRevision} from '../services/GenericCsvImport';
-import {listGenericBatches,changeGenericBatch,changeGenericAccount} from '../services/GenericCsvBatchHistory';
+import {listGenericBatches,changeGenericOverlap,changeGenericBatch,changeGenericAccount} from '../services/GenericCsvBatchHistory';
 import {listGenericFormats,changeGenericFormat} from '../services/GenericCsvFormats';
 import {topstepPreferences} from '../services/TopstepJournal';
 import {topstepAvailability,saveTopstepAvailability,genericAvailability,saveGenericAvailability,listCsvProviders,saveCsvProvider} from '../services/CsvImportAvailability';
@@ -115,6 +115,18 @@ csv.post('/api/csv/generic/accounts/:id/time-zone',requiresLogin,async c=>{
   const raw=await c.req.text();if(raw.length>4096)return c.json({error:'Time zone request is too large.'},413);
   return c.json(saveReportTimeZone(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw)));
  }catch(e:any){return c.json({error:e?.code?'Could not save the time zone.':e?.message??'Could not save the time zone.'},400);}
+});
+csv.get('/api/csv/generic/accounts/:id/overlaps',requiresLogin,c=>{
+ c.header('Cache-Control','no-store');
+ try{return c.json(changeGenericOverlap(c.get('db'),c.get('user').id,c.req.param('id')));}
+ catch(e:any){return c.json({error:e?.code?'Could not compare accounts.':e?.message??'Could not compare accounts.'},400);}
+});
+csv.post('/api/csv/generic/accounts/:id/overlaps',requiresLogin,async c=>{
+ c.header('Cache-Control','no-store');
+ try{
+  const raw=await c.req.text();if(raw.length>4096)return c.json({error:'The request is too large.'},413);
+  return c.json(changeGenericOverlap(c.get('db'),c.get('user').id,c.req.param('id'),JSON.parse(raw)));
+ }catch(e:any){return c.json({error:e?.code?'Could not save the choice. Nothing changed.':e?.message??'Could not save the choice.'},400);}
 });
 for(const action of ['preview','apply']){
  csv.post('/api/csv/generic/accounts/:id/revision/'+action,requiresLogin,async c=>{

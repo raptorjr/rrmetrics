@@ -4,6 +4,7 @@ import type {Db} from '../db/connection';
 import {normalizeGenericFile} from './GenericCsvSource';
 import {loadLedger,journalWriter,adapterVersion,hash,projection,journalId,detailsKey,executionKey,sameProjection,MAX_RECORDS,MAX_BATCHES,MAX_MEMBERSHIPS,MAX_EVIDENCE,type Payload,type JournalRow,type Projection} from './GenericCsvLedger';
 export {journalId} from './GenericCsvLedger';
+import {findOverlaps,savedOverlapChoices,saveOverlapChoice,skippedIds} from './GenericCsvOverlap';
 import {validateFixedValues,storedFixedValues} from './GenericCsvFixedValues';
 import {csvProviderEnabled} from './CsvImportAvailability';
 import {changeGenericFormat,allFormats} from './GenericCsvFormats';
@@ -278,6 +279,10 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
   const newTrades=[...distinct.values()].filter(r=>!ledger.current.has(r.key));
   // A report that numbers its rows proves that equal ones are separate trades.
   const identicalTrades=source.distinctRows?0:newTrades.filter(r=>r.identical).length;
+  // Trades another account already has. The owner decides once for each account.
+  const overlaps=batch?[]:findOverlaps(db,user,id,newTrades.map(r=>projection(journalId(id,r.key),target,r.t)));
+  const overlapChoices=savedOverlapChoices(db,user,id);
+  const skippedTrades=skippedIds(overlaps,overlapChoices).size;
   // A later export with other values for a saved trade needs a decision. An
   // owner-deleted trade stays deleted; an edit is kept unless its source changed.
   const changes:{t:Payload;row:JournalRow;next:Projection;edited:boolean}[]=[];
@@ -299,17 +304,25 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
    source.records.some(r=>r.recordKey.startsWith('details:'))||[...ledger.current.keys()].some(key=>key.startsWith('details:'))||
    changedDefinitions.some(d=>JSON.stringify(d.mapping.tradeId)!==JSON.stringify(definition.mapping.tradeId)));
   const token=hash([user,id,name,currency,providerKey,formatId,formatVersion,newFormatName,definition,source.filename,source.contentSha256,source.mappingSha256,
-    source.normalizedSha256,sourceAccountName,remember,existing?.fixed_values_json??null,rememberRates,rates,existing?.market_rates_json??null,ledger.fingerprint]);
+    source.normalizedSha256,sourceAccountName,remember,existing?.fixed_values_json??null,rememberRates,rates,existing?.market_rates_json??null,ledger.fingerprint,overlaps,[...overlapChoices]]);
   const values=(p:Projection)=>({entryPrice:p.enter_price,exitPrice:p.exit_price,quantity:p.quantity,gross:p.gross_pl,net:p.manual_pl,fees:p.fees,commissions:p.commissions});
   const summary={profile:user,account:{id,name,currency,sourceAccountName,provider:providerKey},newAccount:!existing,fileStatus:batch?'already-saved':'new',
    sourceRows:source.sourceRows,distinctTrades:distinct.size,newTrades:newTrades.length,alreadySaved:distinct.size-newTrades.length,
-   changedTrades:changes.length,editedChanges:changes.filter(c=>c.edited).length,identicalTrades,deletedTrades,replacesRemovedFile:!!replaced,
+   changedTrades:changes.length,editedChanges:changes.filter(c=>c.edited).length,identicalTrades,deletedTrades,skippedTrades,replacesRemovedFile:!!replaced,
+   overlaps:overlaps.map(o=>({key:o.key,name:o.name,trades:o.ids.length,choice:overlapChoices.get(o.key)??null})),
    changes:changes.slice(0,50).map(c=>({instrument:c.t.instrument,entryTime:c.t.entryTime,edited:c.edited,before:values(c.row),after:values(c.next)})),
    token,revisionOverlapReview,results:[...distinct.values()].slice(0,10).map(r=>({row:r.sourceRow,...r.t}))};
   if(!apply)return summary;
   if(body.token!==token)throw Error('Preview changed. Review the latest import before saving.');
   if(changes.length&&!['update','keep'].includes(body.changedTrades))throw Error('Choose whether to update or keep the trades with different source details.');
   if(identicalTrades&&body.confirmIdentical!==true)throw Error('Confirm that the identical rows are separate trades.');
+  const undecided=overlaps.filter(o=>!overlapChoices.has(o.key));
+  for(const o of undecided){
+   const choice=Object.hasOwn(body.overlapChoices??{},o.key)?body.overlapChoices[o.key]:null;
+   if(choice!=='separate'&&choice!=='skip')throw Error('Choose whether the trades that are also in '+o.name+' are the same trades.');
+   overlapChoices.set(o.key,choice);
+  }
+  const skip=skippedIds(overlaps,overlapChoices);
   const saveDefaults=()=>{
    if(defaults)db.prepare('UPDATE csv_generic_accounts SET fixed_values_json=? WHERE user_id=? AND id=?').run(JSON.stringify(defaults),user,id);
    if(rememberRates)db.prepare('UPDATE csv_generic_accounts SET market_rates_json=? WHERE user_id=? AND id=?').run(JSON.stringify(rates),user,id);
@@ -345,7 +358,9 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
   if(replaced)db.prepare(`DELETE FROM csv_source_record_versions WHERE user_id=? AND provider=? AND source_account_key=? AND format=?
    AND NOT EXISTS(SELECT 1 FROM csv_batch_records m WHERE m.source_record_version_id=csv_source_record_versions.id)`).run(...scope);
   const write=journalWriter(db,user);
-  for(const r of newTrades)write.insert(projection(journalId(id,r.key),target,r.t),r.t.notes);
+  for(const o of undecided)saveOverlapChoice(db,user,id,o.key,overlapChoices.get(o.key)!);
+  // A skipped trade keeps its file evidence without a journal row, like a deleted one.
+  for(const r of newTrades)if(!skip.has(journalId(id,r.key)))write.insert(projection(journalId(id,r.key),target,r.t),r.t.notes);
   if(body.changedTrades==='update')for(const c of changes)write.update(c.next);
   for(const r of distinct.values()){
    const row=ledger.journal.get(journalId(id,r.key)),currentId=ledger.current.get(r.key);
@@ -353,6 +368,6 @@ export function importGenericFile(db:Db,user:string,body:any,apply=false){
   }
   db.prepare("DELETE FROM csv_folder_pending_files WHERE user_id=? AND provider='generic' AND source_account_key=? AND content_sha256=?").run(user,id,source.contentSha256);
   joinMovedTradeZella(db,user);
-  return {...summary,saved:true,batchId};
+  return {...summary,skippedTrades:skip.size,saved:true,batchId};
  }).immediate();
 }

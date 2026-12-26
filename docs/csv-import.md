@@ -1,6 +1,16 @@
 # CSV import — current behavior and approved provenance design
 
-Status: **TopstepX production file provenance ingestion and alias-aware journal continuity.** The additive migration and authenticated preview/import path now track original-file batches, protected legacy evidence and per-row memberships. Exact alias-aware API journal projection, file-evidence planning and transactional TopstepX file exclusion/restore endpoints are implemented. Saved-file history, account-scoped impact preview and deliberate Remove/Restore controls are implemented in the TopstepX CSV panel. Account cards, a file-first new-account wizard, and a guided TopstepX account workspace with device-local per-account folders are implemented. The dedicated Tools CSV import view is implemented; workspace-wide drag/drop and server-side monitoring are implemented; additional providers and a desktop companion remain future work. This document records the owner/Claude-approved design (review of [PR #231](https://github.com/raptorjr/rrmetrics/pull/231#issuecomment-7850713196), 2026-12-18) and distinguishes future implementation from the present code.
+Status (2026-12-24): **implemented for TopstepX, nine named providers and Generic CSV.** Tools → CSV import has one row for each enabled provider with account tiles, drag-and-drop, automatic browser-folder import, saved-file history and undo. The sections below follow the order in which this was built; where they differ, the later section applies. Phase notes calling other providers or the Tools view future work are history.
+
+Open items:
+
+- No Tradovate or NinjaTrader import has been checked with a real export.
+- Webull and Robinhood have no importer. Both export orders instead of completed trades, and Robinhood gives dates without times.
+- Alpha Futures has no known public export format.
+- One file holds one account. A file with several accounts is refused with an explanation.
+- A desktop companion for folder import without an open browser is not built.
+
+TradeZella is a one-time move into RR and not part of this system; see `docs/FORK-CHANGES.md`.
 
 ## Current implementation
 
@@ -400,7 +410,7 @@ Providers are presented as individual importers even when the format and everyth
 - The import asks for account name, time zone and costs; column mapping never appears. The server requires the provider's exact report format. A recognized file dropped elsewhere asks which enabled provider it is for.
 - Report formats are managed internally and hidden from Saved formats. The time zone can be corrected in the account settings; remove the affected file and import it again to correct its trades.
 - Costs carry over to a new contract month (MESZ6 to MESH7) when all saved months of that market agree, also in automatic import. This applies only to these reports, not to Generic CSV.
-- Alpha Futures is not included: it left Tradovate in July 2026 and no public export format was found for its own platform. NinjaTrader will get its own report format.
+- Alpha Futures is not included: it left Tradovate in July 2026 and no public export format was found for its own platform. NinjaTrader has its own report format, below.
 
 ### NinjaTrader Trades export (2026-12-24) — documented layout, not verified with a real export
 
@@ -414,3 +424,14 @@ NinjaTrader has its own CSV provider. `client/utils/ninjatraderCsvAdapter.js` re
 - Each entry/exit pair is one trade, so scaling out gives several trades.
 
 Evidence: NinjaTrader's description of the grid columns and independent export guides. Fixtures are synthetic. Verification status: **untested** with a real export.
+
+### Trades already in another account (2026-12-24)
+
+The same trade can reach RR from a broker connection and a CSV file, or from one file imported into two accounts. Copy trading produces identical trades on purpose, so RR does not decide.
+
+- `GenericCsvOverlap.ts` compares new trades with every other account of the profile, whatever their source: market without contract month, signed size, entry and exit price, and both times within a second. P/L and costs are not compared. Equal fills are counted one for one. CSV TEST accounts are ignored.
+- The import asks once for each other account: the same trades (`skip`) or separate trades (`separate`). `csv_generic_overlap_choices` (additive) stores the answer. Between two CSV accounts, "separate" counts for both. Later files, automatic imports and file restorations use it. An automatic import without an answer waits for review.
+- A skipped trade keeps its file evidence and has no journal row, exactly like a trade the owner deleted. The other account is never changed.
+- Account settings show **Also in other accounts** whenever trades are shared, including copies that appeared later through a broker sync. Copies can be removed from the CSV account or added back. Copies with notes, tags, edits or other evidence are kept.
+- TradeZella history that was moved into the account is merged by the move itself and causes no question.
+- Limits: a broker sync never asks and never skips trades. A position that one source reports as a whole and the other in parts is not recognized as the same trade.

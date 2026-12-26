@@ -77,8 +77,19 @@ function ChangedTrades({review,choice,onChoice,disabled}){
   <label className="flex items-start gap-2"><input type="radio" name="generic-changed-trades" className="accent-accent mt-1" checked={choice==='keep'} onChange={()=>onChoice('keep')}/> <span>Keep the current journal values.</span></label>
  </fieldset>;
 }
+// Copied trades and doubled trades look the same, so the owner answers once for
+// each other account. RR uses the answer for later files of this account too.
+function SharedTrades({review,choices,onChoices,disabled}){
+ return (review.overlaps??[]).filter(o=>!o.choice).map(o=><fieldset key={o.key} className="rounded-lg border border-border p-3 space-y-2" disabled={disabled}>
+  <legend className="px-1 font-semibold text-warning">{o.trades} {o.trades===1?'trade is':'trades are'} already in {o.name}</legend>
+  <p className="text-xs text-text-secondary">Same market, size, prices and times. RR remembers your answer for these two accounts.</p>
+  {[['skip','They are the same trades. Don’t add them again.'],['separate','They are separate trades, for example from copy trading. Add them.']].map(([value,text])=>
+   <label key={value} className="flex items-start gap-2"><input type="radio" name={'shared-'+o.key} className="accent-accent mt-1" checked={choices[o.key]===value} onChange={()=>onChoices(old=>({...old,[o.key]:value}))}/> <span>{text}</span></label>)}
+  {o.key.startsWith('tradezella::')&&<p className="text-xs text-text-secondary">To continue your TradeZella history in this account, add them now. Then use Move to provider in Settings → Account Management.</p>}
+ </fieldset>);
+}
 // Shared by every completed-trade import, whatever provider it is shown under.
-function JournalConfirmation({review,request,saving,changeChoice,onChangeChoice,identical,onIdentical,overlap,onOverlap}){
+function JournalConfirmation({review,request,saving,changeChoice,onChangeChoice,identical,onIdentical,overlap,onOverlap,shared,onShared}){
  return <section className="space-y-3" aria-label="Journal import confirmation">
     <h3 className="font-semibold">Import into {review.account.name}</h3>
     {review.account.sourceAccountName&&review.account.sourceAccountName!==review.account.name&&<p className="text-xs text-text-secondary">CSV source account: {review.account.sourceAccountName}</p>}
@@ -86,7 +97,9 @@ function JournalConfirmation({review,request,saving,changeChoice,onChangeChoice,
     {request?.rememberFixedValues&&<p className="text-xs text-text-secondary">The confirmed fixed values will also be saved for this account's future imports.</p>}
     {request?.rememberMarketRates&&<p className="text-xs text-text-secondary">The confirmed market rates will also be saved for this account's future imports.</p>}
     {review.replacesRemovedFile&&<p className="text-xs text-text-secondary">You removed this file earlier. Importing replaces its old saved values with the ones shown here.</p>}
-    {review.deletedTrades>0&&<p className="text-xs text-text-secondary">{review.deletedTrades} {review.deletedTrades===1?'trade':'trades'} you deleted in the journal will stay deleted.</p>}
+    {review.deletedTrades>0&&<p className="text-xs text-text-secondary">{review.deletedTrades} {review.deletedTrades===1?'trade':'trades'} you deleted or left out earlier will stay out.</p>}
+    {review.skippedTrades>0&&<p className="text-xs text-text-secondary">{review.skippedTrades} new {review.skippedTrades===1?'trade is':'trades are'} left to another account, as you chose before.</p>}
+    <SharedTrades review={review} choices={shared} onChoices={onShared} disabled={saving}/>
     {review.changedTrades>0&&<ChangedTrades review={review} choice={changeChoice} onChoice={onChangeChoice} disabled={saving}/>}
     {review.identicalTrades>0&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" className="accent-accent mt-1" checked={identical} onChange={e=>onIdentical(e.target.checked)} disabled={saving}/> <span>{review.identicalTrades} {review.identicalTrades===1?'row is':'rows are'} identical to another trade and {review.identicalTrades===1?'has':'have'} no trade ID. Import them as separate trades.</span></label>}
     {review.revisionOverlapReview&&<label className="flex items-start gap-2 text-warning"><input type="checkbox" className="accent-accent mt-1" checked={overlap} onChange={e=>onOverlap(e.target.checked)} disabled={saving}/> <span>The format revision reads trade details differently from earlier imports, so RR may not recognize trades that are already saved. I have checked for overlapping trades.</span></label>}
@@ -95,8 +108,8 @@ function JournalConfirmation({review,request,saving,changeChoice,onChangeChoice,
     <p className="text-xs text-text-secondary">The server checked every row. {review.distinctTrades>review.results.length&&'Showing the first '+review.results.length+' trades. '}Confirm to save file evidence and new journal trades together.</p>
    </section>;
 }
-const decisionsComplete=(review,{changeChoice,identical,overlap})=>!!review&&(!review.revisionOverlapReview||overlap)&&(!review.changedTrades||!!changeChoice)&&(!review.identicalTrades||identical);
-const importDecisions=(review,changeChoice)=>({...(review.changedTrades?{changedTrades:changeChoice}:{}),...(review.identicalTrades?{confirmIdentical:true}:{})});
+const decisionsComplete=(review,{changeChoice,identical,overlap,shared})=>!!review&&(review.overlaps??[]).every(o=>o.choice||shared[o.key])&&(!review.revisionOverlapReview||overlap)&&(!review.changedTrades||!!changeChoice)&&(!review.identicalTrades||identical);
+const importDecisions=(review,changeChoice,shared)=>({...(review.overlaps?.some(o=>!o.choice)?{overlapChoices:shared}:{}),...(review.changedTrades?{changedTrades:changeChoice}:{}),...(review.identicalTrades?{confirmIdentical:true}:{})});
 function GenericCsvWizard({files,account=null,onCancel,onSaved,onReport,topstepAvailable=true}){
  const [selected,setSelected]=useState(files),[table,setTable]=useState(null),[step,setStep]=useState('account'),[mapping,setMapping]=useState({});
  const [settings,setSettings]=useState({account:'',currency:'',zone:'',dateFormat:'auto',decimal:'auto',costSign:'auto'});
@@ -105,7 +118,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,onReport,topstepA
  const [pinned,setPinned]=useState(null),[pinnedError,setPinnedError]=useState(''),[pinRetry,setPinRetry]=useState(0);
  const [remember,setRemember]=useState(!account);
  const [marketRates,setMarketRates]=useState({}),[rememberRates,setRememberRates]=useState(true),[ackMarketOverlap,setAckMarketOverlap]=useState(false);
- const [changeChoice,setChangeChoice]=useState(''),[ackIdentical,setAckIdentical]=useState(false);
+ const [changeChoice,setChangeChoice]=useState(''),[ackIdentical,setAckIdentical]=useState(false),[shared,setShared]=useState({});
  const [saving,setSaving]=useState(false),[serverReview,setServerReview]=useState(null),[requestBody,setRequestBody]=useState(null);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  useEffect(()=>{
@@ -208,16 +221,16 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,onReport,topstepA
     ...(account?{accountId:account.id,format:{id:chosen.id,version:chosen.version}}:{newAccount:{id:newId.current,name:settings.account.trim(),currency:settings.currency.trim().toUpperCase()},format:chosen?{id:chosen.id,version:chosen.version}:{name:formatName.trim(),definition}})};
    const result=await genericRequest('/preview',body);
    if(result.profile!==profile||result.account?.id!==(account?.id??newId.current)||!result.token||!Number.isInteger(result.newTrades)||!Array.isArray(result.results))throw Error('Could not verify import preview.');
-   if(mounted.current){setRequestBody(body);setServerReview(result);setAckMarketOverlap(false);setChangeChoice('');setAckIdentical(false);setStep('journal');}
+   if(mounted.current){setRequestBody(body);setServerReview(result);setAckMarketOverlap(false);setChangeChoice('');setAckIdentical(false);setShared({});setStep('journal');}
   }catch(e){if(mounted.current)setError(e.message);}
   finally{working.current=false;if(mounted.current)setSaving(false);}
  };
- const decided=decisionsComplete(serverReview,{changeChoice,identical:ackIdentical,overlap:ackMarketOverlap});
+ const decided=decisionsComplete(serverReview,{changeChoice,identical:ackIdentical,overlap:ackMarketOverlap,shared});
  const saveJournal=async()=>{
   if(!serverReview||!requestBody||working.current||!decided)return;
   working.current=true;setSaving(true);setError('');
   try{
-   const result=await genericRequest('/import',{...requestBody,token:serverReview.token,...importDecisions(serverReview,changeChoice)});
+   const result=await genericRequest('/import',{...requestBody,token:serverReview.token,...importDecisions(serverReview,changeChoice,shared)});
    if(result.profile!==requestBody.profile||result.account?.id!==serverReview.account.id||result.saved!==true)throw Error('Could not verify the saved import. Reload accounts before retrying.');
    if(mounted.current)onSaved?.();
   }catch(e){if(mounted.current){setError(e.message);setServerReview(null);setRequestBody(null);setStep('review');}}
@@ -322,7 +335,7 @@ function GenericCsvWizard({files,account=null,onCancel,onSaved,onReport,topstepA
     {Object.values((account?chosen?.definition:definition)?.mapping??{}).some(m=>m.mode==='fixed')&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" className="accent-accent mt-1" checked={remember} disabled={saving||store.saving} onChange={e=>setRemember(e.target.checked)}/> <span>Remember these fixed values for future imports into this account <InfoTooltip label="About remembered fixed values" text="Values are saved only when you confirm Import to journal. They apply to future files, not previous trades or other accounts. Leave unchecked to use the values only for this file."/></span></label>}
    </>}
    {step==='review'&&report&&!report.errorCount&&definition&&marketKeys.length>0&&<label className="flex items-start gap-2 text-sm"><input type="checkbox" className="accent-accent mt-1" checked={rememberRates} disabled={saving||store.saving} onChange={e=>setRememberRates(e.target.checked)}/> Remember these market rates for future imports into this account</label>}
-   {step==='journal'&&serverReview&&<JournalConfirmation review={serverReview} request={requestBody} saving={saving} changeChoice={changeChoice} onChangeChoice={setChangeChoice} identical={ackIdentical} onIdentical={setAckIdentical} overlap={ackMarketOverlap} onOverlap={setAckMarketOverlap}/>}
+   {step==='journal'&&serverReview&&<JournalConfirmation review={serverReview} request={requestBody} saving={saving} changeChoice={changeChoice} onChangeChoice={setChangeChoice} identical={ackIdentical} onIdentical={setAckIdentical} overlap={ackMarketOverlap} onOverlap={setAckMarketOverlap} shared={shared} onShared={setShared}/>}
    {error&&<p role="alert" className="text-warning break-words">{error}</p>}
    <div className="sticky bottom-0 flex justify-end gap-2 bg-bg-surface pt-2">
     {step!=='account'&&<button className={button} type="button" disabled={store.saving||saving} onClick={back}>Back</button>}

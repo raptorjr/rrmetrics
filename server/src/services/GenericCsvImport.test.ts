@@ -28,7 +28,9 @@ const scoped=(rows:string[],accountId=id)=>({profile:'owner',accountId,file:file
 function count(db:Database.Database,table:string){return db.prepare('SELECT COUNT(*) FROM '+table).pluck().get();}
 function apply(db:Database.Database,body:any){
  const preview=importGenericFile(db,body.profile,body);
- return importGenericFile(db,body.profile,{...body,token:preview.token},true);
+ // These tests reuse the same rows in several accounts on purpose.
+ const overlapChoices=Object.fromEntries(preview.overlaps.map(o=>[o.key,'separate']));
+ return importGenericFile(db,body.profile,{...body,overlapChoices,token:preview.token},true);
 }
 test('generic import transaction creates format, stable account, original file membership and journal only on confirmed apply',()=>{
  const db=fixture();

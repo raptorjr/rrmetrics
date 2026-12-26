@@ -21,7 +21,7 @@ function ReportCsvWizard({files,account=null,provider:initial=null,enabledProvid
  const [name,setName]=useState(account?.name??''),[zone,setZone]=useState(''),[dateFormat,setDateFormat]=useState('auto'),[rates,setRates]=useState({}),[remember,setRemember]=useState(true);
  const [pinned,setPinned]=useState(null),[profile,setProfile]=useState(account?.profile??null),[retry,setRetry]=useState(0);
  const [report,setReport]=useState(null),[review,setReview]=useState(null),[request,setRequest]=useState(null),[saving,setSaving]=useState(false);
- const [changeChoice,setChangeChoice]=useState(''),[identical,setIdentical]=useState(false),[overlap,setOverlap]=useState(false);
+ const [changeChoice,setChangeChoice]=useState(''),[identical,setIdentical]=useState(false),[overlap,setOverlap]=useState(false),[shared,setShared]=useState({});
  const picker=useRef(null),newId=useRef(null),working=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  useEffect(()=>{
@@ -76,16 +76,16 @@ function ReportCsvWizard({files,account=null,provider:initial=null,enabledProvid
     ...(account?{accountId:account.id}:{newAccount:{id:newId.current,name:name.trim(),currency,provider:provider.key},format:{definition:createDefinition(table,mapping,settings)}})};
    const result=await genericRequest('/preview',body);
    if(result.profile!==profile||result.account?.id!==(account?.id??newId.current)||!result.token||!Array.isArray(result.results))throw Error('Could not verify import preview.');
-   if(mounted.current){setReport(local);setRequest(body);setReview(result);setChangeChoice('');setIdentical(false);setOverlap(false);}
+   if(mounted.current){setReport(local);setRequest(body);setReview(result);setChangeChoice('');setIdentical(false);setOverlap(false);setShared({});}
   }catch(e){if(mounted.current)setError(e.message);}
   finally{working.current=false;if(mounted.current)setSaving(false);}
  };
- const decided=decisionsComplete(review,{changeChoice,identical,overlap});
+ const decided=decisionsComplete(review,{changeChoice,identical,overlap,shared});
  const save=async()=>{
   if(!decided||working.current)return;
   working.current=true;setSaving(true);setError('');
   try{
-   const result=await genericRequest('/import',{...request,token:review.token,...importDecisions(review,changeChoice)});
+   const result=await genericRequest('/import',{...request,token:review.token,...importDecisions(review,changeChoice,shared)});
    if(result.profile!==request.profile||result.account?.id!==review.account.id||result.saved!==true)throw Error('Could not verify the saved import. Reload accounts before retrying.');
    if(mounted.current)onSaved?.();
   }catch(e){if(mounted.current){setError(e.message);setReview(null);setRequest(null);}}
@@ -123,14 +123,14 @@ function ReportCsvWizard({files,account=null,provider:initial=null,enabledProvid
      {rateKeys.length>0&&<><p className="text-xs text-text-secondary">{known.name} reports do not include fees. If you only know the total, enter it in one column and 0 in the other.</p>
      <GenericCsvMarketRates mapping={mapping} markets={markets} rates={rates} disabled={saving} currency={currency} onChange={(market,k,value)=>edit(setRates)(old=>setMarketRate(old,market,k,value))}/>
      <label className="flex items-start gap-2"><input type="checkbox" className="accent-accent mt-1" checked={remember} disabled={saving} onChange={e=>setRemember(e.target.checked)}/> Remember these costs for this account</label></>}
-     {!account&&<p className="text-xs text-text-secondary">Do not import an account that RR already syncs automatically, or its trades will count twice.</p>}
+     {!account&&<p className="text-xs text-text-secondary">If RR already has some of these trades in another account, it asks before adding them again.</p>}
      {report?.errorCount>0&&<Review report={report}/>}
     </>}
    </>}
    {review&&<>
     <dl className="grid grid-cols-3 gap-2">{[['gross','Gross P/L'],['totalCost','Trading costs'],['net','Net P/L']].map(([k,label])=><div className="rounded-lg bg-bg-input p-3" key={k}><dt className="text-xs text-text-secondary">{label}</dt><dd className="font-semibold tabular-nums break-words">{report.totals[k]?.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})} {currency}</dd></div>)}</dl>
     <p className="text-xs text-text-secondary">Totals for the whole file. Compare {rateKeys.length?'Gross P/L':'Net P/L'} with {known.name}. A position filled in parts can appear as several trades.</p>
-    <JournalConfirmation review={review} request={request} saving={saving} changeChoice={changeChoice} onChangeChoice={setChangeChoice} identical={identical} onIdentical={setIdentical} overlap={overlap} onOverlap={setOverlap}/>
+    <JournalConfirmation review={review} request={request} saving={saving} changeChoice={changeChoice} onChangeChoice={setChangeChoice} identical={identical} onIdentical={setIdentical} overlap={overlap} onOverlap={setOverlap} shared={shared} onShared={setShared}/>
    </>}
    {error&&<p role="alert" className="text-warning break-words">{error}{!profile&&<> <button type="button" className="underline" onClick={()=>{setError('');setRetry(n=>n+1);}}>Retry</button></>}</p>}
    <div className="sticky bottom-0 flex justify-end gap-2 bg-bg-surface pt-2">

@@ -1,5 +1,6 @@
 import {joinMovedTradeZella} from './TradeZellaMove';
 import type {Db} from '../db/connection';
+import {findOverlaps,savedOverlapChoices,saveOverlapChoice,skippedIds} from './GenericCsvOverlap';
 import {readAccount,requireEnabled,type Account} from './GenericCsvImport';
 import {loadLedger,journalWriter,adapterVersion,hash,projection,journalId,detailsKey,sameProjection} from './GenericCsvLedger';
 const provider='generic',format='completed-trade';
@@ -26,19 +27,63 @@ export function listGenericBatches(db:Db,user:string,accountId:unknown){
 // Never delete owner edits, tags, annotations, or evidence attached by another
 // importer. A source-provided note that is unchanged is not an edit. Rows the
 // owner already deleted have nothing left to protect.
-function assertUnprotected(db:Db,user:string,account:Account,ledger:ReturnType<typeof loadLedger>,keys:Iterable<string>,subject:string){
+function protectedTickers(db:Db,user:string,account:Account,ledger:ReturnType<typeof loadLedger>,keys:Iterable<string>){
   const protectedRow=db.prepare(`SELECT 1 FROM trades t WHERE t.user_id=? AND t.id=? AND
    (t.comments<>? OR t.is_eval<>0 OR t.screenshot IS NOT NULL OR t.image_attachments<>'[]' OR
     EXISTS(SELECT 1 FROM trade_tags WHERE trade_id=t.id) OR
     EXISTS(SELECT 1 FROM trade_rule_checks WHERE trade_id=t.id) OR
     EXISTS(SELECT 1 FROM tradezella_imported_trades WHERE trade_id=t.id) OR
     EXISTS(SELECT 1 FROM csv_projectx_position_aliases WHERE journal_trade_id=t.id))`);
-  const found:string[]=[];
+  const found=new Map<string,string>();
   for(const key of keys){
    const {t}=ledger.byId.get(ledger.current.get(key)!)!,id=journalId(account.id,key),row=ledger.journal.get(id);
-   if(row&&(!sameProjection(row,projection(id,account,t))||protectedRow.get(user,id,t.notes??'')))found.push(row.ticker);
+   if(row&&(!sameProjection(row,projection(id,account,t))||protectedRow.get(user,id,t.notes??'')))found.set(key,row.ticker);
   }
+  return found;
+}
+function assertUnprotected(db:Db,user:string,account:Account,ledger:ReturnType<typeof loadLedger>,keys:Iterable<string>,subject:string){
+  const found=[...protectedTickers(db,user,account,ledger,keys).values()];
   if(found.length)throw Error(`${subject} ${found.length} ${found.length===1?'trade':'trades'} (${[...new Set(found)].slice(0,5).join(', ')}) with journal edits, annotations, tags or other import evidence. Remove those annotations, or delete the affected trades in the journal, then try again. Nothing removed.`);
+}
+/**
+ * Trades this account shares with other accounts. "skip" removes this account's
+ * copies, except ones with owner notes or edits; "separate" adds the ones that
+ * were left out. Both answers also apply to later imports.
+ */
+export function changeGenericOverlap(db:Db,user:string,id:string,body?:any){
+ if(body&&body.profile!==user)throw Error('Profile changed. Reload before saving.');
+ return db.transaction(()=>{
+  const plan=()=>{
+   const account=accountFor(db,user,id),ledger=loadLedger(db,user,account),choices=savedOverlapChoices(db,user,id);
+   const keys=new Map([...ledger.current.keys()].map(key=>[journalId(id,key),key]));
+   const found=findOverlaps(db,user,id,[...ledger.current].map(([key,versionId])=>projection(journalId(id,key),account,ledger.byId.get(versionId)!.t)));
+   return {account,ledger,keys,found,overlaps:found.map(o=>({key:o.key,name:o.name,choice:choices.get(o.key)??null,
+    present:o.ids.filter(row=>ledger.journal.has(row)).length,missing:o.ids.filter(row=>!ledger.journal.has(row)).length}))};
+  };
+  const {account,ledger,keys,found,overlaps}=plan();
+  if(!body)return {profile:user,accountId:id,overlaps};
+  requireEnabled(db,user,account.provider_key);
+  const overlap=found.find(o=>o.key===body.key),shown=overlaps.find(o=>o.key===body.key);
+  if(!overlap||!shown||shown.present!==body.present||shown.missing!==body.missing||!['separate','skip'].includes(body.choice))throw Error('The shared trades changed. Reload and review.');
+  let changed=0,kept=0;
+  if(body.choice==='skip'){
+   const present=overlap.ids.filter(row=>ledger.journal.has(row)),guarded=protectedTickers(db,user,account,ledger,present.map(row=>keys.get(row)!));
+   const remove=db.prepare("DELETE FROM trades WHERE user_id=? AND id=? AND tradovate_source='generic-csv'");
+   for(const row of present){
+    if(guarded.has(keys.get(row)!)){kept++;continue;}
+    if(remove.run(user,row).changes!==1)throw invalid();
+    changed++;
+   }
+  }else{
+   const write=journalWriter(db,user);
+   for(const row of overlap.ids)if(!ledger.journal.has(row)){
+    const {t}=ledger.byId.get(ledger.current.get(keys.get(row)!)!)!;
+    write.insert(projection(row,account,t),t.notes);changed++;
+   }
+  }
+  saveOverlapChoice(db,user,id,body.key,body.choice);
+  return {profile:user,accountId:id,changed,kept,overlaps:plan().overlaps,saved:true};
+ }).immediate();
 }
 export function changeGenericBatch(db:Db,user:string,batchId:string,body:any,apply=false){
  if(body?.profile!==user||!uuid.test(batchId)||!['exclude','restore'].includes(body.action))throw Error('Select a valid file action.');
@@ -50,7 +95,10 @@ export function changeGenericBatch(db:Db,user:string,batchId:string,body:any,app
   if(!selected||selected.status!==(exclude?'active':'excluded'))throw Error('File status changed or file not found. Refresh history.');
   const ledger=loadLedger(db,user,account),{current,byId,journal}=ledger;
   const next=ledger.currentFor(b=>b.id===batchId?!exclude:b.status==='active');
-  const removed=[...current.keys()].filter(key=>!next.has(key)),restored=[...next.keys()].filter(key=>!current.has(key));
+  const removed=[...current.keys()].filter(key=>!next.has(key)),returning=[...next.keys()].filter(key=>!current.has(key));
+  // Trades the owner leaves to another account do not come back with their file.
+  const skip=skippedIds(findOverlaps(db,user,account.id,returning.map(key=>projection(journalId(account.id,key),account,byId.get(next.get(key)!)!.t))),savedOverlapChoices(db,user,account.id));
+  const restored=returning.filter(key=>!skip.has(journalId(account.id,key)));
   assertUnprotected(db,user,account,ledger,removed,'This file is the only support for');
   // Another version of a trade can now apply. Edited and deleted rows stay as they are.
   const updated=[...next].filter(([key,versionId])=>{
@@ -60,7 +108,7 @@ export function changeGenericBatch(db:Db,user:string,batchId:string,body:any,app
    return detailsKey(old)!==detailsKey(byId.get(versionId)!.t)&&sameProjection(journal.get(id),projection(id,account,old));
   });
   const present=removed.map(key=>journalId(account.id,key)).filter(id=>journal.has(id));
-  const token=hash([user,account,body.action,batchId,ledger.fingerprint]);
+  const token=hash([user,account,body.action,batchId,ledger.fingerprint,[...skip]]);
   const result={profile:user,accountId:account.id,batchId,action:body.action,filename:selected.filename,
    removedTrades:present.length,restoredTrades:restored.length,updatedTrades:updated.length,retainedTrades:journal.size-present.length,token};
   if(!apply)return result;

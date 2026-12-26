@@ -118,6 +118,8 @@ export function ingestGenericBrowserFiles(db:Db,user:string,body:any){
     if(preview.revisionOverlapReview)throw Error('The saved format revision differs from earlier import evidence. Review possible overlap before saving this file.');
     if(preview.changedTrades)throw Error(preview.changedTrades+(preview.changedTrades===1?' saved trade has':' saved trades have')+' different source details in this file. Review the changes before saving.');
     if(preview.identicalTrades)throw Error('This file contains identical rows without trade IDs. Confirm that they are separate trades.');
+    const shared=preview.overlaps.find(o=>!o.choice);
+    if(shared)throw Error(shared.trades+(shared.trades===1?' trade is':' trades are')+' also in '+shared.name+'. Review whether they are the same trades. RR remembers your answer.');
     importGenericFile(db,user,{...request,token:preview.token},true);
     return true;
    }catch(e:any){

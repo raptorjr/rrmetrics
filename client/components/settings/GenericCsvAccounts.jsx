@@ -195,6 +195,42 @@ function ManageAccount({account,disabled,busy,onBusy,onSaved}){
   {error&&<p role="alert" className="text-warning break-words">{error}</p>}
  </section>;
 }
+// Also finds copies that appeared later, such as a broker connection added after
+// the file. Shown only when this account shares trades with another one.
+function SharedAccounts({account,disabled,busy,onBusy,onChanged,revision}){
+ const [overlaps,setOverlaps]=useState([]),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const alive=useRef(false),working=useRef(false),askConfirm=useConfirm(),path='/accounts/'+encodeURIComponent(account.id)+'/overlaps';
+ useEffect(()=>{
+  alive.current=true;let current=true;setError('');
+  genericRequest(path).then(r=>{
+   if(r.profile!==account.profile||r.accountId!==account.id||!Array.isArray(r.overlaps))throw Error('Account changed. Reopen settings.');
+   if(current)setOverlaps(r.overlaps);
+  }).catch(e=>{if(current)setError(e.message);});
+  return()=>{current=false;alive.current=false;};
+ },[account.id,account.profile,revision]);
+ const change=async(o,choice)=>{
+  if(working.current||disabled)return;
+  const n=choice==='skip'?o.present:o.missing;
+  if(!(await askConfirm(choice==='skip'?{title:'Remove the copies from '+account.name+'?',message:n+(n===1?' trade stays':' trades stay')+' in '+o.name+' and '+(n===1?'its copy is':'the copies are')+' removed here. Copies with your notes, tags or edits are kept. Later files leave shared trades out too.',confirmLabel:'Remove copies'}
+   :{title:'Add the trades to '+account.name+'?',message:n+(n===1?' trade':' trades')+' will then count in both accounts. Later files add shared trades too.',confirmLabel:'Add trades'})))return;
+  working.current=true;onBusy(true);setError('');setNotice('');
+  try{
+   const r=await genericRequest(path,{profile:account.profile,key:o.key,choice,present:o.present,missing:o.missing});
+   if(r.profile!==account.profile||r.accountId!==account.id||!r.saved)throw Error('Could not verify the change. Reopen settings.');
+   if(alive.current){setOverlaps(r.overlaps);setNotice(r.changed+(r.changed===1?' trade ':' trades ')+(choice==='skip'?'removed.':'added.')+(r.kept?' '+r.kept+' kept because of your notes, tags or edits.':''));onChanged?.();}
+  }catch(e){if(alive.current)setError(e.message);}
+  finally{working.current=false;if(alive.current)onBusy(false);}
+ };
+ if(!overlaps.length&&!error&&!notice)return null;
+ return <section className="rounded-xl border border-border p-3 sm:p-4 space-y-3" aria-label="Trades in other accounts">
+  <div className="flex items-center gap-2"><h3 className="font-semibold">Also in other accounts</h3><InfoTooltip label="About shared trades" text="Trades with the same market, size, prices and times in another account. That is normal for copy trading. If they are the same trades, keep them in one account so they are not counted twice."/></div>
+  <ul className="divide-y divide-border">{overlaps.map(o=><li key={o.key} className="py-2 flex flex-wrap items-center justify-between gap-2">
+   <div><p className="font-medium break-words">{o.name}</p><p className="text-xs text-text-secondary">{[o.present&&o.present+(o.present===1?' trade in both':' trades in both')+(o.choice==='separate'?', kept as separate trades':''),o.missing&&o.missing+' only counted there'].filter(Boolean).join(' · ')}</p></div>
+   <div className="flex flex-wrap gap-2">{o.present>0&&<button className={button} type="button" disabled={disabled||busy} onClick={()=>void change(o,'skip')}>Remove copies here</button>}{o.missing>0&&<button className={button} type="button" disabled={disabled||busy} onClick={()=>void change(o,'separate')}>Add here too</button>}</div>
+  </li>)}</ul>
+  {notice&&<p role="status" className="text-positive">{notice}</p>}{error&&<p role="alert" className="text-warning break-words">{error}</p>}
+ </section>;
+}
 function ReportTimeZone({account,disabled,busy,onBusy,onSaved}){
  const [saved,setSaved]=useState(null),[zone,setZone]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const alive=useRef(false),working=useRef(false); const [zoneHelp,setZoneHelp]=useState('');
@@ -304,6 +340,7 @@ function AccountHistory({account,onClose,onChanged,browser,onReview,externalRevi
    </section>}
    {error&&<p role="alert" className="text-warning break-words">{error} {!data&&<button type="button" className="underline" onClick={()=>setRevision(n=>n+1)}>Retry</button>}</p>}
    </section>
+   <SharedAccounts account={account} revision={revision} disabled={busy||folderBusy||fixedBusy||marketBusy||formatBusy||!!plan} busy={manageBusy} onBusy={setManageBusy} onChanged={()=>onChanged?.()}/>
    <ManageAccount account={account} disabled={busy||folderBusy||fixedBusy||marketBusy||formatBusy||!!plan} busy={manageBusy} onBusy={setManageBusy} onSaved={()=>{browser?.refresh();onChanged?.();onClose();}}/>
    <div className="sticky bottom-0 flex justify-end bg-bg-surface pt-2"><button data-generic-settings-close className={button} type="button" disabled={busy||folderBusy||fixedBusy||marketBusy||formatBusy||manageBusy} onClick={onClose}>Close</button></div>
   </div>
