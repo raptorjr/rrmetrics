@@ -182,7 +182,7 @@ data/
 
 ## AI-assisted development
 
-This fork maintains shared instructions for AI coding agents. Start with [AGENTS.md](AGENTS.md), then read the [AI Development Guide](docs/AI-DEVELOPMENT-GUIDE.md). When opening a new ChatGPT development thread, use the [AI Session Start prompt](docs/AI-SESSION-START.md) so the assistant checks the repository's current state and follows the established workflow.
+This fork maintains shared instructions for AI coding agents. Start with [AGENTS.md](AGENTS.md), then read the relevant sections of the [AI Development Guide](docs/AI-DEVELOPMENT-GUIDE.md). When opening a new ChatGPT development thread, use the [AI Session Start prompt](docs/AI-SESSION-START.md) so the assistant checks the repository's current state and follows the established workflow.
 
 ## Contributing
 

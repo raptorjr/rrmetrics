@@ -1,3 +1,15 @@
+## Shorter AI instructions (2026-12-26)
+
+- Documentation only; the app is unchanged and nothing needs deploying. The AI Development Guide now holds lasting rules only, and AI tools read the sections they need instead of all of it.
+- Older feature notes, dated December checkpoints and the finished ChatGPT CSV hand-over moved word for word to [AI-GUIDE-NOTES.md](AI-GUIDE-NOTES.md).
+- Corrected steps that still said to commit straight to `development`; all work goes through a branch and pull request.
+
+## TradeRaptor brand preview themes (trial, 2026-12-25)
+
+- Settings → Appearance has two new built-in themes, **TradeRaptor Teal** and **TradeRaptor Amber**, so the owner can compare the two candidate brand colours in real use. Both use the same dark/light neutrals and the shared profit/loss colours; only the brand accent differs. Amber moves the warning colour to coral red so warnings stay distinct from the brand.
+- While a TradeRaptor theme is active, the sidebar shows the raptor mark and the TradeRaptor working name instead of the RR Metrics logo. All other themes, and the favicon, are unchanged. RR Metrics remains the approved name; TradeRaptor is a trial.
+- No stored-data, schema or chart changes. To end the trial, remove the two presets and the sidebar block, or switch back to another theme.
+
 ## Trade Syncer removed (2026-12-25)
 
 - The original RR Metrics page that copied Tradovate orders from one account to others is gone, with its server routes, its Tradovate order functions and its live connection. It was already hidden from the menu. Tradovate trade import is unchanged.
@@ -8,6 +20,15 @@
 - Settings → Providers → TopstepX is rebuilt around three stages: connect, choose accounts, daily use. One list, "Accounts in your journal", with a tick, the number of trades and a suggested type; new accounts are marked. Two switches: Import trades automatically and Use in Live. Before connecting, the tile offers two choices: connect, or import CSV files without an API subscription. History collection, Import everything again, another login and Disconnect are under More.
 - Changing the accounts no longer re-imports everything: only a newly ticked account reads its full history. Unticking keeps the trades. After a longer pause an import goes back to the last successful one instead of only 24 hours.
 - Removed: weekly full import setting, interval choice, copy-trading options, currency choice, display names and clearing the setup. Saved multipliers and display names still apply. No schema change; existing setups need no new import. See [TOPSTEP-SYNC.md](TOPSTEP-SYNC.md).
+
+## Phone candle line (2026-12-26)
+
+- Phone charts in Live, Demo and Virtual no longer repeat the market and timeframe inside the chart; the row above it already shows them. Open, high, low and close get that room and normally fit on one row.
+- The candle's change is off on the phone and can be turned on in Chart options → Candle change. On an iPhone it still fits on one row for Micro Gold; longer prices such as Micro Nasdaq may need a second. Saved per user (`phoneCandleChange` in the chart settings; no schema change). Desktop is unchanged and TradeCanvas needs no change.
+
+## Phone settings without Done (2026-12-26)
+
+- The pages in Chart options, and the favourites for timeframes and drawing tools, no longer have a Done button. They save by themselves; Back and Close are at the top.
 
 ## Phone price column (2026-12-25)
 
@@ -1943,3 +1964,5 @@ Owner-approved additive account-only JSON column and idempotent migration. The i
 - Position & Order Monitor (2026-12-24): Babylon can message the phone about leftover orders, too many exit orders and a lost view of the account; SL/TP hits, the coming close and a missing SL are optional. The user can add own levels for today's result or the balance of any account. Off by default, read-only. See [POSITION-ORDER-MONITOR.md](POSITION-ORDER-MONITOR.md).
 - Phone menus and Alerts (2026-12-25). **Gear** (phone) opens Chart options: chart type, undo/redo, theme, trades on chart, order labels, order confirmations, TradeCanvas's own settings and Report a problem. Leaving a page saves it. The native toolbar no longer unfolds on a phone. **Plug**: connection, Accounts shown in Live (was Monitored accounts) and Lock browser; stream status only when something is wrong. **Bell**: one Alerts popup for price alerts and account amounts, with its own gear for devices and position messages; also in Settings → Alerts. It replaces Level Scanner, Price notifications and Notifications on phone and desktop. An armed price alert is watched without a switch, and shows when it last triggered; the trigger list is gone from the interface, its data is kept. New cross above/below alerts can no longer be made from the popup; existing ones keep working. Order problem messages are now a choice, see [POSITION-ORDER-MONITOR.md](POSITION-ORDER-MONITOR.md). Report a problem saves about the last 3 minutes with one tap and never depends on developer tools; Open demo and Technical details do. History collection moved to Settings → Providers → TopstepX. The Practice device check is removed.
 - TopstepX name (2026-12-25): the platform is called TopstepX everywhere in the interface, no longer ProjectX or Topstep; Topstep is the company and its rules. A connection still named `ProjectX — <username>` by RR is renamed once at start. Code, tables and API paths keep the name ProjectX.
+- Dynamic OCO on Position Brackets (2026-12-25): limit and stop entries, Practice only. SL and TP are dragged out of the waiting order and set when it fills. The plans are stored with the order ticket preferences (`waitingEntries`; no schema change). When a position closes RR cancels the orders that would add to it and leaves opposite ones. The monitor can say that an order filled while RR was closed. TradeCanvas `711833a` adds opt-in SL and TP buttons on a working order. See [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md).
+- Practice tests 9–14 for waiting entries (2026-12-25): tap-only, in Independent order tests, with pass or fail and a button to select only what did not pass. See ORDER-LIFECYCLE-ACCEPTANCE.md.

@@ -59,6 +59,12 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],showNavigation:true})).status,200);
     assert.equal(readReplayChartSettings(db,'desktop-profile')?.showNavigation,true);
     for(const showNavigation of ['false',null,0])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],showNavigation})).status,400);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],phoneCandleChange:true})).status,200);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.equal(readReplayChartSettings(db,'desktop-profile')?.phoneCandleChange,true,'a client that does not send it keeps it');
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],phoneCandleChange:false})).status,200);
+    assert.equal(readReplayChartSettings(db,'desktop-profile')?.phoneCandleChange,false);
+    for(const phoneCandleChange of ['true',null,1])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],phoneCandleChange})).status,400);
     const executionHistory={enabled:true,mode:'custom',count:17,connect:false,quantities:true};
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],executionHistory})).status,200);
     assert.deepEqual(readReplayChartSettings(db,'desktop-profile')?.executionHistory,executionHistory);
@@ -420,4 +426,17 @@ test('ORDER-08 leg discovery result survives save with its fixed observation fie
   assert.equal(patchOrderTicketPreferences(db,owner,{practiceScenario:{source:mixed,result:null}}),null);
   assert.equal(readReplayChartSettings(db,owner)?.orderTicketPreferences?.practiceScenario?.source,source);
  }finally{db.close();}
+});
+
+test('plans of waiting entries are stored one by one, checked and bounded',()=>{
+ const db=new Database(':memory:');db.exec(fs.readFileSync(path.join(__dirname,'../db/schema.sql'),'utf8'));
+ for(const id of ['owner','other'])db.prepare('INSERT INTO profiles (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)').run(id,id+'@example.test','','2026-01-01');
+ const plan=(n:number,more={})=>({tag:'rrp-en-'+n,accountId:7,contractId:'CON.F.US.MGC.G27',orderId:n,side:'long',type:'limit',size:2,stop:{ticks:80},target:null,seen:null,applied:false,placedAt:1,...more});
+ const put=(v:unknown)=>patchOrderTicketPreferences(db as any,'owner',v)?.waitingEntries;
+ put({waitingEntry:plan(1)});assert.equal(put({waitingEntry:plan(2)})?.length,2);
+ assert.deepEqual(put({waitingEntry:plan(1,{target:{price:3660}})})?.map(p=>[p.tag,p.target]),[['rrp-en-2',null],['rrp-en-1',{price:3660}]]);
+ assert.equal(patchOrderTicketPreferences(db as any,'owner',{presets:[1,2,3,4,5]})?.waitingEntries?.length,2);
+ for(const bad of [plan(3,{side:'up'}),plan(3,{stop:{ticks:0}}),plan(3,{extra:1}),{...plan(3),tag:'x'}])assert.equal(patchOrderTicketPreferences(db as any,'owner',{waitingEntry:bad}),null);
+ for(let n=10;n<60;n++)put({waitingEntry:plan(n)});assert.equal(readReplayChartSettings(db as any,'owner')?.orderTicketPreferences?.waitingEntries?.length,40);
+ assert.equal(put({removeWaitingEntry:'rrp-en-59'})?.length,39);assert.equal(patchOrderTicketPreferences(db as any,'other',{removeWaitingEntry:'rrp-en-58'})?.waitingEntries,undefined);
 });

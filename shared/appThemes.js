@@ -23,7 +23,16 @@ const PRESETS=[
   light:palette('light',['F0F0EE','FFFFFF','E6E6E3','D1D1CC','92592F','656D76','25272A','595E64','777C83'])}},
  {id:'midnight',name:'Midnight Blue',palettes:{
   dark:palette('dark',['0B1220','151F32','1D2A40','2C3C55','6495ED','A5B4D4','E2E8F0','94A3B8','64748B']),
-  light:palette('light',['EDF2FA','FFFFFF','E1E9F5','C9D5E6','315FAD','647CA8','1A2940','506580','708099'])}}
+  light:palette('light',['EDF2FA','FFFFFF','E1E9F5','C9D5E6','315FAD','647CA8','1A2940','506580','708099'])}},
+ // TradeRaptor brand preview (owner trial 2026-12-25): the same neutrals with a
+ // teal or an amber brand colour, compared in real use. Amber moves warnings to
+ // a coral red so they stay distinct from the brand colour.
+ {id:'traderaptor-teal',name:'TradeRaptor Teal',palettes:{
+  dark:palette('dark',['0E1116','161B23','1D2430','2A323E','2DD4BF','E0A955','E7EAF0','B4BCC8','7A8494']),
+  light:palette('light',['F2F5F7','FFFFFF','E8EDF1','D3DBE2','0F766E','9A6A1F','16202A','4A5868','6E7B8A'])}},
+ {id:'traderaptor-amber',name:'TradeRaptor Amber',palettes:{
+  dark:{...palette('dark',['0E1116','161B23','1D2430','2A323E','F5A524','5EC4B6','E7EAF0','B4BCC8','7A8494']),warning:'#f0855f'},
+  light:{...palette('light',['F2F5F7','FFFFFF','E8EDF1','D3DBE2','B45309','0F766E','16202A','4A5868','6E7B8A']),warning:'#b6431f'}}}
 ];
 function validHex(value){return typeof value==='string'&&/^#[0-9a-f]{6}$/i.test(value);}
 function normalizeColors(value){

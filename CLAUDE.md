@@ -2,7 +2,7 @@
 
 This repository uses one shared instruction set for all AI coding agents.
 
-**Read [AGENTS.md](AGENTS.md) first**, then read [docs/AI-DEVELOPMENT-GUIDE.md](docs/AI-DEVELOPMENT-GUIDE.md) before planning or changing code.
+**Read [AGENTS.md](AGENTS.md) first**, then read the sections of [docs/AI-DEVELOPMENT-GUIDE.md](docs/AI-DEVELOPMENT-GUIDE.md) that apply to the task before planning or changing code.
 
 Those files are the source of truth for:
 - Branch discipline and the GitHub workflow.

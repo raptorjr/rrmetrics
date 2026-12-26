@@ -1,3 +1,4 @@
+import {createRequire} from 'node:module';
 import type { Db } from './connection';
 
 const UNITS = ['currency', 'points', 'ticks', 'percent'] as const;
@@ -265,7 +266,13 @@ function bracketEntryPreference(v:unknown):BracketEntryPreference|null{
  if(!object(v)||Object.keys(v).length!==3||typeof v.enabled!=='boolean'||!bracketTicks(v.stopTicks)||!bracketTicks(v.targetTicks))return null;
  return {enabled:v.enabled,stopTicks:v.stopTicks,targetTicks:v.targetTicks};
 }
-export interface OrderTicketPreferences { practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number};bracketEntry?:BracketEntryPreference}> }
+// Dynamic OCO: the SL and TP wanted for a limit or stop entry that still waits
+// at TopstepX. Only stored here; the user's own device acts on it.
+type WaitingLevel=null|{ticks:number}|{price:number};
+export type WaitingEntry={tag:string;accountId:number;contractId:string;orderId:number|null;side:'long'|'short';type:'limit'|'stop';size:number;stop:WaitingLevel;target:WaitingLevel;seen:null|'same'|'against';applied:boolean;placedAt:number};
+const {validPlan}=createRequire(import.meta.url)('../../../client/utils/practiceWaitingEntries.js') as {validPlan:(v:unknown)=>v is WaitingEntry};
+const WAITING_MAX=40;
+export interface OrderTicketPreferences { waitingEntries?:WaitingEntry[]; practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number};bracketEntry?:BracketEntryPreference}> }
 const nativeTicks=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=6;
 function nativeEntryPreference(v:unknown):{enabled:boolean;stopTicks:number;targetTicks:number}|null{
  if(!object(v)||Object.keys(v).length!==3||typeof v.enabled!=='boolean'||!nativeTicks(v.stopTicks)||!nativeTicks(v.targetTicks))return null;
@@ -282,9 +289,10 @@ function validateTicketDraft(v:unknown):NonNullable<OrderTicketPreferences['live
  return {...(ticketQuantity(v.quantity)?{quantity:v.quantity}:{}),...(ticketType(v.orderType)?{orderType:v.orderType}:{}),...(native?{nativeEntry:native}:{}),...(bracket?{bracketEntry:bracket}:{})};
 }
 function validateOrderTicketPreferences(v:unknown):OrderTicketPreferences|null{
- if(!object(v)||Object.keys(v).some(k=>k!=='presets'&&k!=='live'&&k!=='practiceScenario'))return null;
+ if(!object(v)||Object.keys(v).some(k=>k!=='presets'&&k!=='live'&&k!=='practiceScenario'&&k!=='waitingEntries'))return null;
  const result:OrderTicketPreferences={};
  if(v.practiceScenario!==undefined){const scenario=validatePracticeScenarioPreference(v.practiceScenario);if(!scenario)return null;result.practiceScenario=scenario;}
+ if(v.waitingEntries!==undefined){if(!Array.isArray(v.waitingEntries)||v.waitingEntries.length>WAITING_MAX||!v.waitingEntries.every(validPlan))return null;if(v.waitingEntries.length)result.waitingEntries=structuredClone(v.waitingEntries);}
  if(v.presets!==undefined){if(!ticketPresets(v.presets))return null;result.presets=[...v.presets];}
  if(v.live!==undefined){
   if(!object(v.live)||Object.keys(v.live).length>256)return null;
@@ -301,6 +309,11 @@ export function patchOrderTicketPreferences(db:Db,owner:string,input:unknown):Or
   let next:OrderTicketPreferences;
   if(Object.keys(input).length===1&&ticketPresets(input.presets))next={...prior,presets:[...input.presets]};
    else if(Object.keys(input).length===1&&Object.prototype.hasOwnProperty.call(input,'practiceScenario')){const scenario=validatePracticeScenarioPreference(input.practiceScenario);if(!scenario)return null;next={...prior,practiceScenario:scenario};}
+  else if(Object.keys(input).length===1&&Object.hasOwn(input,'waitingEntry')){
+   const entry=input.waitingEntry;if(!validPlan(entry))return null;
+   // Bounded: plans of accounts that are gone would otherwise stay for ever.
+   next={...prior,waitingEntries:[...(prior.waitingEntries??[]).filter(p=>p.tag!==entry.tag),entry].slice(-WAITING_MAX)};
+  }else if(Object.keys(input).length===1&&typeof input.removeWaitingEntry==='string')next={...prior,waitingEntries:(prior.waitingEntries??[]).filter(p=>p.tag!==input.removeWaitingEntry)};
   else if(Object.keys(input).length===2&&marketFavoriteKey(input.instrument)){
    const draft=validateTicketDraft(input.draft);if(!draft)return null;
    next={...prior,live:{...prior.live,[input.instrument]:{...prior.live?.[input.instrument],...draft}}};
@@ -316,6 +329,7 @@ export interface ReplayChartSettings {
   memory?: ReplayMemorySettings;
   tagSide?: 'left' | 'right';
   showNavigation?: boolean;
+  phoneCandleChange?: boolean;
   executionHistory?: ReplayExecutionHistorySettings;
   practiceConfirmations?: PracticeConfirmations;
   crosshairSync?: 'off'|'time'|'both';
@@ -327,7 +341,7 @@ export interface ReplayChartSettings {
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; practiceConfirmations?: unknown; crosshairSync?: unknown; orderTicketPreferences?: unknown; indicatorPreferences?: unknown; marketFavorites?: unknown; liveLayouts?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; phoneCandleChange?: unknown; executionHistory?: unknown; practiceConfirmations?: unknown; crosshairSync?: unknown; orderTicketPreferences?: unknown; indicatorPreferences?: unknown; marketFavorites?: unknown; liveLayouts?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
@@ -347,6 +361,10 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
   if(value.showNavigation!==undefined){
     if(typeof value.showNavigation!=='boolean')return null;
     result.showNavigation=value.showNavigation;
+  }
+  if(value.phoneCandleChange!==undefined){
+    if(typeof value.phoneCandleChange!=='boolean')return null;
+    result.phoneCandleChange=value.phoneCandleChange;
   }
   if(value.executionHistory!==undefined){
     const h=value.executionHistory as Partial<ReplayExecutionHistorySettings>|null;
@@ -393,11 +411,12 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
   // Older clients must not erase newer preferences they do not send.
-  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.practiceConfirmations===undefined||validated.crosshairSync===undefined||validated.orderTicketPreferences===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined||validated.orderTicketPreferences?.practiceScenario===undefined){
+  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.phoneCandleChange===undefined||validated.executionHistory===undefined||validated.practiceConfirmations===undefined||validated.crosshairSync===undefined||validated.orderTicketPreferences===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined||validated.orderTicketPreferences?.practiceScenario===undefined){
     const prior=readReplayChartSettings(db,userId);
     if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
     if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
     if(validated.showNavigation===undefined&&prior?.showNavigation!==undefined)validated.showNavigation=prior.showNavigation;
+    if(validated.phoneCandleChange===undefined&&prior?.phoneCandleChange!==undefined)validated.phoneCandleChange=prior.phoneCandleChange;
     if(validated.executionHistory===undefined&&prior?.executionHistory)validated.executionHistory=prior.executionHistory;
     if(validated.practiceConfirmations===undefined&&prior?.practiceConfirmations)validated.practiceConfirmations=prior.practiceConfirmations;
     if(validated.crosshairSync===undefined&&prior?.crosshairSync!==undefined)validated.crosshairSync=prior.crosshairSync;

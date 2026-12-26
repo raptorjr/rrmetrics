@@ -2,13 +2,13 @@ const React=require('react');
 const {useState}=React;
 const {AppModal}=require('./AppModal');
 const {TradingDiagnosticsControls}=require('../pages/TradingDiagnosticsPage');
-const {THEMES,OrderLabelFields,TradeHistoryFields,ConfirmationFields}=require('../settings/ChartSettingGroups');
+const {THEMES,OrderLabelFields,TradeHistoryFields,ConfirmationFields,CandleChangeFields}=require('../settings/ChartSettingGroups');
 const {AlertSettingsPage}=require('../settings/AlertSettings');
 const {LABEL_UNITS}=require('../../utils/replayTradingDisplay');
 const {validExecutionCount}=require('../../utils/replayExecutionHistory');
 // The phone's gear. `chart` is null while no chart is on screen; the report
 // row works anyway, since that may be the very fault worth reporting.
-const TITLES={menu:'Chart options',type:'Chart type',trades:'Trades on chart',labels:'Order labels',confirmations:'Order confirmations',alerts:'Alert settings',report:'Report a problem',technical:'Technical details'};
+const TITLES={menu:'Chart options',type:'Chart type',trades:'Trades on chart',labels:'Order labels',candle:'Candle change',confirmations:'Order confirmations',alerts:'Alert settings',report:'Report a problem',technical:'Technical details'};
 const tradesSummary=h=>!h.enabled?'Off':h.mode==='last'?'Last trade':h.mode==='custom'?'Last '+h.count:'All';
 const labelsSummary=(units,side)=>LABEL_UNITS.filter(u=>units.includes(u.id)).map(u=>u.id==='currency'?'$':u.id==='percent'?'%':u.label).join(', ')+' · '+(side==='left'?'left':'right');
 const confirmationSummary=value=>{const all=Object.values(value),on=all.filter(Boolean).length;return on===all.length?'Always ask':on?'Ask for '+on+' of '+all.length:'Never ask';};
@@ -19,8 +19,8 @@ function Row({label,value,onClick,disabled}){
 function ChartOptionsMenu({chart,onClose,developerTools=false,technical=null,showReport=true,desktop=false,alerts=false}){
  const home=desktop&&!developerTools?'report':'menu',[page,setPage]=useState(home),[error,setError]=useState(''),[saving,setSaving]=useState(false);
  const settings=chart?.settings,ready=settings?.status==='ready';
- const editing=['trades','labels','confirmations'].includes(page);
- // Leaving a page saves it; nothing on the phone needs a separate Save.
+ const editing=['trades','labels','confirmations','candle'].includes(page);
+ // Leaving a page saves it, so there is no Save or Done button.
  const leave=async next=>{
   if(saving)return;
   if(editing&&ready&&settings.dirty()){
@@ -48,6 +48,7 @@ function ChartOptionsMenu({chart,onClose,developerTools=false,technical=null,sho
      <Row label="Trades on chart" value={ready?tradesSummary(settings.executionHistory):''} onClick={()=>setPage('trades')}/>
      <Row label="Order labels" value={ready?labelsSummary(settings.units,settings.tagSide):''} onClick={()=>setPage('labels')}/>
      {settings.confirmations&&<Row label="Order confirmations" value={ready?confirmationSummary(settings.confirmations):''} onClick={()=>setPage('confirmations')}/>}
+     <Row label="Candle change" value={ready?settings.candleChange?'On':'Off':''} onClick={()=>setPage('candle')}/>
      <Row label="More chart settings" onClick={native}/>
     </div>
    </>:!desktop&&<p className="text-sm text-text-secondary">The chart settings appear here when a chart is open.</p>}
@@ -64,9 +65,10 @@ function ChartOptionsMenu({chart,onClose,developerTools=false,technical=null,sho
    {page==='trades'&&<TradeHistoryFields untitled value={settings.executionHistory} onChange={settings.setExecutionHistory} ready={ready} followStatistics={settings.followStatistics}/>}
    {page==='labels'&&<OrderLabelFields untitled units={settings.units} onChange={settings.setUnits} tagSide={settings.tagSide} onTagSideChange={settings.setTagSide} spec={settings.spec} ready={ready}/>}
    {page==='confirmations'&&settings.confirmations&&<ConfirmationFields untitled value={settings.confirmations} onChange={settings.setConfirmations} ready={ready} note="Ticked actions ask first. Without the tick, the order is sent at once."/>}
+   {page==='candle'&&<CandleChangeFields value={settings.candleChange} onChange={settings.setCandleChange} ready={ready}/>}
    {settings.status==='loading'&&<p role="status" className="text-xs text-text-secondary">Loading saved settings…</p>}
    {settings.error&&<p role="alert" className="text-sm text-warning">{settings.error}{settings.status==='load-error'?<button type="button" className="ml-2 underline" onClick={settings.retry}>Retry</button>:<button type="button" className="ml-2 underline" onClick={()=>{settings.cancel();setPage('menu');}}>Leave without saving</button>}</p>}
-   <button type="button" className="w-full rounded-lg bg-accent text-accent-text min-h-[44px] text-sm font-semibold disabled:opacity-40" disabled={saving||ready&&!validExecutionCount(settings.executionHistory.count)} onClick={back}>{saving?'Saving…':'Done'}</button>
+   {saving&&<p role="status" className="text-xs text-text-secondary">Saving…</p>}
   </div>}
   {page==='alerts'&&<AlertSettingsPage/>}
   {page==='report'&&<TradingDiagnosticsControls/>}

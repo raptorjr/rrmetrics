@@ -49,7 +49,7 @@ function projectLiveAccountOverlays({active,paperActive,state,markets,demo=false
  // can reduce it, but is not necessarily a broker-linked SL/TP. Show a
  // conditional projection, not a claimed bracket or guaranteed fill.
 function potentialExit(order,price,book,spec){
- if(!book?.fresh||[7,8].includes(order.meta?.providerStatus)||order.meta?.fillVolume>0||book.positions.length!==1||!['limit','stop'].includes(order.type))return null;
+ if(order.meta?.waiting||order.meta?.planLine||!book?.fresh||[7,8].includes(order.meta?.providerStatus)||order.meta?.fillVolume>0||book.positions.length!==1||!['limit','stop'].includes(order.type))return null;
  const p=book.positions[0];
  if(!['buy','sell'].includes(p.side)||!['buy','sell'].includes(order.side)||order.side===p.side||!positiveSize(order.quantity)||!positiveSize(p.quantity)||order.quantity>p.quantity||!finite(p.entryPrice)||p.entryPrice<=0||!finite(price)||price<=0||!finite(spec.tickSize)||spec.tickSize<=0||!finite(spec.pointValue)||spec.pointValue<=0)return null;
  // Use the same entry-relative calculation and units as Virtual Trading.
@@ -78,7 +78,7 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
   // to split off. Large lines offer the trader's own ticket amounts.
   quantityPicker:book?.bracketSides?{presets:book.splitPresets}:undefined,
   orderMergeAllowed:(source,destination,quantity)=>!!(editable&&book?.bracketSides&&source.meta?.bracketLine&&source.meta.bracketLine===destination.meta?.bracketLine)||!!(editable&&book?.nativeUnitMoveEditable&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,Date.now()).ready&&book.nativeMergeAllowed?.(source,destination,quantity,mark)),
-  orderColor:(order,price)=>{const ctx=exit(order,price);if(!ctx)return undefined;const delta=(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1);return delta<0?palette.loss:delta>0?palette.profit:colors?.info||'#4c8dff';},
+  orderColor:(order,price)=>{if(order.meta?.planLine)return order.meta.planLine==='stop'?palette.loss:palette.profit;const ctx=exit(order,price);if(!ctx)return undefined;const delta=(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1);return delta<0?palette.loss:delta>0?palette.profit:colors?.info||'#4c8dff';},
   positionLabel:ctx=>{
    const side=ctx.side==='buy'?'Long':'Short';
    if(!book?.fresh||!finite(mark)||!finite(spec.pointValue))return side+' · last known';
@@ -90,7 +90,13 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
    if(!book?.fresh)return 'Last known';
    if(order.meta?.providerStatus===8)return 'Suspended'+(order.meta.parentOrderId?' · '+(order.type==='stop'?'SL':order.type==='limit'?'TP':'Bracket'):'');
    if(order.meta?.providerStatus===7)return 'Cancelling';
+   if(order.meta?.planLine){
+    const ctx={side:order.meta.planSide==='long'?'buy':'sell',entryPrice:order.meta.planEntry,currentPrice:price,openQuantity:order.quantity};
+    const whose='For '+ctx.side;
+    return finite(spec.pointValue)?(whose+' '+(formatAmount(ctx,spec,labelUnits)||'')).trim():whose;
+   }
    if(order.meta?.fillVolume>0)return 'Filled '+order.meta.fillVolume+' / '+order.quantity;
+   if(order.meta?.waiting)return order.meta.waitingText??'';
    const ctx=exit(order,price);
    if(ctx){const amount=formatAmount(ctx,spec,labelUnits);if(amount){const role=order.meta?.nativeRole??(order.type==='stop'?'SL':(ctx.currentPrice-ctx.entryPrice)*(ctx.side==='sell'?-1:1)>0?'TP':null);return (role?role+' · ':'')+'If exit '+amount;}}
    return order.type==='stopLimit'&&finite(order.stopPrice)?'Stop '+order.stopPrice.toFixed(spec.decimals):order.meta?.intent==='reduce'?'Reduce':'';

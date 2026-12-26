@@ -752,6 +752,11 @@ async function verifyPreview() {
       await chartMenu.getByRole('button',{name:'Close',exact:true}).click();
       assert.equal(await mobileWorkspace.locator('[data-rr-compact-chart]').count(),1);
     }
+    {
+      const legend=await page.evaluate(()=>{const l=window.mobilePersistenceWidget().getChart().chartLegend,c=l.getConfig();return {height:l.getHeight(),fontSize:c.fontSize,symbol:c.showSymbol,change:c.showChange,prices:c.showOHLC};});
+      assert.deepEqual([legend.symbol,legend.change,legend.prices],[false,false,true]);
+      assert.ok(legend.height<legend.fontSize*3,'Phone candle prices fit on one row: '+JSON.stringify(legend));
+    }
     const chartHeight=await mobileWorkspace.locator('.rr-mobile-chart').evaluate(el=>el.getBoundingClientRect().height);
     assert.ok(Math.abs(chartHeight-852*.49)<3,`Portrait chart height: ${chartHeight}`);
     const atrId=await page.evaluate(()=>{

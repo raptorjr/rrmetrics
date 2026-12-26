@@ -6,7 +6,8 @@ const {parsePracticeTest,createAutomatedSuite,readOnlyFlatRecovery}=require('../
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
 const PracticeIndependentOrdersPanel=require('./PracticeIndependentOrdersPanel');
 const PracticeBracketTradingPanel=require('./PracticeBracketTradingPanel');
-const {createBracketTrading,bracketDraftKind,ticksFromField}=require('../../utils/practiceBracketTrading');
+const {createBracketTrading,bracketDraftKind,ticksFromField,hiddenDistance:bracketDistanceIsNone}=require('../../utils/practiceBracketTrading');
+const {restoredWaitingEntries,upsertPlan,withoutPlan,needsSettle,settleKey,plannedPrice,beyondEntry}=require('../../utils/practiceWaitingEntries');
 const {bracketSides:sidesOf,splitOpen,needsTidy}=require('../../utils/practiceBracketDisplay');
 const TIDY_WAIT_MS=1200;
 // First Practice scope for Dynamic OCO on Position Brackets.
@@ -18,7 +19,7 @@ const {useDeveloperTools}=require('../../utils/developerTools');
 const {streamAuthorityActive,refreshStreamAuthority,useStreamAuthority}=require('../../utils/streamAuthority');
 const {liveRequest}=require('../../utils/liveAccess');
 const React=require('react');
-const {useState,useRef,useEffect,useLayoutEffect}=React;
+const {useMemo,useState,useRef,useEffect,useLayoutEffect}=React;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const {AppModal}=require('../shared/AppModal');
@@ -62,10 +63,13 @@ function lockedActionUnavailable(session,controller,running,settling){
  return 'This device has no unresolved order record to verify. If another device shows this lock, use it there.';
 }
 
-function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,onBracketMode,otherTidy,onBracketNotice,onTicketMessage,onTicketState,onQuantityPresets,refresh,accountAvailable,staleSnapshot}){
+const NO_PLANS=[];
+function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode=false,compactAvailable=false,onCompactMode,onCompactVerified,mobile=false,getPracticeFastView,streamComparisonView,confirmationPreferences,deviceAuth,connectionId,drawingSnapshotRef,strategySelection,onStrategyRecorded,accountId,contractId,accountLabel,marketLabel,instrument,spec,position,orders:bookOrders,waitingPlans=NO_PLANS,onWaitingPlans,resizeEligible,ready,prepareEligible=false,series,actionRef,onAvailability,onBracketMode,otherTidy,onBracketNotice,onTicketMessage,onTicketState,onQuantityPresets,refresh,accountAvailable,staleSnapshot}){
  // Developer and test controls (Settings → Preferences). A running test or an
  // enabled experiment stays visible so it can always be stopped or turned off.
  const developerTools=useDeveloperTools();
+ // RR's own limit and stop entries are never an SL or TP of the position.
+ const orders=useMemo(()=>waitingPlans.length?bookOrders.map(o=>{const waiting=waitingPlans.find(p=>p.accountId===accountId&&p.orderId===o.providerId);return waiting?{...o,exitRole:null,waiting}:o;}):bookOrders,[bookOrders,waitingPlans,accountId]);
  const streamAuthority=useStreamAuthority();
  // Keep the stream verification step-back check fresh while this ticket is open.
  useEffect(()=>{if(!streamAuthority.enabled)return;let stop=false;const tick=()=>{if(!stop)void refreshStreamAuthority(()=>liveRequest('stream-shadow',null,{}));};tick();const t=setInterval(tick,60000);return()=>{stop=true;clearInterval(t);};},[streamAuthority.enabled,streamAuthority.since]);
@@ -110,6 +114,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
     quantityRef.current=restored.quantity;setQuantity(restored.quantity);setOrderType(restored.orderType);setOrderPrice('');setQuantityPresets(restored.presets);
     const native=restoredNativeEntry(settings,instrument);setNativeEnabled(native?.enabled===true);setNativeStop(native?String(native.stopTicks):'');setNativeTarget(native?String(native.targetTicks):'');
     const dynamic=restoredBracketEntry(settings,instrument);setBracketMode(dynamic?.enabled===true);setBracketStop(String(dynamic?.stopTicks??''));setBracketTarget(String(dynamic?.targetTicks??''));
+    onWaitingPlans?.(restoredWaitingEntries(settings));
     setTicketPrefsError('');setTicketPrefsReady(true);
    }catch(e){
     if(signal.aborted)return;
@@ -123,6 +128,22 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  },[instrument,maxQuantity]);
  const saveScenario=(source,result)=>{void saveTicketPreferences(authFetch,{practiceScenario:{source,result}}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save Practice test. Current result remains available.');});};
  const saveDraft=changes=>{void saveTicketPreferences(authFetch,{instrument,draft:changes}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save order preferences. Your current selection is still usable.');});};
+ // The SL and TP of waiting entries, saved on Babylon and shown at once. A
+ // save that gets no answer in time counts as failed.
+ const setPlans=useRef(onWaitingPlans);useLayoutEffect(()=>{setPlans.current=onWaitingPlans;},[onWaitingPlans]);
+ const planStore=useMemo(()=>{
+  const soon=work=>{let t;return Promise.race([work,new Promise((_,no)=>{t=setTimeout(()=>no(Error('Saving took too long.')),8000);})]).finally(()=>clearTimeout(t));};
+  const send=async(patch,next)=>{
+   let before=null;setPlans.current?.(rows=>{before=rows;return next(rows);});
+   try{const all=restoredWaitingEntries(await soon(saveTicketPreferences(authFetch,patch)));setPlans.current?.(all);}
+   catch(e){if(before)setPlans.current?.(before);throw e;}
+  };
+  return {
+   load:async()=>{const all=restoredWaitingEntries(await soon(loadTicketPreferences(authFetch,new AbortController().signal)));setPlans.current?.(all);return all.filter(p=>p.accountId===accountId);},
+   save:plan=>send({waitingEntry:plan},rows=>upsertPlan(rows,plan)),
+   remove:tag=>send({removeWaitingEntry:tag},rows=>withoutPlan(rows,tag))
+  };
+ },[accountId]);
  const secure=secureOrigin(window.location,window.isSecureContext)&&window.location.protocol==='https:';
  useLayoutEffect(()=>{scope.current={accountId,contractId,ready,prepareEligible,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded,workspaceVisible};for(const listener of [...bindingListeners.current])listener();},[accountId,contractId,ready,prepareEligible,series,instrument,confirmationPreferences,strategySelection,onStrategyRecorded,workspaceVisible]);
  useEffect(()=>{const stopHidden=()=>{if(document.visibilityState!=='visible')scenarioRun.current?.stop();};document.addEventListener('visibilitychange',stopHidden);return()=>{document.removeEventListener('visibilitychange',stopHidden);scenarioRun.current?.stop();};},[]);
@@ -242,7 +263,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  const stop=position&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&!(o.fillVolume>0)&&o.direction!==position.direction&&o.quantity===position.quantity);
  const protectedCandidate=protectedControlCandidate(position,orders);
  // Dynamic OCO: the exit orders of this position as SL and TP lines.
- const bracketExit=o=>!!o&&bracketMode&&!!position&&[1,4].includes(o.providerType)&&o.parentOrderId==null&&o.direction!==position.direction&&[1,6].includes(o.providerStatus);
+ const bracketExit=o=>!!o&&!o.waiting&&bracketMode&&!!position&&[1,4].includes(o.providerType)&&o.parentOrderId==null&&o.direction!==position.direction&&[1,6].includes(o.providerStatus);
  const bracketSides=bracketMode&&position&&position.entryPrice>0?sidesOf({side:position.direction,size:position.quantity,averagePrice:position.entryPrice,tickSize:spec.tickSize,rows:orders.filter(bracketExit).map(o=>({id:o.providerId,kind:o.providerType===4?'stop':'target',price:o.rawPrice,quantity:o.quantity-(o.fillVolume>0?o.fillVolume:0)}))}):null;
  const bracketKindOf=o=>bracketSides&&bracketExit(o)?o.providerType===4?'stop':'target':null;
  const bracketNative=o=>{const kind=bracketKindOf(o);return !!kind&&bracketSides[kind].native?.id===o.providerId;};
@@ -265,9 +286,11 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   if(draft.direction!==direction)return;
   if(bracketMode){
    const kind=bracketDraftKind(draftState,draft);
+   if(kind==='wait'){bracketWait(direction,draft);return;}
+   if(kind==='line'){const seen=bracketSeen();void runBracket(engine=>engine.exitLine({kind:draft.type==='limit'?'target':'stop',price:snapReplayPrice(draft.price,spec),quantity:draft.quantity,seen}));return;}
    if(kind==='open'||kind==='add'){bracketEnter(direction,draft.quantity);return;}
    if(kind){const seen=bracketSeen();void runBracket(engine=>engine.reduce({quantity:draft.quantity,seen}));return;}
-   if(position||draft.type==='market')return;
+   return;
   }
   const coordinated=coordinatedNativeDraft(draftState,draft);if(coordinated){void coordinatedClose(coordinated,'market-opposite');return;}
   const reduce=compactReduce(draft);if(reduce){void previewAction(reduce);return;}
@@ -284,8 +307,9 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  const findOrder=key=>orders.find(o=>o.id===key||'provider:'+accountId+':order:'+o.providerId===key);
  const close=(key,gesture='ticket-close')=>{if(!canManage||!position||!closeAllowed||!(key===position.id||key==='provider:'+accountId+':position:'+position.providerId))return;if(bracketMode){const seen=bracketSeen();void runBracket(engine=>engine.reduce({quantity:position.quantity,seen}));return;}if(coordinatedFullClose){void coordinatedClose(coordinatedFullClose,gesture);return;}if(nativeCloseAction){void closeNative(nativeCloseAction);return;}if(orders.length)reviewProtected('protectedClose');else void previewAction({kind:'close',positionId:position.providerId});};
  // Removing TopstepX's own SL or TP moves it far away; it is never cancelled.
- const cancel=key=>{const o=findOrder(key),kind=bracketKindOf(o);if(kind){void runBracket(engine=>engine.setLine({kind,orderId:o.providerId,ticks:null}));return;}if(canManage&&continuationAllows('cancel')&&o&&[1,4,5].includes(o.providerType)&&[1,6].includes(o.providerStatus)&&(o.providerType!==5||!settling&&!blocked))void previewAction({kind:'cancel',orderId:o.providerId,expectedSize:o.quantity,...(o.providerType===5?{expectedTrailDistance:o.trailDistance}:{expectedPrice:o.rawPrice})});};
+ const cancel=key=>{const o=findOrder(key),kind=bracketKindOf(o);if(o?.waiting){waiting({action:'cancel',orderId:o.providerId});return;}if(kind){void runBracket(engine=>engine.setLine({kind,orderId:o.providerId,ticks:null}));return;}if(canManage&&continuationAllows('cancel')&&o&&[1,4,5].includes(o.providerType)&&[1,6].includes(o.providerStatus)&&(o.providerType!==5||!settling&&!blocked))void previewAction({kind:'cancel',orderId:o.providerId,expectedSize:o.quantity,...(o.providerType===5?{expectedTrailDistance:o.trailDistance}:{expectedPrice:o.rawPrice})});};
  const modify=(key,nextPrice,previousPrice)=>{const o=findOrder(key),kind=bracketKindOf(o);
+  if(o?.waiting&&nextPrice!==undefined)return waiting({action:'move',orderId:o.providerId,price:nextPrice});
   if(kind&&nextPrice!==undefined){
    const snapped=Number.isFinite(nextPrice)?snapReplayPrice(nextPrice,spec):null;
    if(!canManage||running.current||!(snapped>0)||snapped===o.rawPrice)return false;
@@ -316,6 +340,25 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   if(!action){setError('Order context or quantity changed. Review the current working order.');return;}
   setEdit(null);void previewAction(action);
  };
+ // A gesture on a waiting entry or on one of its planned lines. A planned
+ // line exists only in RR, so moving it sends nothing to TopstepX.
+ const waiting=({action,orderId,tag,kind,price:level,entry})=>{
+  if(!canManage||running.current||settlingRef.current||guard.blocked())return false;
+  if(action==='cancel'){void runBracket(engine=>engine.cancelWaiting({orderId}));return true;}
+  const snapped=level===null?null:snapReplayPrice(level,spec);
+  if(snapped!==null&&!(snapped>0))return false;
+  if(action==='move'){void runBracket(engine=>engine.moveWaiting({orderId,price:snapped}));return true;}
+  const plan=waitingPlans.find(p=>p.tag===tag);if(!plan||action!=='plan')return false;
+  const problem=text=>{setError(text);onBracketNotice?.({text});return false;};
+  if(snapped!==null){
+   if(!beyondEntry(plan.side,kind,snapped,entry))return problem((kind==='stop'?'SL':'TP')+' goes '+((plan.side==='long')===(kind==='target')?'above':'below')+' this order.');
+   if(bracketDistanceIsNone(snapped,entry,spec.tickSize))return problem('That is too far from the order for '+(kind==='stop'?'an SL.':'a TP.'));
+   if(snapped===plannedPrice(plan,kind,entry,spec.tickSize))return false;
+  }
+  setError('');onBracketNotice?.(null);
+  void planStore.save({...plan,[kind]:snapped===null?null:{price:snapped}}).catch(()=>{if(scope.current)problem('The planned '+(kind==='stop'?'SL':'TP')+' could not be saved. It is where it was.');});
+  return true;
+ };
  // A gesture on one SL or TP line in the chart: move, split, merge, add or X.
  const bracketLine=({kind,orderId,shown,quantity:amount,price:level,ticks})=>{
   const row=orders.find(o=>'provider:'+accountId+':order:'+o.providerId===orderId),snapped=level===undefined?undefined:Number.isFinite(level)?snapReplayPrice(level,spec):NaN;
@@ -329,7 +372,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  useLayoutEffect(()=>{
   if(!actionRef)return;
   chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,openTrail,openBracket,canEditTrail,canClose:closeAllowed,canBreakeven:be,isHidden:bracketHidden,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close:key=>close(key,'chart-menu-close'),breakeven,reject:setError};
-  const actions={contractId,accountId,modify,cancel,bracketLine,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||!position)return false;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return false;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return false;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};const exit=coordinatedCrossMarketRequest({contractId,position,orders,spec,price},action);if(exit){if(exit.request){void coordinatedClose(exit.request,'chart-cross-market');return true;}setError(CROSS_MARKET_REJECTIONS[exit.error]);return false;}void previewAction({...action,kind:'nativeUnitMove'});return true;},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
+  const actions={contractId,accountId,modify,cancel,bracketLine,waiting,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||!position)return false;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return false;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return false;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};const exit=coordinatedCrossMarketRequest({contractId,position,orders,spec,price},action);if(exit){if(exit.request){void coordinatedClose(exit.request,'chart-cross-market');return true;}setError(CROSS_MARKET_REJECTIONS[exit.error]);return false;}void previewAction({...action,kind:'nativeUnitMove'});return true;},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
   actionRef.current=actions;
   return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
  });
@@ -398,7 +441,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   // Problems are shown on the chart too: that is where the finger is.
   const problem=text=>{const message=text&&other?friendlyContract(other.contractId)+': '+text:text;setError(message);if(message)onBracketNotice?.({text:message});};
   try{
-   const tools=directTools(),engine=createBracketTrading({io:tools.io,contractId:other?.contractId??contractId,tickSize:other?.tickSize??spec.tickSize,
+   const tools=directTools(),engine=createBracketTrading({io:tools.io,contractId:other?.contractId??contractId,tickSize:other?.tickSize??spec.tickSize,plans:planStore,
     mark:()=>{if(other)return null;const s=scope.current;return s&&s.contractId===contractId&&practiceMarketReadiness(true,s.series,s.instrument,contractId).ready?s.series.price:null;}});
    const outcome=await guard.runNew(async()=>{await tools.verify();return task(engine);});
    tradingTrace.record('bracket-result',{bracketStatus:outcome.status,bracketCode:outcome.code});
@@ -410,7 +453,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  // can cover too much. RR puts that right once per book state, and tries again
  // a few times if TopstepX's answers do not settle.
  const tidied=useRef({key:null,tries:0}),[tidyTurn,setTidyTurn]=useState(0);
- const tidyKey=bracketMode&&(position?needsTidy(bracketSides):orders.some(o=>[1,4].includes(o.providerType)&&o.parentOrderId==null))?JSON.stringify([position?.quantity??0,position?.direction??null,orders.map(o=>[o.providerId,o.quantity,o.rawPrice])]):null;
+ const tidyKey=bracketMode&&(position?needsTidy(bracketSides):orders.some(o=>!o.waiting&&[1,4].includes(o.providerType)&&o.parentOrderId==null))?JSON.stringify([position?.quantity??0,position?.direction??null,orders.map(o=>[o.providerId,o.quantity,o.rawPrice])]):null;
  useEffect(()=>{
   if(!tidyKey||!canManage||staleSnapshot||running.current)return;
   const last=tidied.current;if(last.key===tidyKey&&last.tries>=3)return;
@@ -423,6 +466,24 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   },TIDY_WAIT_MS);
   return()=>clearTimeout(timer);
  },[tidyKey,canManage,staleSnapshot,tidyTurn]);
+ // A waiting entry filled, or the position it was to add to is gone. Also
+ // looked at when RR opens again. A new state is looked at almost at once.
+ const myPlans=waitingPlans.filter(p=>p.accountId===accountId&&p.contractId===contractId),settled=useRef({key:null,tries:0}),[settleTurn,setSettleTurn]=useState(0);
+ const waitPosition=position?{side:position.direction,size:position.quantity}:null,waitOrders=orders.map(o=>({id:o.providerId,fillVolume:o.fillVolume}));
+ const settleNow=myPlans.length&&needsSettle(myPlans,waitPosition,waitOrders)?settleKey(myPlans,waitPosition,waitOrders):null;
+ useEffect(()=>{
+  if(!settleNow||!canManage||staleSnapshot||running.current)return;
+  const last=settled.current,tries=last.key===settleNow?last.tries:0;if(tries>=4)return;
+  const timer=setTimeout(()=>{
+   if(running.current)return;
+   settled.current={key:settleNow,tries:tries+1};
+   void runBracket(engine=>engine.settle(),canManage,true).then(()=>setTimeout(()=>{if(scope.current)setSettleTurn(n=>n+1);},2000));
+  },tries?1000:50);
+  return()=>clearTimeout(timer);
+ },[settleNow,canManage,staleSnapshot,settleTurn]);
+ // Placed on another device: get its plan.
+ const strangers=bracketMode&&ticketPrefsReady?bookOrders.filter(o=>[1,4].includes(o.providerType)&&o.parentOrderId==null&&!waitingPlans.some(p=>p.orderId===o.providerId)).map(o=>o.providerId).sort((a,b)=>a-b).join():'';
+ useEffect(()=>{if(!strangers)return;const t=setTimeout(()=>{void planStore.load().catch(()=>{});},1500);return()=>clearTimeout(t);},[strangers]);
  // The same for markets that are not on screen: a line can fill there while
  // another market is being traded. This market being closed does not matter.
  const otherTidied=useRef(new Map()),otherJob=otherTidy?.find(m=>{const last=otherTidied.current.get(m.contractId);return last?.key!==m.key||last.tries<3;})??null;
@@ -433,23 +494,27 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
    if(running.current)return;
    const last=otherTidied.current.get(otherJob.contractId),note=tries=>otherTidied.current.set(otherJob.contractId,{key:otherJob.key,tries});
    note(last?.key===otherJob.key?last.tries+1:1);
-   void runBracket(async engine=>{const r=await engine.tidy();if(r.status==='done')note(3);return r;},true,true,otherJob).then(()=>setTimeout(()=>{if(scope.current)setTidyTurn(n=>n+1);},3000));
+   void runBracket(async engine=>{const s=otherJob.settle?await engine.settle():null,r=await engine.tidy();if(r.status==='done'&&s?.status!=='unclear')note(3);return s?.message?s:r;},true,true,otherJob).then(()=>setTimeout(()=>{if(scope.current)setTidyTurn(n=>n+1);},3000));
   },TIDY_WAIT_MS);
   return()=>clearTimeout(timer);
  },[otherJob?.key,canTidyOther,tidyTurn]);
  const bracketSeen=()=>position?{side:position.direction,size:position.quantity}:null;
- function bracketEnter(direction,amount){
-  const stopTicks=ticksFromField(bracketStop),targetTicks=ticksFromField(bracketTarget);
-  if(stopTicks===undefined||targetTicks===undefined){setError('Check the SL and TP fields. Nothing was sent.');return;}
-  // Same optional journal evidence as the other entries.
+ // Same optional journal evidence as the other entries.
+ function entryEvidence(direction,amount){
   const selected=scope.current?.strategySelection,recorded=scope.current?.onStrategyRecorded,observedAt=Date.now(),identity={connectionId,accountId,contractId,directAction:{kind:'place',side:direction==='long'?'buy':'sell',quantity:amount},ticket:null,now:()=>observedAt};
   const drawings=captureLiveEntryDrawings({...identity,capture:drawingSnapshotRef?.current}),strategy=captureLiveEntryStrategy({...identity,selection:selected});
-  const onSent=ack=>{
+  return ack=>{
    if(drawings)void saveLiveEntryDrawings(drawings,ack).then(saved=>{if(scope.current)setDrawingWarning(saved?'':'Order submitted. Optional original drawings could not be saved.');});
    if(strategy)void saveLiveEntryStrategy(strategy,ack).then(saved=>{if(!scope.current)return;setStrategyWarning(saved?'':'Order acknowledged. Original checklist could not be saved; answers retained.');if(saved)recorded?.(selected);});
   };
-  void runBracket(engine=>engine.enter({direction,quantity:amount,seen:bracketSeen(),stopTicks,targetTicks,onSent}));
  }
+ function bracketEnter(direction,amount,wait=null){
+  const stopTicks=ticksFromField(bracketStop),targetTicks=ticksFromField(bracketTarget);
+  if(stopTicks===undefined||targetTicks===undefined){setError('Check the SL and TP fields. Nothing was sent.');return;}
+  const entry={direction,quantity:amount,seen:bracketSeen(),stopTicks,targetTicks,onSent:entryEvidence(direction,amount)};
+  void runBracket(engine=>wait?engine.placeWaiting({...entry,...wait}):engine.enter(entry));
+ }
+ const bracketWait=(direction,draft)=>bracketEnter(direction,draft.quantity,{type:draft.type==='limit'?'limit':'stop',price:snapReplayPrice(draft.price,spec)});
  async function closeEverything(){
   if(!deviceAuth||!secure||closingAll)return;
   if(!closeAllArmed){setCloseAllArmed(true);setCloseAllResult(null);return;}

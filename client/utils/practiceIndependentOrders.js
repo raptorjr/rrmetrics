@@ -3,6 +3,7 @@
 // safety net beside them? Practice MGC only, a fixed finite plan, no arbitrary
 // orders and no retry of a send. RR observes; it does not coordinate the
 // orders. Every test starts verified flat and ends with Close all.
+const {WAITING_TESTS,runWaitingTest}=require('./practiceWaitingTests');
 const RESULT_SCHEMA='rr-practice-independent-result-v1';
 const MGC=/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/;
 const DISTANCE=100,THROUGH=10,FILL_MS=20000;
@@ -28,7 +29,9 @@ const TESTS=Object.freeze([
  Object.freeze({id:'scaling',name:'5. Native stop when scaling to 10',question:'Where does the native stop go, and can RR move it?'}),
  Object.freeze({id:'outer',name:'6. Native bracket as the outer SL and TP',question:'Open 10 at once: can RR move and remove the native TP, and does the bracket follow a separate TP?'}),
  Object.freeze({id:'overlap',name:'7. Inner SL and native stop hit together',question:'Can a fast move sell too much and open a reverse position?'}),
- Object.freeze({id:'far',name:'8. How far the native SL and TP can move',question:'What is the largest distance TopstepX accepts, and can both come back?'})
+ Object.freeze({id:'far',name:'8. How far the native SL and TP can move',question:'What is the largest distance TopstepX accepts, and can both come back?'}),
+ // Tests 9 to 14 check RR's own waiting entries; see practiceWaitingTests.js.
+ ...WAITING_TESTS
 ]);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
@@ -70,6 +73,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
    if(!id(r.orderId))stopWith(what+': no order number returned.');
    labels.set(r.orderId,label);return r.orderId;
   };
+  if(WAITING_TESTS.some(t=>t.id===test.id))return runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active:()=>!stopped&&active(),delay,clock,closeAll,note,view,price,setEntry:n=>{entry=n;},stopWith,labels});
   const sizeIs=n=>v=>(v.position?.size??0)===n;
   // Move a resting TP through the market so it fills now.
   // Returns when each part happened, to tell a slow fill from a slow price.
@@ -352,7 +356,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
    try{
     const first=await io.readBook();
     if(first.positions.length||first.orders.length){clean=false;stopWith('The account was not flat. Nothing was sent.');}
-    mayHaveSent=true;await one(test,out);out.status='answered';
+    mayHaveSent=true;await one(test,out);out.status=out.failed?'failed':'answered';delete out.failed;
    }catch(e){out.status='stopped';out.reason=e instanceof Finding?e.message:'The account could not be read.';}
    // Never touch positions or orders that this test did not start with.
    if(!clean)return publish('stopped',out.reason);
@@ -362,7 +366,8 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
     if(c.status!=='flat')return publish('stopped','RR could not verify that the account is flat. '+c.message);
    }
   }
-  const unanswered=results.filter(r=>r.status!=='answered').length;
+  const failed=results.filter(r=>r.status==='failed').length,unanswered=results.filter(r=>!['answered','failed'].includes(r.status)).length;
+  if(failed)return publish('failed',failed+' of '+results.length+' tests did not go as intended'+(unanswered?', and '+unanswered+' stopped early':'')+'. The account is verified flat.');
   return publish(unanswered?'finished':'passed',unanswered?unanswered+' of '+results.length+' tests stopped early. The account is verified flat.':'All tests answered. The account is verified flat.');
  }
  return Object.freeze({run,stop:()=>{stopped=true;}});
