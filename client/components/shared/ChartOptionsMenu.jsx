@@ -20,7 +20,7 @@ function ChartOptionsMenu({chart,onClose,developerTools=false,technical=null,sho
  const home=desktop&&!developerTools?'report':'menu',[page,setPage]=useState(home),[error,setError]=useState(''),[saving,setSaving]=useState(false);
  const settings=chart?.settings,ready=settings?.status==='ready';
  const editing=['trades','labels','confirmations','candle'].includes(page);
- // Leaving a page saves it; nothing on the phone needs a separate Save.
+ // Leaving a page saves it, so there is no Save or Done button.
  const leave=async next=>{
   if(saving)return;
   if(editing&&ready&&settings.dirty()){
@@ -68,7 +68,7 @@ function ChartOptionsMenu({chart,onClose,developerTools=false,technical=null,sho
    {page==='candle'&&<CandleChangeFields value={settings.candleChange} onChange={settings.setCandleChange} ready={ready}/>}
    {settings.status==='loading'&&<p role="status" className="text-xs text-text-secondary">Loading saved settings…</p>}
    {settings.error&&<p role="alert" className="text-sm text-warning">{settings.error}{settings.status==='load-error'?<button type="button" className="ml-2 underline" onClick={settings.retry}>Retry</button>:<button type="button" className="ml-2 underline" onClick={()=>{settings.cancel();setPage('menu');}}>Leave without saving</button>}</p>}
-   <button type="button" className="w-full rounded-lg bg-accent text-accent-text min-h-[44px] text-sm font-semibold disabled:opacity-40" disabled={saving||ready&&!validExecutionCount(settings.executionHistory.count)} onClick={back}>{saving?'Saving…':'Done'}</button>
+   {saving&&<p role="status" className="text-xs text-text-secondary">Saving…</p>}
   </div>}
   {page==='alerts'&&<AlertSettingsPage/>}
   {page==='report'&&<TradingDiagnosticsControls/>}

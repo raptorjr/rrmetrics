@@ -468,7 +468,7 @@ async function main() {
     assert.equal(await tfPicker.count(),0);
     await tfEditor.getByRole('button',{name:'Favourite 15m',exact:true}).click();
     assert.equal(await tfEditor.getByRole('button',{name:'Favourite 15m',exact:true}).getAttribute('aria-pressed'),'false');
-    await tfEditor.getByRole('button',{name:'Done',exact:true}).click();
+    await tfEditor.getByRole('button',{name:'Close',exact:true}).click();
     await tfButton.click();
     await tfPicker.waitFor();
     // Reopening with a non-first current interval must focus that interval,
@@ -486,7 +486,7 @@ async function main() {
     await tfButton.click({delay:650});
     const tfFavourites=phone.getByRole('dialog',{name:'Timeframe favourites',exact:true});
     await tfFavourites.getByRole('button',{name:'Favourite 15m',exact:true}).click();
-    await tfFavourites.getByRole('button',{name:'Done',exact:true}).click();
+    await tfFavourites.getByRole('button',{name:'Close',exact:true}).click();
     await tfButton.click();
     await tfPicker.getByRole('button',{name:'15m',exact:true}).waitFor();
     await phone.mouse.click(3,3);
@@ -502,7 +502,7 @@ async function main() {
     await editor.getByRole('searchbox',{name:'Find a drawing tool'}).fill('Anchored VWAP');
     await editor.getByRole('button',{name:'Favourite tool Anchored VWAP',exact:true}).click();
     assert.equal(await editor.getByRole('button',{name:'Favourite tool Anchored VWAP',exact:true}).getAttribute('aria-pressed'),'true');
-    await editor.getByRole('button',{name:'Done',exact:true}).click();
+    await editor.getByRole('button',{name:'Back',exact:true}).click();
     assert.equal(await tools.getByRole('button',{name:'Horizontal line',exact:true}).count(),0);
     await tools.getByRole('button',{name:'Anchored VWAP',exact:true}).waitFor();
     await tools.getByRole('button',{name:'Trend line',exact:true}).click();
@@ -536,9 +536,11 @@ async function main() {
     const trades=phone.getByRole('dialog',{name:'Trades on chart',exact:true});
     await trades.getByRole('radio',{name:'Last',exact:true}).check();
     await trades.getByLabel('Number of completed trades').fill('0');
-    assert.equal(await trades.getByRole('button',{name:'Done',exact:true}).isDisabled(),true);
+    await trades.getByRole('button',{name:'Back',exact:true}).click();
+    await trades.getByRole('alert').waitFor();
+    assert.equal(await trades.getByRole('button',{name:'Done'}).count(),0,'a page that saves itself has no Done button');
     await trades.getByLabel('Number of completed trades').fill('7');
-    await trades.getByRole('button',{name:'Done',exact:true}).click();
+    await trades.getByRole('button',{name:'Back',exact:true}).click();
     await options.getByRole('button',{name:/^Trades on chart\s*Last 7$/}).waitFor();
     await options.getByRole('button',{name:/^Candle change\s*Off$/}).click();
     const candle=phone.getByRole('dialog',{name:'Candle change',exact:true});
