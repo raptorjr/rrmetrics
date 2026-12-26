@@ -59,6 +59,12 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],showNavigation:true})).status,200);
     assert.equal(readReplayChartSettings(db,'desktop-profile')?.showNavigation,true);
     for(const showNavigation of ['false',null,0])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],showNavigation})).status,400);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],phoneCandleChange:true})).status,200);
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks']})).status,200);
+    assert.equal(readReplayChartSettings(db,'desktop-profile')?.phoneCandleChange,true,'a client that does not send it keeps it');
+    assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],phoneCandleChange:false})).status,200);
+    assert.equal(readReplayChartSettings(db,'desktop-profile')?.phoneCandleChange,false);
+    for(const phoneCandleChange of ['true',null,1])assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],phoneCandleChange})).status,400);
     const executionHistory={enabled:true,mode:'custom',count:17,connect:false,quantities:true};
     assert.equal((await put(desktop,{version:1,labelUnits:['ticks'],executionHistory})).status,200);
     assert.deepEqual(readReplayChartSettings(db,'desktop-profile')?.executionHistory,executionHistory);

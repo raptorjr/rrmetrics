@@ -329,6 +329,7 @@ export interface ReplayChartSettings {
   memory?: ReplayMemorySettings;
   tagSide?: 'left' | 'right';
   showNavigation?: boolean;
+  phoneCandleChange?: boolean;
   executionHistory?: ReplayExecutionHistorySettings;
   practiceConfirmations?: PracticeConfirmations;
   crosshairSync?: 'off'|'time'|'both';
@@ -340,7 +341,7 @@ export interface ReplayChartSettings {
 
 export function validateReplayChartSettings(input: unknown): ReplayChartSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; executionHistory?: unknown; practiceConfirmations?: unknown; crosshairSync?: unknown; orderTicketPreferences?: unknown; indicatorPreferences?: unknown; marketFavorites?: unknown; liveLayouts?: unknown };
+  const value = input as { version?: unknown; labelUnits?: unknown; memory?: unknown; tagSide?: unknown; showNavigation?: unknown; phoneCandleChange?: unknown; executionHistory?: unknown; practiceConfirmations?: unknown; crosshairSync?: unknown; orderTicketPreferences?: unknown; indicatorPreferences?: unknown; marketFavorites?: unknown; liveLayouts?: unknown };
   if (value.version !== 1 || !Array.isArray(value.labelUnits) ||
       value.labelUnits.length < 1 || value.labelUnits.length > UNITS.length ||
       !value.labelUnits.every(unit => UNITS.includes(unit)) ||
@@ -360,6 +361,10 @@ export function validateReplayChartSettings(input: unknown): ReplayChartSettings
   if(value.showNavigation!==undefined){
     if(typeof value.showNavigation!=='boolean')return null;
     result.showNavigation=value.showNavigation;
+  }
+  if(value.phoneCandleChange!==undefined){
+    if(typeof value.phoneCandleChange!=='boolean')return null;
+    result.phoneCandleChange=value.phoneCandleChange;
   }
   if(value.executionHistory!==undefined){
     const h=value.executionHistory as Partial<ReplayExecutionHistorySettings>|null;
@@ -406,11 +411,12 @@ export function saveReplayChartSettings(db: Db, userId: string, settings: Replay
   const validated = validateReplayChartSettings(settings);
   if (!validated) throw new Error('Invalid replay chart settings.');
   // Older clients must not erase newer preferences they do not send.
-  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.executionHistory===undefined||validated.practiceConfirmations===undefined||validated.crosshairSync===undefined||validated.orderTicketPreferences===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined||validated.orderTicketPreferences?.practiceScenario===undefined){
+  if(!validated.memory||validated.tagSide===undefined||validated.showNavigation===undefined||validated.phoneCandleChange===undefined||validated.executionHistory===undefined||validated.practiceConfirmations===undefined||validated.crosshairSync===undefined||validated.orderTicketPreferences===undefined||validated.indicatorPreferences===undefined||validated.marketFavorites===undefined||validated.liveLayouts===undefined||validated.orderTicketPreferences?.practiceScenario===undefined){
     const prior=readReplayChartSettings(db,userId);
     if(!validated.memory&&prior?.memory)validated.memory=prior.memory;
     if(validated.tagSide===undefined&&prior?.tagSide!==undefined)validated.tagSide=prior.tagSide;
     if(validated.showNavigation===undefined&&prior?.showNavigation!==undefined)validated.showNavigation=prior.showNavigation;
+    if(validated.phoneCandleChange===undefined&&prior?.phoneCandleChange!==undefined)validated.phoneCandleChange=prior.phoneCandleChange;
     if(validated.executionHistory===undefined&&prior?.executionHistory)validated.executionHistory=prior.executionHistory;
     if(validated.practiceConfirmations===undefined&&prior?.practiceConfirmations)validated.practiceConfirmations=prior.practiceConfirmations;
     if(validated.crosshairSync===undefined&&prior?.crosshairSync!==undefined)validated.crosshairSync=prior.crosshairSync;
