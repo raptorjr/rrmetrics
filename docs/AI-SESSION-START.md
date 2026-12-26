@@ -4,7 +4,7 @@ Use this as the first message when opening a new ChatGPT development thread or s
 
 > We are continuing development of **RR Metrics** in `raptorjr/rrmetrics`.
 >
-> Before proposing or changing anything, read the repository's `AGENTS.md` and `docs/AI-DEVELOPMENT-GUIDE.md`. Also read the relevant feature/design documentation and inspect the current `development` branch, working tree, recent commits, and CI. Do not rely on previous chat summaries as proof of the current repository state.
+> Before proposing or changing anything, read the repository's `AGENTS.md` and the sections of `docs/AI-DEVELOPMENT-GUIDE.md` that apply to the task. Also read the relevant feature/design documentation and inspect the current `development` branch, working tree, recent commits, and CI. Do not rely on previous chat summaries as proof of the current repository state.
 >
 > Follow the repository instructions and the established working agreement: work autonomously in meaningful batches, give updates at milestones, preserve existing behaviour and data, document meaningful changes in GitHub, run relevant tests/type checks/builds, verify CI, and do not deploy to Unraid unless I explicitly ask.
 >
@@ -17,9 +17,9 @@ Shared Babylon tooling and environment instructions are maintained in [Babylon D
 ## Session checklist
 
 - [ ] Read `AGENTS.md`.
-- [ ] Read `docs/AI-DEVELOPMENT-GUIDE.md`.
+- [ ] Read the sections of `docs/AI-DEVELOPMENT-GUIDE.md` that apply to the task.
 - [ ] Read relevant feature documentation and design references.
-- [ ] Verify branch is `development`; inspect working tree and latest commits.
+- [ ] Start from the latest `development`, on a dedicated branch; inspect working tree and latest commits.
 - [ ] Inspect current implementation and relevant tests.
 - [ ] Check CI before treating prior work as complete.
 - [ ] Record durable new decisions in the repository, not only in chat.
