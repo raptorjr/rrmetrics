@@ -2,7 +2,7 @@
 // TP the trader wants once they fill. Rules only, no I/O.
 // Design: docs/DYNAMIC-OCO-POSITION-BRACKETS.md, "Waiting entries".
 // TopstepX cannot hold our SL and TP before the fill, so RR keeps a plan per
-// order. Babylon stores it; only the user's own device ever acts on it.
+// order. The server stores it; only the user's own device ever acts on it.
 const ENTRY_TAG=/^rrp-en-[a-zA-Z0-9-]{1,70}$/;
 const id=n=>Number.isSafeInteger(n)&&n>0;
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;

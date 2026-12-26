@@ -12,7 +12,7 @@ Use this as the first message when opening a new ChatGPT development thread or s
 
 Current passkey/device authentication work: [Device authentication checkpoint](DEVICE-AUTHENTICATION.md).
 
-Shared Babylon tooling and environment instructions are maintained in [Babylon Development](https://github.com/raptorjr/babylon-development). Read its shared instructions and project registry at the start of a Babylon session, then follow this repository’s project-specific rules.
+Shared development tooling and environment instructions are maintained privately by the owner. Read its shared instructions and project registry at the start of a server session, then follow this repository’s project-specific rules.
 
 ## Session checklist
 

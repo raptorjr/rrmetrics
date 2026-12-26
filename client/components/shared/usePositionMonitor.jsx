@@ -5,7 +5,7 @@ const request=async(action,body={})=>{
  const r=await authFetch('/api/position-monitor/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  const data=await r.json();if(!r.ok)throw Error(data.error||'Position messages are unavailable.');return data;
 };
-// The position messages and account amounts saved on Babylon, while shown.
+// The position messages and account amounts saved on the server, while shown.
 function usePositionMonitor(){
  const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),busyRef=useRef(false),mounted=useRef(true);
  const load=()=>{const started=busyRef.current;return request('status').then(d=>{if(mounted.current&&!started&&!busyRef.current){setData(d);setError('');}}).catch(e=>{if(mounted.current&&!busyRef.current)setError(e.message);});};

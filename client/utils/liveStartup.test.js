@@ -10,7 +10,7 @@ test('the start screen follows the real steps of Live',()=>{
  assert.equal(step({snapshot:null,chart:{chartReady:true,gridReady:true}}),'done');assert.equal(step({chart:null}),4);
 });
 test('it never hides something the user must see or do',()=>{
- for(const changes of [{locked:true},{connected:false},{error:'Reconnecting to Babylon…'},{restoring:true,error:'x'},{unlocking:true},{chart:{problem:true}}])assert.equal(step(changes),'done');
+ for(const changes of [{locked:true},{connected:false},{error:'Reconnecting to the server…'},{restoring:true,error:'x'},{unlocking:true},{chart:{problem:true}}])assert.equal(step(changes),'done');
  for(const text of ['Loading Topstep markets…','REST history ready','WebSocket market stream · REST history','Charts disconnected','Market closed · waiting for scheduled reopening'])assert.equal(chartProblem(text),false,text);
  for(const text of ['No contracts returned by Topstep.','Live request failed.','WebSocket unavailable',undefined])assert.equal(chartProblem(text),true,text);
 });

@@ -1,6 +1,6 @@
 # Multi-device Live review — 2026-12-14
 
-Reviewed development baseline `64bfa789a0b4c26ddf66475a66e4fd13c16bcae3` against Babylon instructions `daf2d94`. This is a targeted source review, not an exhaustive security audit or a live broker test.
+Reviewed development baseline `64bfa789a0b4c26ddf66475a66e4fd13c16bcae3` against the shared development instructions `daf2d94`. This is a targeted source review, not an exhaustive security audit or a live broker test.
 
 ## Verified architectural findings
 
@@ -14,7 +14,7 @@ Reviewed development baseline `64bfa789a0b4c26ddf66475a66e4fd13c16bcae3` against
 | P1 — User Hub recovery | `ProjectXUserSessions.ts` shares socket, but reconnect scheduling/three-retry budget remains per browser in `LiveAccountMirror.jsx`. `live.ts` User Hub failure path lacks a shared identity cooldown equivalent to Market Sessions. | Simultaneous reconnect attempts still create repeated local lease rejections or provider opens after failures; transport-specific terminal/cooldown needs central policy, with revocation and closed-market behavior tested. |
 | P2 — synchronized preferences | `liveWorkspaceLayout.js` writes whole layouts with per-browser serialized saver and no server revision; desktop/mobile kinds separate, but two desktop or two mobile browsers can overwrite each other's changed setup. `LiveAccountMirror.jsx` remembered selection is profile-wide last-write-wins, locally applied. | Establish explicit shared vs device-specific policy; revision-conflict protection for same-kind layouts and shared settings; do not force one device to switch market/account mid-trade. |
 | P2 — scanner-linked drawings | `useChartLevelAlerts.jsx` background status reads lack a mutation generation check; one failed slot can be overwritten by a later successful queued change. Linked edits do not have ordinary drawing-set revision guard. | Stale status can briefly move a line back; simultaneous moves may overwrite each other. Add per-linked-drawing revision/expected generation, response ordering, durable conflict and retry handling; verify line/style/alert atomicity. |
-| P2 — resources / diagnostics | Separate SSE event buffers per browser, per-event authorization SQL, browser-local aggregation/REST queues; no consolidated consumer/refcount and provider request diagnostics UI. | Bound queues and keep slow-client failures isolated. Measure Babylon CPU/RAM and request counts under 1, 2, 3 readers. Add sanitized provider/session metrics: leases, subscribed contracts, refresh age, shared/cache/join counters, retry reason, gaps, and provider budget; never log tokens/orders. |
+| P2 — resources / diagnostics | Separate SSE event buffers per browser, per-event authorization SQL, browser-local aggregation/REST queues; no consolidated consumer/refcount and provider request diagnostics UI. | Bound queues and keep slow-client failures isolated. Measure server CPU/RAM and request counts under 1, 2, 3 readers. Add sanitized provider/session metrics: leases, subscribed contracts, refresh age, shared/cache/join counters, retry reason, gaps, and provider budget; never log tokens/orders. |
 
 ## What is already correct
 
@@ -22,7 +22,7 @@ Market hub shares one authorized identity/adapter and bounded union of exact del
 
 ## Acceptance plan
 
-Build a two-independent-browser-context fixture plus scanner against one mock provider. Assert one Market Hub and one User Hub, bounded REST counts, common timestamps, no disconnect on peer market change/lock, actual session revocation reaches all consumers, identical daily references, no duplicate order on simultaneous submit (before multi-device execution is declared supported), durable unresolved recovery across browser restart, no stale/future price used in execution, exact contract rollover, lost network, rate limits, slow consumer, account/monitor changes, background scanner trigger exactly once, and no layout/drawing conflicts silently overwrite user analysis. Then perform read-only physical iPhone/desktop acceptance and measure traffic on Babylon before separately authorized Practice execution tests.
+Build a two-independent-browser-context fixture plus scanner against one mock provider. Assert one Market Hub and one User Hub, bounded REST counts, common timestamps, no disconnect on peer market change/lock, actual session revocation reaches all consumers, identical daily references, no duplicate order on simultaneous submit (before multi-device execution is declared supported), durable unresolved recovery across browser restart, no stale/future price used in execution, exact contract rollover, lost network, rate limits, slow consumer, account/monitor changes, background scanner trigger exactly once, and no layout/drawing conflicts silently overwrite user analysis. Then perform read-only physical iPhone/desktop acceptance and measure traffic on the server before separately authorized Practice execution tests.
 
 No live runtime access, provider logs, physical devices, or actual trading tests were used in this source review. The checks above are an implementation roadmap, not a claim that every potential failure has occurred. 
 

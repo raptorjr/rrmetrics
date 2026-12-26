@@ -1,4 +1,4 @@
-// Position & Order Monitor on Babylon: permission, observation, delivery.
+// Position & Order Monitor on the server: permission, observation, delivery.
 // Read-only. It uses the account reads RR already makes for Live, opens no
 // market data stream and has no way to send an order.
 import {randomUUID} from 'node:crypto';
@@ -35,7 +35,7 @@ export function monitorOptions(value:unknown):MonitorOptions|null{
  if(Object.keys(v).sort().join()!==Object.keys(DEFAULT_OPTIONS).sort().join()||[v.orders,v.exits,v.beforeClose,v.noStop].some(x=>typeof x!=='boolean')||![5,10,15,30,60].includes(v.closeMinutes as number))return null;
  return v as MonitorOptions;
 }
-// Babylon follows the account only while something here can send a message.
+// The server follows the account only while something here can send a message.
 export const monitorNeeded=(g:{options:MonitorOptions;levels:readonly Level[]})=>g.options.orders||g.options.exits||g.options.beforeClose||g.options.noStop||g.levels.length>0;
 export function monitorAccounts(value:unknown):number[]|null|undefined{
  if(value===null)return null;

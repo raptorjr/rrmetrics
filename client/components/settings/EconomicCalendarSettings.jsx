@@ -40,7 +40,7 @@ function EconomicCalendarSettings(){
    </div>
    <div className="rounded-lg border border-border p-4 space-y-3" data-rr-calendar-source="weekly">
     <h4 className="font-medium text-sm">Forex Factory weekly feed</h4>
-    <p className="text-xs text-text-secondary">Babylon checks once per hour and keeps saved history locally. No browser or broker connection is needed. Data is not bundled with RR Metrics. Enable collection only if you are permitted to retain the source data. <a className="underline" href="https://www.forexfactory.com/notices" target="_blank" rel="noreferrer">Source terms</a></p>
+    <p className="text-xs text-text-secondary">The server checks once per hour and keeps saved history locally. No browser or broker connection is needed. Data is not bundled with RR Metrics. Enable collection only if you are permitted to retain the source data. <a className="underline" href="https://www.forexfactory.com/notices" target="_blank" rel="noreferrer">Source terms</a></p>
     <label className="flex gap-2 items-center text-sm"><input type="checkbox" disabled={busy} checked={value.feedEnabled} onChange={e=>{dirty.current=true;setValue(v=>({...v,feedEnabled:e.target.checked}));}}/>Collect and retain weekly events</label>
     <p className="text-xs text-text-secondary">Last successful download: {value.status.lastSuccess==null?'Not yet collected':formatDateTimeEST(value.status.lastSuccess)}</p>
     <EventStats stats={value.status.sources?.find(s=>s.source==='weekly')}/>

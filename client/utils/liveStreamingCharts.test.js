@@ -128,7 +128,7 @@ test('foreground resume recovers a same-epoch forming candle with no extra provi
 });
 
 
-test('new browser joins an already warm Babylon chart without a second history request or provisional volume',{timeout:6000},async()=>{
+test('new browser joins an already warm server chart without a second history request or provisional volume',{timeout:6000},async()=>{
  const {createStreamingChartSource}=require('./liveStreamingCharts');
  const controller=new AbortController(),at=Date.parse('2026-12-09T16:00:05Z'),start=Math.floor(at/60000)*60000,id='CON.F.US.MGC.G27',epoch='warm-epoch',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true};
  const bar=(ms,price,volume)=>({time:ms/1000,open:price,high:price,low:price,close:price,volume});

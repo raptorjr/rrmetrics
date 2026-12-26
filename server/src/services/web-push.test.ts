@@ -61,7 +61,7 @@ test('persistent encrypted keys, credential-bound registrations, scoped test del
 });
 
 test('declarative test push opens the responsive Live workspace at the private origin',()=>{
- const payload=testPushPayload('https://rr.babylon.home:8443');
+ const payload=testPushPayload('https://rr.example:8443');
  assert.equal(payload.web_push,8030);
- assert.equal(payload.notification.navigate,'https://rr.babylon.home:8443/trades?tab=live');
+ assert.equal(payload.notification.navigate,'https://rr.example:8443/trades?tab=live');
 });

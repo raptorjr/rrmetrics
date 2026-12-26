@@ -3,7 +3,7 @@
 // deliberately does not depend on RR's stored order state, the submission lock
 // or the account mirror: every decision comes from a fresh provider read of the
 // whole account. It only cancels orders and closes positions; it can never
-// place an order. Runs on the user's own device, never on Babylon.
+// place an order. Runs on the user's own device, never on the server.
 const {post}=require('./liveDiagnostics');
 const {practiceEligibility,sendPracticeMutation}=require('./projectxPracticeExecution');
 const MAX_ROUNDS=3,SETTLE_MS=1500,CONFIRM_MS=1500;

@@ -22,7 +22,7 @@ export const emptyState=(now:number):MonitorState=>({since:now,accounts:{},probl
 // Ordinary changes take a second or two, and RR tidies up after itself. A
 // problem must still be there in a read made this long after it was seen.
 const PLAN_MS=15000,SETTLE_MS=5000,NO_STOP_MS=60000,FILL_WAIT_MS=3000;
-// With no RR open, Babylon reads once a minute. Three missed reads is blind.
+// With no RR open, the server reads once a minute. Three missed reads is blind.
 export const BLIND_MS=200000;
 const HOUR=3600000,DAY=24*HOUR;
 const isStop=(o:Order)=>[3,4,5].includes(o.type),isTarget=(o:Order)=>o.type===1;
@@ -124,7 +124,7 @@ export function evaluateMonitor(prior:MonitorState,seen:Observation|null,watched
    if(age<BLIND_MS/2){delete state.blind[id];const open=held.filter(([,h])=>h.size);say('seen:'+id+':'+now,'Account visible again · '+a.name,open.length?'Open now: '+open.map(([c,h])=>help.symbol(c)+' '+h.side.toLowerCase()+' '+h.size).join(', ')+'.':'No open positions.',now+HOUR/2);}
   }else if(held.length&&age>BLIND_MS){
    state.blind[id]=now;
-   say('blind:'+id+':'+now,'Cannot see your account · '+a.name,'Babylon has not reached this account for '+plural(Math.round(age/60000),'minute')+'. Last seen: '+held.map(([c,h])=>help.symbol(c)+(h.size?' '+h.side.toLowerCase()+' '+h.size:' leftover order')).join(', ')+'. Check TopstepX.');
+   say('blind:'+id+':'+now,'Cannot see your account · '+a.name,'The server has not reached this account for '+plural(Math.round(age/60000),'minute')+'. Last seen: '+held.map(([c,h])=>help.symbol(c)+(h.size?' '+h.side.toLowerCase()+' '+h.size:' leftover order')).join(', ')+'. Check TopstepX.');
   }
  }
  return {state,messages,check};

@@ -98,7 +98,7 @@ function directFixture(overrides={}){
  };
  return {calls,fetcher};
 }
-test('read-only preflight verifies exact delivery and all open account rows, without sending credentials to Babylon',async()=>{
+test('read-only preflight verifies exact delivery and all open account rows, without sending credentials to the server',async()=>{
  const {calls,fetcher}=directFixture({'Order/searchOpen':{orders:[orderRow]},'Position/searchOpen':{positions:[positionRow]}});
  const result=await checkPracticeDevice({username:'fixture',apiKey:'fixture-key',accountId,contractId,secure:true,fetcher});
  assert.deepEqual(result.executionRead,{contractMatched:true,activeContract:true,orders:1,positions:1});

@@ -10,6 +10,7 @@ const {formatDateTimeEST}=require('../../utils/dateUtils');
 const button='rounded-md border border-border bg-bg-input px-3 py-1.5 text-sm disabled:opacity-40';
 const icon='shrink-0 p-1.5 rounded hover:bg-bg-input focus-visible:outline focus-visible:outline-1 disabled:opacity-40';
 const cell='rounded px-1 py-1 tabular-nums hover:bg-bg-input focus-visible:outline focus-visible:outline-1 disabled:opacity-50';
+const rowFocus='focus:outline focus:outline-2 focus:-outline-offset-2 focus:outline-accent ';
 const input='block w-full rounded-md border border-border bg-bg-input p-2 text-sm text-text-primary';
 const label='block space-y-1 text-xs text-text-secondary';
 const contractFor=(data,a)=>data?.sources?.find(s=>s.id===a.source_id)?.contracts?.find(c=>c.contract_id===a.contract_id);
@@ -45,7 +46,7 @@ function AccountAlertForm({account,onDone}){
 function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetry,onClose,onCreate,onEdit,onRemove,onArm,onPause,onStart,account=null,settings=null}){
  const [adding,setAdding]=useState(null),[page,setPage]=useState('list');
  const [draft,setDraft]=useState(null),[picker,setPicker]=useState(null),[priceEdit,setPriceEdit]=useState(null);
- const highlightRef=useRef(null),priceRef=useRef(null);
+ const highlightRef=useRef(null),priceRef=useRef(null),listRef=useRef(null),focusSettled=useRef(false);
  useEffect(()=>{highlightRef.current?.scrollIntoView({block:'nearest'});},[highlight]);
  const sources=data?.sources||[],rows=data?.alerts||[];
  const editingRow=priceEdit&&rows.find(a=>a.id===priceEdit.id);
@@ -89,9 +90,21 @@ function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetr
  const warnings=alertWarnings(data,account?.data);
  const closeForm=()=>{setDraft(null);setAdding(null);};
  const blocked=busy||!!account?.busy,canAddPrice=!!data?.liveEnabled&&sources.some(s=>s.enabled&&s.contracts?.length);
- return <><AppModal title={page==='settings'?'Alert settings':'Alerts'} onCancel={onClose} onBack={page==='settings'?()=>setPage('list'):undefined} closeButton busy={busy} dismissOnBackdrop
+ // Once the lists have loaded, focus starts on the alert the popup was opened
+ // for, else the first alert, else Add alert. The row itself takes it, so Enter
+ // cannot disarm or delete. Anything the user focused first is left alone.
+ const listed=rows.length>0||levels.length>0,listsReady=!!data&&!waiting&&(rows.length>0||!account||!!account.data||!!account.error);
+ useEffect(()=>{
+  if(focusSettled.current)return;
+  const root=listRef.current;
+  if(!root||document.activeElement!==root){focusSettled.current=true;return;}
+  if(!listsReady)return;
+  const target=listed?root.querySelector('[data-highlighted]')??root.querySelector('[data-alert-row]'):root.querySelector('[data-add-alert]');
+  target?.focus({preventScroll:true});
+ });
+ return <><AppModal initialFocusSelector="[data-chart-notifications]" title={page==='settings'?'Alert settings':'Alerts'} onCancel={onClose} onBack={page==='settings'?()=>setPage('list'):undefined} closeButton busy={busy} dismissOnBackdrop
   actions={settings&&page==='list'&&<button type="button" className={headerButton} aria-label="Alert settings" title="Alert settings" onClick={()=>setPage('settings')}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/><path d="M10 3h4l.6 2.4 2.1 1.2 2.4-.6 2 3.5-1.8 1.8v2.4l1.8 1.8-2 3.5-2.4-.6-2.1 1.2L14 22h-4l-.6-2.4-2.1-1.2-2.4.6-2-3.5 1.8-1.8v-2.4L2.9 9.5l2-3.5 2.4.6 2.1-1.2z"/></svg></button>}>
-  {page==='settings'?settings:<div className="space-y-3" data-chart-notifications>
+  {page==='settings'?settings:<div ref={listRef} tabIndex={-1} className="space-y-3 outline-none" data-chart-notifications>
    {!data&&<p role="status" className="text-xs text-text-secondary">Loading alerts…</p>}
    {warnings.map(w=><div key={w.key} role="status" data-alert-warning={w.key} className="flex items-center justify-between gap-2 rounded-md border border-border px-2 py-1.5 text-xs text-warning"><span>{w.text}</span>{w.action&&(w.action!=='settings'||settings)&&<button type="button" className="shrink-0 underline min-h-[32px]" disabled={busy} onClick={()=>w.action==='start'?onStart?.(w.sourceId):setPage('settings')}>{w.label}</button>}</div>)}
    {waiting&&<p role="status" className="text-xs text-text-secondary">Saving the selected drawing before creating its alert…</p>}
@@ -106,7 +119,7 @@ function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetr
      const market=marketLabel(a,c),price=priceLabel(a,c),name=market+' @ '+price;
      const editable=data.liveEnabled&&!!c&&!busy;
      const armLabel=armed?'Disarm':a.status==='triggered'?'Rearm':'Arm';
-     return <div key={a.id} ref={selected?highlightRef:undefined} data-notification-id={a.id} data-highlighted={selected?'true':undefined} className={'rounded-md border px-2 py-1.5 '+(selected?'border-accent ring-1 ring-accent':'border-border')}>
+     return <div key={a.id} ref={selected?highlightRef:undefined} tabIndex={-1} data-alert-row data-notification-id={a.id} data-highlighted={selected?'true':undefined} className={rowFocus+'rounded-md border px-2 py-1.5 '+(selected?'border-accent ring-1 ring-accent':'border-border')}>
       <div className="flex items-center gap-1 text-sm">
        <button type="button" className={icon+' '+(armed?(monitoring?'text-positive':'text-warning'):'text-text-secondary')} aria-pressed={armed} aria-label={armLabel+' '+name} title={armLabel+' alert'} disabled={busy||!armed&&!editable} onClick={()=>armed?onPause(a.id):onArm(a.id)}><Icon type={armed?'disarm':'arm'}/></button>
        <span className="font-medium min-w-0 truncate" title={a.contract_id}>{market} @ </span>
@@ -125,7 +138,7 @@ function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetr
      </div>;
     })}
     {levels.length>0&&<Heading>Account</Heading>}
-    {levels.map(({s,l,name,value})=>{const text=levelName(name,l);return <div key={s.id+':'+l.accountId+l.kind+l.amount} data-account-alert className="rounded-md border border-border px-2 py-1.5">
+    {levels.map(({s,l,name,value})=>{const text=levelName(name,l);return <div key={s.id+':'+l.accountId+l.kind+l.amount} tabIndex={-1} data-alert-row data-account-alert className={rowFocus+'rounded-md border border-border px-2 py-1.5'}>
      <div className="flex items-center gap-1 text-sm"><span className="font-medium min-w-0 flex-1 break-words py-1 pl-1">{text}</span><button type="button" className={icon+' text-negative'} disabled={blocked} aria-label={'Delete '+text} title="Delete alert" onClick={()=>void account.save(s,{levels:s.levels.filter(x=>x!==l)})}><Icon type="delete"/></button></div>
      <div className="flex items-center justify-between gap-2 pl-1 text-[10px] text-text-secondary"><span>{valueText(value)}</span><span className="shrink-0">Once a day</span></div>
     </div>;})}
@@ -140,7 +153,7 @@ function ChartNotificationList({context,data,highlight,busy,error,waiting,onRetr
    </form>}
    {adding==='account'&&account&&<AccountAlertForm account={account} onDone={closeForm}/>}
    {adding==='choose'&&<div className="grid grid-cols-2 gap-2" role="group" aria-label="New alert"><button type="button" className={button+' min-h-[44px]'} disabled={busy||!canAddPrice} onClick={begin}>Price</button><button type="button" className={button+' min-h-[44px]'} onClick={()=>setAdding('account')}>Account amount</button></div>}
-   {!adding&&<button type="button" className={button+' w-full min-h-[44px]'} disabled={busy||!data||!account&&!canAddPrice} onClick={()=>account?setAdding('choose'):begin()}>+ Add alert</button>}
+   {!adding&&<button type="button" data-add-alert className={button+' w-full min-h-[44px] focus:outline focus:outline-2 focus:outline-accent'} disabled={busy||!data||!account&&!canAddPrice} onClick={()=>account?setAdding('choose'):begin()}>+ Add alert</button>}
   </div>}
  </AppModal>
  {picker&&(picker.manual?draft:pickerRow)&&<TimeframeQuickPicker favorites={context.favorites||[]} value={picker.manual?draft.timeframe:pickerRow.timeframe} onCancel={()=>setPicker(null)} onSelect={chooseTf}/>}

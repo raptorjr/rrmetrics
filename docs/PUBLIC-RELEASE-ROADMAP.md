@@ -1,6 +1,6 @@
 # Public release and Unraid Community Applications
 
-Status: approved long-term product goal; planning only. Do not publish a container, create a public release, or submit to Community Applications without explicit approval. Current development on Babylon continues as before. This is a preparation checklist, not a certification of legal compliance or security.
+Status: approved long-term product goal; planning only. Do not publish a container, create a public release, or submit to Community Applications without explicit approval. Current development on the server continues as before. This is a preparation checklist, not a certification of legal compliance or security.
 
 ## Product direction
 

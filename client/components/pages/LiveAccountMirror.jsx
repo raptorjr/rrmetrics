@@ -118,7 +118,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     if(controller.signal.aborted)return;
     if(e.deviceAuthRequired){setRestoring(false);verificationRequired();return;}
     if(e.status===403||e.status===401){setRestoring(false);return;}
-    setError('Reconnecting to Babylon…');timer=setTimeout(restore,[2000,5000,15000,30000][Math.min(failures++,3)]);
+    setError('Reconnecting to the server…');timer=setTimeout(restore,[2000,5000,15000,30000][Math.min(failures++,3)]);
    }
   };
   void restore();return()=>{controller.abort();clearTimeout(timer);};
@@ -162,9 +162,9 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     else if(providerResumeReady(paused,c)){pausedProviders.current.delete(id);start(id,paused.mode,r.connections);}
     else if(c.sessionAvailable===false)paused.version=null;
    }
-   if(!pausedProviders.current.size)setError(old=>old==='Could not reach Babylon for Live access'||old==='Reconnecting to Babylon…'?'':old);
+   if(!pausedProviders.current.size)setError(old=>old==='Could not reach the server for Live access'||old==='Reconnecting to the server…'?'':old);
    if(recovered){setResumeRevision(n=>n+1);for(const s of sessions.current.values())if(s.fastStale)invalidate(s);}
-  }catch(e){if(generation!==accessGeneration.current)return;if(e.deviceAuthRequired){verificationRequired();return;}if(e.status===403||e.status===401){forgetAccess();setError(e.message);}else{accessRetryPending.current=true;setError('Reconnecting to Babylon…');}}
+  }catch(e){if(generation!==accessGeneration.current)return;if(e.deviceAuthRequired){verificationRequired();return;}if(e.status===403||e.status===401){forgetAccess();setError(e.message);}else{accessRetryPending.current=true;setError('Reconnecting to the server…');}}
   finally{if(checkingConnections.current===check)checkingConnections.current=null;}
  };
  useEffect(()=>{if(visible&&connections)void refreshConnections();else if(!visible){setShowConnections(false);setMonitorEditing(false);}},[visible]);

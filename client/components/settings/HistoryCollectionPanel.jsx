@@ -3,7 +3,7 @@ const {useState,useEffect,useRef}=React;
 const {liveRequest}=require('../../utils/liveAccess');
 const HistoricalDataProgress=require('../pages/HistoricalDataProgress');
 const ContinuousHistoryPreview=require('../pages/ContinuousHistoryPreview');
-// Babylon collects chart history by itself. This only reads its progress and
+// The server collects chart history by itself. This only reads its progress and
 // can pause it; Live does not have to be open.
 function HistoryCollectionPanel({connectionId}){
  const [progress,setProgress]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[market,setMarket]=useState(null),busyRef=useRef(false);

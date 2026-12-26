@@ -60,7 +60,7 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
    if(after)after(value);
    failed.current=null;publish(value);setReadError('');
   });
-  serial.current=work.catch(e=>{failed.current={action,body,after};if(live.current)setError((e.message||'The change was not saved.')+' Babylon may still watch the previous price. Try again.');});
+  serial.current=work.catch(e=>{failed.current={action,body,after};if(live.current)setError((e.message||'The change was not saved.')+' The server may still watch the previous price. Try again.');});
   return serial.current.finally(()=>{pending.current--;if(live.current)setBusy(pending.current>0);});
  };
  const retry=()=>{const f=failed.current;if(f)void mutate(f.action,f.body,f.after);};

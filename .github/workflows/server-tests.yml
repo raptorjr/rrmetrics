@@ -1,26 +1,26 @@
-name: Babylon tests
+name: Server tests
 
-# Runs the RR Metrics checks and browser tests on the self-hosted runner on Babylon (Unraid).
-# Trigger: push any commit to a branch named babylon-test/<topic>.
+# Runs the RR Metrics checks and browser tests on the self-hosted runner on the server (Unraid).
+# Trigger: push any commit to a branch named server-test/<topic>.
 # Deliberately NOT triggered by pull_request: this is a public fork, and a
 # self-hosted runner must never execute code from outside contributors.
 on:
   push:
-    branches: ['babylon-test/**']
+    branches: ['server-test/**']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: babylon-tests
+  group: server-tests
   cancel-in-progress: false
 
 jobs:
   checks:
-    name: Checks on Babylon
+    name: Checks on the server
     if: github.repository == 'raptorjr/rrmetrics'
-    runs-on: [self-hosted, babylon]
+    runs-on: [self-hosted]
     timeout-minutes: 30
     steps:
       - name: Check out source
@@ -104,7 +104,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: babylon-browser-evidence
+          name: server-browser-evidence
           path: ${{ runner.temp }}/rr-artifacts/
           if-no-files-found: ignore
           retention-days: 3

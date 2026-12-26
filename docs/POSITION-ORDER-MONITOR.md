@@ -2,11 +2,11 @@
 
 Status: **built 2026-12-24, not yet tried with a real account or phone.** Required before Dynamic OCO splits are allowed on Combine or XFA (see [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md)).
 
-Babylon watches positions and orders and sends messages to the user's devices, also when RR is closed. It is read-only: it has no function that can place, change or cancel an order, and it opens no market data stream.
+The server watches positions and orders and sends messages to the user's devices, also when RR is closed. It is read-only: it has no function that can place, change or cancel an order, and it opens no market data stream.
 
 ## Owner decisions (2026-12-24)
 
-- Nothing is sent until the user chooses it. **There is no separate switch** (2026-12-25): Babylon follows the accounts while at least one message or account amount is chosen, and stops when none is.
+- Nothing is sent until the user chooses it. **There is no separate switch** (2026-12-25): the server follows the accounts while at least one message or account amount is chosen, and stops when none is.
 - Extra help is opt-in: SL or TP hit, before the close, and No SL are off by default.
 - **The user's own levels** instead of broker rules. RR knows no loss limits here, so nothing needs updating when a broker changes its rules or offers a new kind of account.
 - RR informs. It does not act on a problem it reports.
@@ -42,14 +42,14 @@ The first four are one choice, **Order problems**. It was always on before 2026-
 
 - `position-monitor-rules.ts`: pure rules. `position-monitor.ts`: permission, stored state, delivery. `routes/position-monitor.ts`: settings from a signed-in device. `positionMonitorSource` in `routes/live.ts`: keeps the shared account reads and TopstepX's live account events going, with no new login.
 - The permission is stored per Topstep connection and tied to a passkey. It lasts until it is turned off or the passkey is removed.
-- With no RR open, Babylon reads once a minute and reacts to live events in between; a suspected problem asks for an earlier read, within the existing limits.
+- With no RR open, the server reads once a minute and reacts to live events in between; a suspected problem asks for an earlier read, within the existing limits.
 - State and messages are stored together, so a restart neither repeats nor forgets a message. Failed deliveries are repeated up to 8 times within an hour, unless the problem is over.
 
 ## Limits
 
-- If Babylon or its internet connection is down, nothing can be sent.
+- If the server or its internet connection is down, nothing can be sent.
 - Without live events a problem can take a little over a minute to be reported.
-- An order of a trade that opened and closed while Babylon could not see the account is not recognised as a leftover.
+- An order of a trade that opened and closed while the server could not see the account is not recognised as a leftover.
 
 ## Still to do
 

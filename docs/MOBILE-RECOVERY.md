@@ -1,12 +1,12 @@
 # Mobile recovery acceptance · 15 December 2026
 
-Development checkpoint RESUME-06. Shared Babylon instructions 87675c3. No installation or provider actions. Track the exact installed SHA separately from approved development.
+Development checkpoint RESUME-06. Shared development instructions 87675c3. No installation or provider actions. Track the exact installed SHA separately from approved development.
 
 ## Why previous coverage missed it
 
 RESUME-01/04 established ordered server candles and leases. RESUME-02 tested credential-scoped intent on reload. RESUME-03 retried local verification. ACCOUNT-RESUME-01 established managed snapshots and a separate browser barrier. RESUME-05 repaired drawing/alert handling after a rejection. The phone screenshots show simultaneous chart and read failures but do not identify the request. Prior mocks rejected promptly, honored abort, or tested pure state with no frozen renderer. A promise that never rejects never enters those retry handlers. Market progress cannot certify account, drawings or journal progress.
 
-RESUME-06 coordinates foreground signals and timer gaps per document. A new observation invalidates account projections and the fast barrier. Each resource keeps its scope, cancellation, retry policy and authority. Reads race a deadline covering headers and body. Connected relay frames renew a 35 s watchdog against Babylon's 10 s heartbeats. Transient disconnect retries slow to one per minute. Repeated market replacement still pauses. Explicit server limits survive resume. A transient layout failure holds startup to avoid overwriting a saved workspace with defaults. No generic write retry, new login, additional provider polling loop, or change to execution eligibility.
+RESUME-06 coordinates foreground signals and timer gaps per document. A new observation invalidates account projections and the fast barrier. Each resource keeps its scope, cancellation, retry policy and authority. Reads race a deadline covering headers and body. Connected relay frames renew a 35 s watchdog against the server's 10 s heartbeats. Transient disconnect retries slow to one per minute. Repeated market replacement still pauses. Explicit server limits survive resume. A transient layout failure holds startup to avoid overwriting a saved workspace with defaults. No generic write retry, new login, additional provider polling loop, or change to execution eligibility.
 
 ## Evidence matrix
 
@@ -26,7 +26,7 @@ In a trusted local developer console inspect window.rrRecoveryTrace(). It return
 
 ## Consolidated physical check after owner deployment
 
-Use the installed iPhone PWA with an already authorized read-only view, no orders. Note SHA, selected market/account, zoom, timeframe, indicator and an existing shared drawing/alert. Leave desktop visible for one 10-minute phone lock. Switch Wi-Fi to cellular only where Babylon is normally accessible, then return without refreshing. Compare current and completed bars, account, journal, chart drawings and alert status independently with desktop. Record seconds until warnings disappear, data agrees, and readiness follows normal gates. Never submit an order. Then leave both clients suspended overnight, reopen phone first, check the same items and one existing notification if available. If iOS recreated the app, note whether intent survived or genuine passkey verification was requested. Record sanitized trace before any reload. Real memory eviction, background delivery, biometric prompts, lock-screen timing and radio transitions require physical evidence. Keep SYNC-01 open.
+Use the installed iPhone PWA with an already authorized read-only view, no orders. Note SHA, selected market/account, zoom, timeframe, indicator and an existing shared drawing/alert. Leave desktop visible for one 10-minute phone lock. Switch Wi-Fi to cellular only where the server is normally accessible, then return without refreshing. Compare current and completed bars, account, journal, chart drawings and alert status independently with desktop. Record seconds until warnings disappear, data agrees, and readiness follows normal gates. Never submit an order. Then leave both clients suspended overnight, reopen phone first, check the same items and one existing notification if available. If iOS recreated the app, note whether intent survived or genuine passkey verification was requested. Record sanitized trace before any reload. Real memory eviction, background delivery, biometric prompts, lock-screen timing and radio transitions require physical evidence. Keep SYNC-01 open.
 
 ## Browser and shell checkpoint
 

@@ -27,7 +27,7 @@ CI retains synthetic JSON results and, on failure, best-effort screenshot and
 trace for one day. Inspect exact commit, job and artifact through GitHub.
 Do not upload actual account data, browser authentication state or credentials:
 RR Metrics is a public repository. No local runner registration or deployment
-is required. Prefer hosted CI for browser tests without a Babylon dependency.
+is required. Prefer hosted CI for browser tests without a server dependency.
 Add targeted tests with reproducible bug fixes; do not substitute a fixture
 assertion for full integration evidence. Shared environment and runner
-instructions live in Babylon Development.
+instructions live in the shared development guide.

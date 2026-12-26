@@ -1,5 +1,5 @@
 // Browser-side Practice execution. Production controls use the guarded
-// personal-device entry adapter; no Babylon order endpoint.
+// personal-device entry adapter; no server order endpoint.
 const {post,secureOrigin}=require('./liveDiagnostics');
 const {skipPracticeConfirmation}=require('./practiceConfirmationPreferences');
 const {distanceTicks,trailLevelTicks,trailingFacts,isTrailingMutation,isTrailingRow,standaloneTrailReviewKey,trailDistanceReport,MAX_TRAIL_TICKS}=require('./practiceTrailingStop');

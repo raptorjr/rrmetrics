@@ -41,7 +41,7 @@ In the last test both stops were gone and exactly 6 contracts had closed by RR's
 3. After any reduction, trim inner orders from the far end until rule 2 holds. The native order absorbs a reduction first, which gives the farthest-opposite-first behaviour already used in Virtual Trading.
 4. When the position is flat, cancel every inner order.
 5. RR changes only its own separate orders, recognised by their order tag, and the native pair. Unknown orders are shown, never touched.
-6. Trading runs only on the user's device. Babylon may store the layout and watch, never trade.
+6. Trading runs only on the user's device. The server may store the layout and watch, never trade.
 
 ## What each action does
 
@@ -91,7 +91,7 @@ Distance for "none": 20,000 ticks. TopstepX accepted it for both orders (ORDER-1
 ## Build order
 
 1. **Simple mode, Practice MGC.** Entry of any allowed size, one SL and one TP, drag, add, reduce, close. RR already has guarded controls for exactly one native stop and one native TP (`protectedCloseCandidate`); extend these. Test on Practice up to 20 contracts.
-2. **Position & Order Monitor** on Babylon with messages to the phone. Read-only. Must not open its own market data stream.
+2. **Position & Order Monitor** on the server with messages to the phone. Read-only. Must not open its own market data stream.
 3. **Split and merge.** Reuse the Virtual Trading allocation in `dynamicPositionBrackets.js`. Cover partial fills, interruption between steps and rejected changes with a fake provider first.
 4. **Restore** after reload and on another device.
 5. Other markets (built for Practice, 2026-12-24) and account types, each with its own approval.
@@ -150,7 +150,7 @@ Tested offline only: entry, none, set, split, merge, reduce and close in 15 prod
 
 Limit and stop entries, in every market, with the SL and TP they are to get. Code: `practiceWaitingEntries.js` (plans and chart), `practiceBracketTrading.js` (`placeWaiting`, `moveWaiting`, `cancelWaiting`, `exitLine`, `settle`).
 
-TopstepX cannot hold our SL and TP before the fill: in Position Bracket mode an order carries no bracket of its own. So RR keeps a **plan** per order, stored on Babylon with the ticket preferences (`waitingEntries`, at most 40), saved before the order is sent. Babylon only stores it. Orders carry the tag `rrp-en-…` and are never taken for an SL or TP.
+TopstepX cannot hold our SL and TP before the fill: in Position Bracket mode an order carries no bracket of its own. So RR keeps a **plan** per order, stored on the server with the ticket preferences (`waitingEntries`, at most 40), saved before the order is sent. The server only stores it. Orders carry the tag `rrp-en-…` and are never taken for an SL or TP.
 
 Owner decisions, a trial to be judged in use:
 

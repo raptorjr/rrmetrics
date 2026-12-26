@@ -14,7 +14,7 @@ async function request(action,key,body={},signal,fetcher=fetch){
  if(key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
  let response;
  try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}
- catch{throw Error('Could not reach Babylon for Live access');}
+ catch{throw Error('Could not reach the server for Live access');}
  if(!response.ok){
   if((action==='mirror'||action.startsWith('market-'))&&response.status===429){
    let data;try{data=await response.json();}catch{}
