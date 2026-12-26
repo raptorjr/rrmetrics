@@ -1,3 +1,9 @@
+## Shorter AI instructions (2026-12-26)
+
+- Documentation only; the app is unchanged and nothing needs deploying. The AI Development Guide now holds lasting rules only, and AI tools read the sections they need instead of all of it.
+- Older feature notes, dated December checkpoints and the finished ChatGPT CSV hand-over moved word for word to [AI-GUIDE-NOTES.md](AI-GUIDE-NOTES.md).
+- Corrected steps that still said to commit straight to `development`; all work goes through a branch and pull request.
+
 ## TradeRaptor brand preview themes (trial, 2026-12-25)
 
 - Settings → Appearance has two new built-in themes, **TradeRaptor Teal** and **TradeRaptor Amber**, so the owner can compare the two candidate brand colours in real use. Both use the same dark/light neutrals and the shared profit/loss colours; only the brand accent differs. Amber moves the warning colour to coral red so warnings stay distinct from the brand.
