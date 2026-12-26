@@ -119,7 +119,7 @@ function PositionMessages({monitor}){
    return <div key={s.id} className="space-y-1" data-position-messages={s.id}>
     {data.sources.length>1&&<p className="text-xs font-semibold text-text-secondary">{s.label||'TopstepX'}</p>}
     {none&&<p className="text-xs text-warning">Choose a device above first.</p>}
-    <Choice title="Order problems" text="An order still working after its position is closed, SL or TP covering more contracts than you hold, or Babylon losing sight of your account." {...props('orders')}/>
+    <Choice title="Order problems" text="An order still working after its position is closed, SL or TP covering more contracts than you hold, or the server losing sight of your account." {...props('orders')}/>
     <Choice title="SL or TP hit" text="What was filled, and how many contracts are left." {...props('exits')}/>
     <Choice title="Before the close" text="You still hold a position shortly before Topstep's closing time." {...props('beforeClose')}>
      {s.options.beforeClose&&<label className={'flex items-center gap-2 pl-8 pb-1 '+note}>Minutes before<select className="rounded border border-border bg-bg-input px-2 py-2 text-base text-text-primary" value={s.options.closeMinutes} disabled={busy} onChange={e=>option('closeMinutes',Number(e.target.value))}>{CLOSE_MINUTES.map(n=><option key={n} value={n}>{n}</option>)}</select></label>}

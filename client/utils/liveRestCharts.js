@@ -157,7 +157,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
  function readRepresentativeArchive(symbol){
   const market=markets.find(m=>m.displaySymbol===symbol);
   if(!market||market.contract.activeContract!==true)throw Error('Representative daily history requires the active delivery.');
-  // The preview endpoint reads only Babylon's archive, so an upstream
+  // The preview endpoint reads only the server's archive, so an upstream
   // History/retrieveBars backoff must not block it. Serialize local previews
   // separately (the server permits one preview per owner/connection).
   const task=localQueue.catch(()=>{}).then(async()=>{

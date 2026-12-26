@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {secureOrigin,reportText,parseFrames,post,openHub,runDiagnostics}=require('./liveDiagnostics');
 test('credential diagnostics require secure HTTPS or localhost context',()=>{
- assert.equal(secureOrigin({protocol:'http:',hostname:'rrmetrics.babylon.home'},false),false);
+ assert.equal(secureOrigin({protocol:'http:',hostname:'rrmetrics.example'},false),false);
  assert.equal(secureOrigin({protocol:'http:',hostname:'localhost'},true),true);
  assert.equal(secureOrigin({protocol:'https:',hostname:'rrmetrics.example'},true),true);
 });

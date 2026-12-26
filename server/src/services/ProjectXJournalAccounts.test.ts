@@ -71,7 +71,7 @@ test('adding, removing and returning accounts never touches other trades or make
   assert.deepEqual((await status()).accounts.map((a:any)=>[a.id,a.selected,a.trades,a.active]),[[8,true,1,true],[9,false,0,true],[7,false,2,false]]);
   // Ticked again: the trade made in between is found, without duplicates.
   trade(7,'CON.F.US.MGC.G27',20*DAY);await save([7,'evaluation'],[8,'evaluation']);assert.equal((await sync()).newTradesImported,1);assert.equal(rows().length,4);assert.equal(rows().find(r=>r.comments==='my note').ticker,'MGC');
-  // Babylon was off for ten days.
+  // The server was off for ten days.
   db.prepare("UPDATE broker_connections SET last_sync_time=?").run(new Date(now-10*DAY).toISOString());trade(8,'CON.F.US.MNQ.H27',8*DAY);assert.equal((await sync()).newTradesImported,1);assert.ok(!calls.some(c=>c.start.startsWith('2020')));
   // A corrected type reaches trades already there.
   await save([7,'xfa'],[8,'evaluation']);await sync();assert.ok(rows().filter(r=>r.account==='50KTC-V2-1').every(r=>r.is_eval===0));assert.equal(rows().length,5);

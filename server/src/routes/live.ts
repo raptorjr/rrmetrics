@@ -160,7 +160,7 @@ live.post('/api/live/selection',async c=>{
  return c.json({selection:{connectionId:id,accountId}});
 });
 
-// Share the existing journal token inside Babylon only. Explicitly refuse
+// Share the existing journal token inside the server only. Explicitly refuse
 // expiry/rejection rather than calling Auth/loginKey or Auth/validate.
 const mirrorActive=new Set<string>(),mirrorNext=new Map<string,{until:number;source:'local'|'provider';endpoint?:string;backoff?:boolean}>();
 const mirrorSchedule=new AccountMirrorSchedule();

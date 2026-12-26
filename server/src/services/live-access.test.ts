@@ -9,7 +9,7 @@ import { validLiveOrigin, verifyLiveAccess, readLiveAccessDigest,issueTrustedLiv
 test('Live token access requires same-origin HTTPS or explicit loopback', () => {
   assert.equal(validLiveOrigin('http://localhost:8459','localhost:8459','same-origin'), true);
   assert.equal(validLiveOrigin('https://rr.example','rr.example','same-origin'), true);
-  assert.equal(validLiveOrigin('http://rrmetrics.babylon.home','rrmetrics.babylon.home'), false);
+  assert.equal(validLiveOrigin('http://rrmetrics.example','rrmetrics.example'), false);
   assert.equal(validLiveOrigin('https://other.example','rr.example'), false);
   assert.equal(validLiveOrigin('https://rr.example','rr.example','cross-site'), false);
   assert.equal(validLiveOrigin(undefined,'localhost:8459'), false);

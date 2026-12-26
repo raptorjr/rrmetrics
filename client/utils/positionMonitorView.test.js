@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {watchLabel,toggleAccount}=require('./positionMonitorView');
-test('the status line says what Babylon is doing',()=>{
+test('the status line says what the server is doing',()=>{
  assert.match(watchLabel({enabled:false},0),/Choose a device/);assert.equal(watchLabel({enabled:false},1),'Off');
  assert.match(watchLabel({enabled:true,lastSeenAgoMs:null},1),/waiting/);
  assert.equal(watchLabel({enabled:true,watching:1,lastSeenAgoMs:12000},1),'On · 1 account · last checked 12 seconds ago');

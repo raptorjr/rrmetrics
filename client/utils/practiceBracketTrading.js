@@ -6,7 +6,7 @@
 // tag. TopstepX's own book is the only truth: every action starts from a fresh
 // read, sends once and then reads until the result is visible. An unclear
 // answer is never sent again.
-// Runs only on the user's own device, never on Babylon.
+// Runs only on the user's own device, never on the server.
 const {practiceQuantityCeiling}=require('./projectxPracticeExecution');
 const {kinds,sideLines,wantedLines,movedLines,ordersFor,innerChanges}=require('./practiceBracketSplit');
 const {ENTRY_TAG,seenFor,entryPlaced,beyondEntry}=require('./practiceWaitingEntries');

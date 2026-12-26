@@ -6,7 +6,7 @@ const order=(id:number,type:number,size:number,price:number,side='Sell',more:Par
 function world(options:MonitorOptions=ORDERS,watched:number[]|null=null,closeAt:number|null=null){
  let now=1_000_000,state:MonitorState=emptyState(now);
  const w={position:null as null|{side:string;size:number},orders:[] as Order[],trades:[] as Trade[],reading:true,planned:[] as Planned[],options,sent:[] as string[],checks:0,
-  // Babylon reads every 5 s when asked, otherwise once a minute.
+  // The server reads every 5 s when asked, otherwise once a minute.
   step(seconds:number){for(let i=0;i<seconds;i++){now+=1000;w.look();}return w.sent.splice(0);},
   readAt:0,want:false,
   look(){
@@ -62,7 +62,7 @@ test('before the close: one message inside the chosen time, only with a position
 test('lost view is reported only with something to look after, and so is its return',()=>{
  const idle=world();idle.step(61);idle.reading=false;assert.deepEqual(idle.step(BLIND_MS/500),[]);
  const w=world();w.position={side:'Long',size:2};w.step(61);w.reading=false;
- const [m,...none]=w.step(BLIND_MS/1000+5);assert.match(m,/^Cannot see your account · PRACTICE \| Babylon has not reached this account for 3 minutes\. Last seen: MGC long 2\. Check TopstepX\.$/);assert.equal(none.length,0);
+ const [m,...none]=w.step(BLIND_MS/1000+5);assert.match(m,/^Cannot see your account · PRACTICE \| The server has not reached this account for 3 minutes\. Last seen: MGC long 2\. Check TopstepX\.$/);assert.equal(none.length,0);
  assert.deepEqual(w.step(900),[]);w.reading=true;assert.deepEqual(w.step(3),['Account visible again · PRACTICE | Open now: MGC long 2.']);
 });
 test('an account that is not chosen is never reported, and a restart keeps what was known',()=>{

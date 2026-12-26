@@ -99,7 +99,7 @@ test('own levels: a result that cannot be calculated is said, not guessed',async
  f.w.position={contractId:C,side:'Long',size:2,averagePrice:6900};f.w.price=6000;await f.run(170);assert.deepEqual(f.messages(),[]);await f.run(30);
  assert.deepEqual(f.messages().map(m=>m.title),['Cannot check your levels · 50K Combine']);assert.match(f.messages()[0].body,/No recent price for ES\./);await f.run(300);assert.equal(f.messages().length,1);f.db.close();
 });
-test('Babylon watches only while a message or an amount is chosen, and forgets the old view in between',async()=>{
+test('The server watches only while a message or an amount is chosen, and forgets the old view in between',async()=>{
  const f=await fixture(),save={sourceId:'one',accounts:[7],options:ORDERS,levels:[] as unknown[]};await f.register();
  assert.equal((await f.post('save',save)).data.sources[0].enabled,true);f.w.position={contractId:C,side:'Long',size:2,averagePrice:6900};await f.run(3);f.w.released=0;
  const off=(await f.post('save',{...save,options:DEFAULT_OPTIONS})).data.sources[0];assert.equal(off.enabled,false);assert.deepEqual(off.accounts,[7]);

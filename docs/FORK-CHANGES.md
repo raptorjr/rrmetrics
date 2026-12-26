@@ -1,3 +1,9 @@
+## Neutral server wording and alert focus (2026-12-27)
+
+- Messages, settings, code, tests and documentation say "the server" instead of the private name of the owner's own server. Test addresses use `.example`. The self-hosted workflows are now `server-tests.yml` and `server-benchmark.yml`, started by `server-test/<topic>` and `server-bench/<topic>` branches. They run on the repository's only self-hosted runner without needing its private label.
+- The Alerts popup no longer opens with the gear highlighted. It starts on the alert it was opened for, otherwise the first alert, or on Add alert when there are none. The whole row is highlighted, not a button in it, so Enter cannot disarm or delete an alert.
+- No stored-data or schema change.
+
 ## Shorter AI instructions (2026-12-26)
 
 - Documentation only; the app is unchanged and nothing needs deploying. The AI Development Guide now holds lasting rules only, and AI tools read the sections they need instead of all of it.
@@ -100,13 +106,13 @@
 - **Unchanged security policy**: while passkey device access is enabled, the device gate still replaces Cache-Control with `no-store` on every response (deliberate). Then the browser keeps nothing between loads and only the compression applies (~4.9 MB -> ~0.8-1.1 MB per load). Allowing the versioned bundle to be cached is an owner decision.
 - `npm test` now also runs `server/src/middleware/*.test.ts` (previously never run, including `local-timing.test.ts` and PERF-04's `compress-json.test.ts`).
 - `scripts/device-auth-preview.cjs` routes match versioned bundle URLs (`appBundle.js*`).
-- Communication benchmark: app first load and reload (browser rules: no-store = download again; otherwise Cache-Control / ETag); the Babylon workflow builds both checkouts. Sandbox, stand-in 4.8 MB bundle: 4899 -> 1082 KB per load (gzip; brotli once warm is smaller).
+- Communication benchmark: app first load and reload (browser rules: no-store = download again; otherwise Cache-Control / ETag); the server workflow builds both checkouts. Sandbox, stand-in 4.8 MB bundle: 4899 -> 1082 KB per load (gzip; brotli once warm is smaller).
 - Benchmark noise floors: readiness rows ±1 s (where the scheduled 10 s read falls), KB rows 10 KB.
 
 ## PERF-05: market events over WebSocket
 
 - The Live chart market stream now prefers a WebSocket (`/api/live/market-events-ws`), the same design the account stream has used since COMM-04: the upgrade passes the existing same-origin and Live authorization gate (`relay-probe-authorize`), the browser sends one subscription message (the same body as the SSE request), and the server replays it in-process as the normal `/api/live/market-events` SSE request through every Hono gate, forwarding each frame as one WebSocket message. Separate capacity (16 sockets), 4 KB subscription limit, 8 MB frame limit for the 24 h continuity baseline.
-- Why: on the real Babylon path SSE showed burst stalls (COMM-03b: p95 273 ms vs 97 ms for WebSocket, 8 of 32 burst-second frames delayed > 200 ms on SSE, none on WebSocket). The account stream already moved; market data did not.
+- Why: on the real server path SSE showed burst stalls (COMM-03b: p95 273 ms vs 97 ms for WebSocket, 8 of 32 burst-second frames delayed > 200 ms on SSE, none on WebSocket). The account stream already moved; market data did not.
 - Fallback: if the socket fails before its first frame the browser uses SSE, and keeps SSE for 5 minutes before trying the socket again. After a frame was published a failure is reported to the caller (which restarts), never spliced onto a second stream. Explicit denials (4xx) are reported, not retried on SSE.
 - Fix found by the benchmark: the diagnostics relay-probe socket rejected every WebSocket upgrade except the account relay's path with 403; it now also leaves the market relay path alone.
 - In-process market relay requests are added to the existing identity-tracked relay origin exception (`matchesInternalUserRelayOrigin`), scoped to the exact path.
@@ -155,7 +161,7 @@
 
 - New `scripts/perf/communication-benchmark.cjs` runs the real server of one or more checkouts against a loopback fake TopstepX (`scripts/perf/fake-topstepx.cjs`) and reports provider calls/min (tab open and closed, split account mirror vs charts/archive), fast-baseline wait, market tick latency, three-chart load time and client traffic. The fake implements no order routes; any order call fails the run.
 - The server is started unchanged with a benchmark-only preload (`scripts/perf/redirect-provider.cjs`) that redirects `api.topstepx.com`/`rtc.topstepx.com` to the fake and refuses all other non-loopback traffic. No application code or configuration changed.
-- `.github/workflows/babylon-benchmark.yml` runs it on the Babylon runner for any push to `babylon-bench/<topic>` and compares with the merge base on `development`; `npm run bench:communication` runs it locally. Details and the development baseline: `docs/COMMUNICATION-BENCHMARK.md`.
+- `.github/workflows/server-benchmark.yml` runs it on the server runner for any push to `server-bench/<topic>` and compares with the merge base on `development`; `npm run bench:communication` runs it locally. Details and the development baseline: `docs/COMMUNICATION-BENCHMARK.md`.
 
 ## ORDER-06: a resting bracket parent that fills (`nativeFillEntry`)
 
@@ -473,7 +479,7 @@ The Connections preview remains a separate read-only workflow. Hourly and minute
 
 ## TopstepX account-only mirror
 
-- Default Live workspace now reads actual visible active Topstep accounts, balances, positions and working orders using the journal's existing token inside Babylon. No new login, market feed, order operations or journal writes. Independent account selection and bounded snapshots; expired/rejected sessions stop. Experimental chart/Demo workspace retained separately. Actual coexistence pending user verification.
+- Default Live workspace now reads actual visible active Topstep accounts, balances, positions and working orders using the journal's existing token inside the server. No new login, market feed, order operations or journal writes. Independent account selection and bounded snapshots; expired/rejected sessions stop. Experimental chart/Demo workspace retained separately. Actual coexistence pending user verification.
 
 ## Combined Live Demo workspace acceptance milestone
 
@@ -538,7 +544,7 @@ The Connections preview remains a separate read-only workflow. Hourly and minute
 
 ## Replay actions during short source gaps
 
-- A Babylon action trace showed a three-contract GC long, a valid Limit Sell 1 at 4149.8, and rejection solely because GC's last 10-second source candle completed 10 seconds before the merged NQ/GC clock. While playing, a price-sensitive manual action may now align under the existing execution lock to the next verified tradeable source completion, only when both the current mark's age and forward adjustment are within one source interval (maximum 300 seconds). Process intervening execution/risk normally, then verify the exact position and working-order identity, chart synchronization and current eligibility before applying the unchanged requested action. Revalidate price and risk at the new mark; do not convert a reduction to entry if its position closed. Fresh marks use the original path; paused stale marks, genuine gaps, terminal markets, risk pauses and navigation conflicts remain blocked. The action may advance the replay clock slightly ahead of normal pacing; it is not retroactive. Diagnostics record actionAlignment and actual outcomes. Browser verification pending.
+- A server action trace showed a three-contract GC long, a valid Limit Sell 1 at 4149.8, and rejection solely because GC's last 10-second source candle completed 10 seconds before the merged NQ/GC clock. While playing, a price-sensitive manual action may now align under the existing execution lock to the next verified tradeable source completion, only when both the current mark's age and forward adjustment are within one source interval (maximum 300 seconds). Process intervening execution/risk normally, then verify the exact position and working-order identity, chart synchronization and current eligibility before applying the unchanged requested action. Revalidate price and risk at the new mark; do not convert a reduction to entry if its position closed. Fresh marks use the original path; paused stale marks, genuine gaps, terminal markets, risk pauses and navigation conflicts remain blocked. The action may advance the replay clock slightly ahead of normal pacing; it is not retroactive. Diagnostics record actionAlignment and actual outcomes. Browser verification pending.
 
 ## Rolling replay chart-action diagnostics
 
@@ -556,19 +562,19 @@ The Connections preview remains a separate read-only workflow. Hourly and minute
 
 ## Verified paged V1 execution upgrade
 
-- Opening an active V1 session attempts a server-owned, owner/revision-scoped conversion only when the original paged historical source and absolute cursor can be verified, fills reconcile with the same source, risk/strategy evidence remains valid, and the saved layout and Practice eligibility are compatible. V3 adds exact market/instrument/reveal attribution to completed trades and preserves all original trade values, IDs, fills and evidence; position and working-order state is preserved with explicit queue intent. Changes are atomic with the checkpoint revision. No schema change. Legacy content-hash/aggregated, ambiguous/incompatible, read-only and unverified periods remain untouched on their original engine, with a compatibility explanation. Babylon migration acceptance pending.
+- Opening an active V1 session attempts a server-owned, owner/revision-scoped conversion only when the original paged historical source and absolute cursor can be verified, fills reconcile with the same source, risk/strategy evidence remains valid, and the saved layout and Practice eligibility are compatible. V3 adds exact market/instrument/reveal attribution to completed trades and preserves all original trade values, IDs, fills and evidence; position and working-order state is preserved with explicit queue intent. Changes are atomic with the checkpoint revision. No schema change. Legacy content-hash/aggregated, ambiguous/incompatible, read-only and unverified periods remain untouched on their original engine, with a compatibility explanation. Server migration acceptance pending.
 
 ## Shared execution for new single-market sessions
 
-- The V3 queue-aware persistent engine now accepts one to six sources. New unambiguous single-source backtests, single-root Practice and MNQ-only development Practice use the same execution, batching, chart, risk and persistence path as multi-market sessions. A sealed V1 Practice period may begin a new V3 month only if its old instrument matches the single frozen required root (MNQ for development); prior history is not modified. Existing V1 checkpoints, ambiguous-source single-market selections and older unfrozen/multi-root V1 Practice continuations retain compatibility routing pending a verified migration/selection path. Single-book sessions retain covered read-only context charts; MNQ development accounts remain restricted. No database schema change or automatic conversion of existing trades. Babylon verification pending.
+- The V3 queue-aware persistent engine now accepts one to six sources. New unambiguous single-source backtests, single-root Practice and MNQ-only development Practice use the same execution, batching, chart, risk and persistence path as multi-market sessions. A sealed V1 Practice period may begin a new V3 month only if its old instrument matches the single frozen required root (MNQ for development); prior history is not modified. Existing V1 checkpoints, ambiguous-source single-market selections and older unfrozen/multi-root V1 Practice continuations retain compatibility routing pending a verified migration/selection path. Single-book sessions retain covered read-only context charts; MNQ development accounts remain restricted. No database schema change or automatic conversion of existing trades. Server verification pending.
 
 ## Batched multi-market playback
 
-- Babylon baseline at 1200x (two 10-second sources, flat) observed 359x: 1,191 frames, 1,191 chart readiness blocks and 97.9% of recorded loop-plus-wait time in scheduler waits. Normal playback now checks chart readiness at the published clock, executes up to 20 chronological frames or an 8 ms work budget under one mutation lock, and publishes only the final valid cut. Risk, settlement and concentration evidence are handled per frame; pause, failure and completion stop advancement. Reuse the verified frame for budget and execution rather than reading it twice. Existing scheduler cadence, playback gap charging, save guards and manual navigation remain. Babylon rebenchmark pending.
+- Server baseline at 1200x (two 10-second sources, flat) observed 359x: 1,191 frames, 1,191 chart readiness blocks and 97.9% of recorded loop-plus-wait time in scheduler waits. Normal playback now checks chart readiness at the published clock, executes up to 20 chronological frames or an 8 ms work budget under one mutation lock, and publishes only the final valid cut. Risk, settlement and concentration evidence are handled per frame; pause, failure and completion stop advancement. Reuse the verified frame for budget and execution rather than reading it twice. Existing scheduler cadence, playback gap charging, save guards and manual navigation remain. Server rebenchmark pending.
 
 ## Opt-in replay performance baseline
 
-- Persistent multi-market workspace exposes a temporary browser-console capture (`rrReplayPerformance.start()`, `rrReplayPerformance.report()`, `rrReplayPerformance.stop()`). Reports active playback throughput, scheduler waits, chart readiness blocks, chart-history/overlay updates, historical page fetch/cache activity, duplicate frame lookup, terminal lookup, risk/execution, publishing and saves. No account IDs, prices, trade records, telemetry or persistence; no playback pacing or execution changes. Timings are elapsed, nested/overlapping stages, not exclusive CPU percentages. Baseline Babylon measurement pending.
+- Persistent multi-market workspace exposes a temporary browser-console capture (`rrReplayPerformance.start()`, `rrReplayPerformance.report()`, `rrReplayPerformance.stop()`). Reports active playback throughput, scheduler waits, chart readiness blocks, chart-history/overlay updates, historical page fetch/cache activity, duplicate frame lookup, terminal lookup, risk/execution, publishing and saves. No account IDs, prices, trade records, telemetry or persistence; no playback pacing or execution changes. Timings are elapsed, nested/overlapping stages, not exclusive CPU percentages. Baseline server measurement pending.
 
 ## Adaptive replay speed estimate
 
@@ -804,24 +810,24 @@ New normal practice accounts automatically include all supported imported market
 ## Replay speed duration hint
 
 - Show a live estimate of real time for one active market hour beneath the playback speed slider. The estimate is theoretical (3600 seconds divided by the speed multiplier), not a measured rendering benchmark.
-- Babylon acceptance confirmed the preceding per-cell viewport restoration fix. The previously reported intermittent symbol substitution remains unconfirmed; daily statistics and objectives are next.
+- Server acceptance confirmed the preceding per-cell viewport restoration fix. The previously reported intermittent symbol substitution remains unconfirmed; daily statistics and objectives are next.
 
 ## Replay viewport restoration follow-up
 
 - Reapply saved independent replay viewports after the grid arrangement, active toolbar, theme and deferred cell resizing settle. Resize each visible chart before restoring; match its saved cell index, symbol and interval, not just the symbol.
-- Babylon chart-usability acceptance passed nine of eleven checks. Viewport restoration requires further browser testing; intermittent symbol substitution on resume is reported but not reproducible yet and is not claimed fixed.
+- Server chart-usability acceptance passed nine of eleven checks. Viewport restoration requires further browser testing; intermittent symbol substitution on resume is reported but not reproducible yet and is not claimed fixed.
 
 ## Replay chart usability
 
 - Secondary charts display a per-cell historical-data loading overlay. Autosave defers while a context series is loading; explicit Save & exit waits for the pending request before capturing the complete layout. Source failures are still reported and provenance validation is unchanged.
 - Replace discrete replay speeds with a logarithmic 1×–1200× slider; exact integer time-based speeds are checkpointed, and older candle-based checkpoints retain the existing conversion.
 - Chart theme follows the application's theme by default. Explicit native chart toggles or the chart settings selector persist an override in the current browser; Follow application clears it. Apply after saved-layout restoration and to newly added/unparked charts. No TradeCanvas dependency upgrade.
-- Babylon confirmed the preceding account hierarchy refinement. Next batches: current trading-day statistics and optional objectives, then automatic capital-loss liquidation.
+- The server confirmed the preceding account hierarchy refinement. Next batches: current trading-day statistics and optional objectives, then automatic capital-loss liquidation.
 
 ## Virtual account hierarchy refinement
 
 - Indent the resume/review control together with the session name, rather than indenting only the label; retain aligned statistics columns.
-- Rename the Backtesting view selector to Virtual accounts. Babylon acceptance of the preceding account-management batch passed eight of nine checks; the remaining visual hierarchy check is addressed here and awaits verification.
+- Rename the Backtesting view selector to Virtual accounts. Server acceptance of the preceding account-management batch passed eight of nine checks; the remaining visual hierarchy check is addressed here and awaits verification.
 
 ## Virtual account management follow-up
 
@@ -834,7 +840,7 @@ New normal practice accounts automatically include all supported imported market
 - Replay sessions are grouped by virtual account in expandable rows with account totals; session filters preserve full account totals. Create the next session directly from its account; default names use Session N and can be edited.
 - Replay date/time options respect start/end boundaries including hours, minutes and AM/PM.
 - Shared app-themed confirmation dialogs replace browser confirmations; Historical Futures deletion displays its existing impact details in a modal. Native browser file selection and beforeunload remain.
-- Babylon acceptance on the preceding account/import milestone passed all 24 user checklist items. Next separate batches: context-chart loading and autosave feedback, playback speed slider, daily statistics and objectives, then equity-based forced liquidation.
+- Server acceptance on the preceding account/import milestone passed all 24 user checklist items. Next separate batches: context-chart loading and autosave feedback, playback speed slider, daily statistics and objectives, then equity-based forced liquidation.
 
 ## Replay continuation and historical import polish
 
@@ -1103,7 +1109,7 @@ cd rrmetrics
 - Added monthly P&L, Win rate, and Trades metric modes, with color intensity to compare months and years.
 - Added year totals and clickable month cells that open the selected month in Daily view.
 - Monthly and yearly statistics use the calendar's existing trade-date grouping. Win rate excludes breakeven trades and is calculated from decisive trades.
-- The Yearly view's GitHub Actions CI run passed; interactive verification in the Babylon self-hosted installation is still pending.
+- The Yearly view's GitHub Actions CI run passed; interactive verification in the server self-hosted installation is still pending.
 
 ### Consistent metric tiles and explanations
 
@@ -1183,7 +1189,7 @@ Update this changelog whenever a user-visible feature, importer/reconciliation b
 
 ### Simplified Virtual Trading page and temporary development testing
 
-One page header, two creation actions and one combined list replace nested mode tabs. Manual journal implementation and records remain intact but hidden. Standalone backtests are flat rows; practice accounts expand into months. Insufficient data opens a themed information dialog. Explicit development test accounts use three MNQ months, allowing up to three days of missing boundary coverage for testing only, and repeat the fixed pool without replacement while retaining twelve virtual months per year. Normal accounts still require twelve full covered months. Actual imported coverage and browser behavior need verification on Babylon. Remove the development option before public release.
+One page header, two creation actions and one combined list replace nested mode tabs. Manual journal implementation and records remain intact but hidden. Standalone backtests are flat rows; practice accounts expand into months. Insufficient data opens a themed information dialog. Explicit development test accounts use three MNQ months, allowing up to three days of missing boundary coverage for testing only, and repeat the fixed pool without replacement while retaining twelve virtual months per year. Normal accounts still require twelve full covered months. Actual imported coverage and browser behavior need verification on the server. Remove the development option before public release.
 
 
 ### Date/time picker layering
@@ -1357,7 +1363,7 @@ Live Trade history now reads selected-account canonical database history with To
 
 Live Trade history Month and Account display centered, chart-inspired date markers at each change of exit trading date (18:00 New York rollover). Each page starts with its date marker; Today, Virtual history, trade counts, fills and pagination remain unchanged. Visual acceptance pending.
 
-Live statistics now owns the shared Today/Month/Account selection for trade history, removing the duplicate selector. The history header identifies the requested period and shows counts only for that period. During local fetches retain the previous same-account table with a labeled loading state and disabled interaction, replacing it when the new response arrives; errors are labeled and no old account data is shown. Reset pagination on period change; preserve disclosure state. Virtual statistics remain locally controlled. Different result sizes may still naturally resize the open panel; Babylon visual acceptance pending.
+Live statistics now owns the shared Today/Month/Account selection for trade history, removing the duplicate selector. The history header identifies the requested period and shows counts only for that period. During local fetches retain the previous same-account table with a labeled loading state and disabled interaction, replacing it when the new response arrives; errors are labeled and no old account data is shown. Reset pagination on period change; preserve disclosure state. Virtual statistics remain locally controlled. Different result sizes may still naturally resize the open panel; server visual acceptance pending.
 
 Live chart loading timings: Connections > Diagnostics > Copy chart loading timings captures bounded relative-time trace (layout fetch, serialized REST queue/cooldown, HTTP duration/attempts, provider request+JSON duration, approximate server normalization, cache source, bar counts, client merge/native history load, saved-symbol preload, layout/indicator/viewport restore, grid-ready). No credentials/account IDs, response bodies, candle values, persistent logging, extra provider calls, or change to pacing. Grid ready is layout readiness, not a guarantee all native candles have painted. Actual startup timing measurement and visual acceptance pending.
 
@@ -1399,7 +1405,7 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 
 - Reconstruct larger intraday chart candles from complete archived minute/hourly input with native/provider precedence, bounded source reads and no invented missing slots.
 
-- Persist selected-delivery minute collection on Babylon independent of browser lifetime, reusing stored journal token and shared history admission. Add advanced pause/resume and local status; no catalogue scraping or additional logins.
+- Persist selected-delivery minute collection on the server independent of browser lifetime, reusing stored journal token and shared history admission. Add advanced pause/resume and local status; no catalogue scraping or additional logins.
 
 - Follow provider-designated active deliveries of previously selected market roots using bounded metadata-only refreshes, preserving old data and collecting a seven-day overlap. No enrollment or candle downloads for unselected roots; chart adjustments remain evidence-gated.
 
@@ -1451,7 +1457,7 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 
 - Integration candidate pins the built TradeCanvas preview `392fc7b` in package.json and all seven corresponding lockfile URLs. Preview build and publication succeeded; its merge commit tree is identical to the source commit. The host now requires the installed library's preference hook, checked in the package regression tests. Client rollover/HTTP-helper tests passed in an isolated harness; full CI and browser/profile acceptance remain pending. The previous library test run had a folded-pane price-axis assertion failure outside the symbol selector. Do not treat this candidate as a verified release before checking the current CI.
 
-- User confirmed rollover-aware database favourites work on Babylon. TradeCanvas candidate `47144a5` adds a visual divider at the first ordinary symbol, only when favourites and ordinary results are both visible; it does not add a selectable listbox row. ATR keeps its latest plotted value first and adds a parenthesized historical reading while the crosshair is over older bars, even when indicator value labels on the axis are disabled. Confirmed drawing selection-toolbar and settings-dialog appearance edits remember changed fields for future drawings of that tool, using existing shared per-tool defaults and browser storage; existing unrelated drawings and text/geometry are not changed. Cross-device drawing defaults are not yet database-backed. Library preview/CI and RR package pin still need verification before deployment. Shared instructions revision `4d2c2fb`.
+- User confirmed rollover-aware database favourites work on the server. TradeCanvas candidate `47144a5` adds a visual divider at the first ordinary symbol, only when favourites and ordinary results are both visible; it does not add a selectable listbox row. ATR keeps its latest plotted value first and adds a parenthesized historical reading while the crosshair is over older bars, even when indicator value labels on the axis are disabled. Confirmed drawing selection-toolbar and settings-dialog appearance edits remember changed fields for future drawings of that tool, using existing shared per-tool defaults and browser storage; existing unrelated drawings and text/geometry are not changed. Cross-device drawing defaults are not yet database-backed. Library preview/CI and RR package pin still need verification before deployment. Shared instructions revision `4d2c2fb`.
 
 - Integration candidate pins TradeCanvas `47144a5` in manifest and lockfile. Preview compilation and publication succeeded; merge tree matches the source tree. Full library and RR Metrics CI still require checking before deployment.
 
@@ -1465,7 +1471,7 @@ Live candle scheduling replaces fixed successful-request cooldown with server pr
 
 - Fix User Hub order normalization using the user-observed single-argument `data` envelope. Preserve bare events and strict validation, ignore envelope metadata, diagnose nested field failures, reject ambiguous representations. Existing direct order projection can now receive actual order events without waiting for REST. No provider writes, polling frequency changes or unverified position/trade payload assumptions. Actual latency acceptance pending.
 
-- Live viewport persistence: fixed server sanitizer dropping hostReplayView on both save and read. Explicitly validate visual viewport fields, preserve per-pane zoom, offset and manual Y range. Save a latest-bar or historical timestamp anchor for time-aligned live charts so changing history prefix does not invalidate absolute offsets; wait for a missing historical anchor within existing bounded history loading, and let direct pane interaction cancel that pending restoration. No execution data persisted and Virtual viewport handling unchanged. User confirmed actual TSX order updates now instantaneous after data-envelope fix. Database and client anchor regression tests added; CI and Babylon reconnect acceptance pending. Previously stripped views cannot be recovered.
+- Live viewport persistence: fixed server sanitizer dropping hostReplayView on both save and read. Explicitly validate visual viewport fields, preserve per-pane zoom, offset and manual Y range. Save a latest-bar or historical timestamp anchor for time-aligned live charts so changing history prefix does not invalidate absolute offsets; wait for a missing historical anchor within existing bounded history loading, and let direct pane interaction cancel that pending restoration. No execution data persisted and Virtual viewport handling unchanged. User confirmed actual TSX order updates now instantaneous after data-envelope fix. Database and client anchor regression tests added; CI and server reconnect acceptance pending. Previously stripped views cannot be recovered.
 
 - Horizontal Ray and Horizontal Line: separate plot price visibility (legacy showPrice) from axis visibility (showPriceOnAxis), preserving old enabled/disabled defaults and saved templates. Axis visibility now applies while selected too. The shared drawing coordinates dialog and native Live Go to Date dialog read current RR date/time preferences on open, using explicit numeric date formats and 12/24h clocks with canonical wall-clock conversion in the chart timezone. Auto date retains the browser's native locale date input. Explicitly formatted coordinates are editable text fields rather than OS-controlled native date/time fields; Go to retains its inline calendar. Shared Live/Virtual grid supplies the same host preferences. Published TradeCanvas preview `f7d06ac` (matching source/merge tree); regression coverage in fork and installed API test in RR. Prior viewport CI passed (821 passed, 1 skipped); new integration CI and actual visual acceptance pending. No execution changes.
 
@@ -1661,7 +1667,7 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Practice native price-only confirmation rechecks filled parents before a fresh matching complete book; successful first verification compares two independent complete working books without duplicating their exact child evidence via another query. Unknown or terminal results retain exact read-only recovery and the durable submission lock.
 
 
-- Share observed non-history ProjectX API traffic counts and provider cooldown across Babylon account monitoring, journal imports, chart metadata and authorized direct Practice device reports. Automatic imports/archive collection defer during active trading; mirror retains higher priority. Diagnostic copy includes source/route counts. Best-effort reporting is not a global provider quota guarantee; history keeps its independent budget.
+- Share observed non-history ProjectX API traffic counts and provider cooldown across server account monitoring, journal imports, chart metadata and authorized direct Practice device reports. Automatic imports/archive collection defer during active trading; mirror retains higher priority. Diagnostic copy includes source/route counts. Best-effort reporting is not a global provider quota guarantee; history keeps its independent budget.
 
 
 - Native fixed OCO price-only moves may reuse an exact recent direct book corroborated by a healthy unchanged User Hub, with fresh parent verification and pre-send authorization. An exact raw post-send event plus a complete matching REST book can replace a redundant second REST book; missing or inconsistent evidence uses the conservative existing REST path. No stream-only reconciliation or additional execution permissions.
@@ -1712,7 +1718,7 @@ Native trailing child amendments use explicit shared-parent position/target proo
 - Owner repeatedly sees journal-history refresh failed and missing MGC minutes after resume, even once the warning clears. Local-only statistics/history/chart-execution endpoints incorrectly require the provider mirror account observation to be under 120 seconds old, while the phone starts those reads concurrently with account refresh. Remove that age dependency only for those three read-only local endpoints; require existing owner/connection/device checks, previously observed monitored account, and current configured monitoring scope. Retain same-account execution markers while refreshing. Unknown scope after server restart still requires initial account discovery. No provider request, order authorization or live mutation change. Exact on-device HTTP error not captured; verify the actual symptom after deployment.
 - **RESUME-01 remains open**: server owns shared Market Hub but currently relays and discards batches; minute OHLCV is assembled in client liveStreamingCharts.js. Browser suspension or relay removal loses continuity unless provider history fills it. Archive collector handles enrolled deliveries in delayed completed-minute windows, not a live forming candle cache. A browser resume only restarts account mirror/local history reads; it does not explicitly repair chart continuity. See LIVE-RESUME-CONTINUITY.md. Do not count local warning correction as a candle-gap fix.
 
-- Live chart resume: bounded Babylon-owned observed minute cache and sequenced recovery; optional read-only background exact-market subscription in Connections. Missing or unverified coverage falls back to provider history; cached prices never authorize orders.
+- Live chart resume: bounded server-owned observed minute cache and sequenced recovery; optional read-only background exact-market subscription in Connections. Missing or unverified coverage falls back to provider history; cached prices never authorize orders.
 
 - Supersede manual background chart data selection with automatic exact chart-view demand. Existing revocable Live leases survive transport suspension for a bounded two-hour grace, combine across devices, and release on explicit stop, replacement, revocation or expiry. No separate user settings, background authentication or additional execution authority.
 
@@ -1724,7 +1730,7 @@ Native trailing child amendments use explicit shared-parent position/target proo
 
 - Live recent history: persist seven-day native chart prefixes and completed observed minute evidence separately in the existing history SQLite database. Repair bounded missing native windows after interruptions/restart under existing authorization, share the background history budget, and periodically seal coverage; never infer missing bars or restore a cached trade price as live.
 
-- Live account continuity first batch: Babylon retains authorized read-only account demand, schedules shared REST snapshots independently of clients, retains the already-connected User Hub and delivers warm scoped account/history data locally. Existing direct device authorization, independent fast preflight and provider limits remain binding.
+- Live account continuity first batch: the server retains authorized read-only account demand, schedules shared REST snapshots independently of clients, retains the already-connected User Hub and delivers warm scoped account/history data locally. Existing direct device authorization, independent fast preflight and provider limits remain binding.
 
 - Persist revocable read-only account monitoring demand for the existing passkey session and automatically rebuild the shared account source after server restart or User Hub interruption without provider login, respecting the original session expiry, scope and cooldowns.
 
@@ -1961,7 +1967,7 @@ Owner-approved additive account-only JSON column and idempotent migration. The i
 - Dynamic OCO on Position Brackets (2026-12-24): available in every market Topstep permits, still Practice only. Trading hours for all products, a "none" distance that fits each market's price, and split lines are also tidied in markets not on screen. Practice size limit: standard micros 150, Micro Silver 75.
 - Market names (2026-12-24): TopstepX's internal contract codes (EP, ENQ, CLE, EU6) are shown and saved as the common symbols (ES, NQ, CL, 6E), in the journal, live history, account details, notifications and chart history. Saved TopstepX trades are renamed once at start; only their symbol changes. A Topstep CSV file now also finds synced trades in these markets.
 - Start screen (2026-12-24): drawn at once, no longer after Google's font server and the stylesheet have answered. It stays until Live's charts are ready and shows the real steps: app, access, account, charts, layout. It leaves at once for an unlock, an error or a missing connection, and after 10 seconds in any case. Live no longer says "Unlock Live" while access is only being checked. `Copy chart loading timings` now includes the start times.
-- Position & Order Monitor (2026-12-24): Babylon can message the phone about leftover orders, too many exit orders and a lost view of the account; SL/TP hits, the coming close and a missing SL are optional. The user can add own levels for today's result or the balance of any account. Off by default, read-only. See [POSITION-ORDER-MONITOR.md](POSITION-ORDER-MONITOR.md).
+- Position & Order Monitor (2026-12-24): the server can message the phone about leftover orders, too many exit orders and a lost view of the account; SL/TP hits, the coming close and a missing SL are optional. The user can add own levels for today's result or the balance of any account. Off by default, read-only. See [POSITION-ORDER-MONITOR.md](POSITION-ORDER-MONITOR.md).
 - Phone menus and Alerts (2026-12-25). **Gear** (phone) opens Chart options: chart type, undo/redo, theme, trades on chart, order labels, order confirmations, TradeCanvas's own settings and Report a problem. Leaving a page saves it. The native toolbar no longer unfolds on a phone. **Plug**: connection, Accounts shown in Live (was Monitored accounts) and Lock browser; stream status only when something is wrong. **Bell**: one Alerts popup for price alerts and account amounts, with its own gear for devices and position messages; also in Settings → Alerts. It replaces Level Scanner, Price notifications and Notifications on phone and desktop. An armed price alert is watched without a switch, and shows when it last triggered; the trigger list is gone from the interface, its data is kept. New cross above/below alerts can no longer be made from the popup; existing ones keep working. Order problem messages are now a choice, see [POSITION-ORDER-MONITOR.md](POSITION-ORDER-MONITOR.md). Report a problem saves about the last 3 minutes with one tap and never depends on developer tools; Open demo and Technical details do. History collection moved to Settings → Providers → TopstepX. The Practice device check is removed.
 - TopstepX name (2026-12-25): the platform is called TopstepX everywhere in the interface, no longer ProjectX or Topstep; Topstep is the company and its rules. A connection still named `ProjectX — <username>` by RR is renamed once at start. Code, tables and API paths keep the name ProjectX.
 - Dynamic OCO on Position Brackets (2026-12-25): limit and stop entries, Practice only. SL and TP are dragged out of the waiting order and set when it fills. The plans are stored with the order ticket preferences (`waitingEntries`; no schema change). When a position closes RR cancels the orders that would add to it and leaves opposite ones. The monitor can say that an order filled while RR was closed. TradeCanvas `711833a` adds opt-in SL and TP buttons on a working order. See [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md).

@@ -73,7 +73,7 @@ Existing trades receive USD through an additive database migration. This preserv
 
 ## Verification status
 
-The Yearly view is present on the `development` branch and its GitHub Actions CI run passed. The view still needs interactive verification in the Babylon self-hosted installation before it should be treated as runtime-tested.
+The Yearly view is present on the `development` branch and its GitHub Actions CI run passed. The view still needs interactive verification in the server self-hosted installation before it should be treated as runtime-tested.
 
 
 ### Compact calendar display

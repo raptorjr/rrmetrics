@@ -1,6 +1,6 @@
 # TopstepX historical futures charts and ProjectX coverage
 
-Investigation snapshot 2026-12-07. RR Metrics source baseline `a6ce998`. Shared Babylon workflow revision `912f3bb`. This is a chart-data investigation. [Previous observations and the current exact-delivery diagnostics](LIVE-TRADING-ROADMAP.md) record the original comparisons and Thanksgiving fixture.
+Investigation snapshot 2026-12-07. RR Metrics source baseline `a6ce998`. Shared development workflow revision `912f3bb`. This is a chart-data investigation. [Previous observations and the current exact-delivery diagnostics](LIVE-TRADING-ROADMAP.md) record the original comparisons and Thanksgiving fixture.
 
 ## Conclusion
 
@@ -143,7 +143,7 @@ All ten requests completed without truncation or errors, three compatible exact 
 
 ## December 8 independent TopstepX MNQZ26 chart comparison
 
-Compared the exact bounded prototype JSON from the user's diagnostic with the live chart at RR Metrics development reference [`5c8bfbf`](https://github.com/raptorjr/rrmetrics/commit/5c8bfbf887abb562d4ac5a584a65a7fe08245ef1). Reviewed the [historical data architecture](HISTORICAL-MARKET-DATA-ARCHITECTURE.md) and Babylon shared revision [`912f3bb`](https://github.com/raptorjr/babylon-development/commit/912f3bbbb2e03461af46aa01ba577ca8115d6f70).
+Compared the exact bounded prototype JSON from the user's diagnostic with the live chart at RR Metrics development reference [`5c8bfbf`](https://github.com/raptorjr/rrmetrics/commit/5c8bfbf887abb562d4ac5a584a65a7fe08245ef1). Reviewed the [historical data architecture](HISTORICAL-MARKET-DATA-ARCHITECTURE.md) and shared development revision `912f3bb`.
 
 In the existing authenticated TopstepX session, the Micro Nasdaq result resolved to **MNQZ26**. Read date and time from the crosshair and OHLC and volume from the visible legend. The intraday footer showed **ETH**. Daily crosshair labels below are trading dates corresponding to the diagnostic's UTC-midnight date keys. For hourly checks the chart was explicitly set to **UTC** and the table shows the visible bar starts. Volume equality is limited to the chart's displayed K/M precision. Price deltas are TopstepX minus prototype at 0.25 points per tick. Delivery is the prototype's source assignment.
 
@@ -212,7 +212,7 @@ Restored the original MGCG27 three-pane layout (1h / 5m / 1m), active 1h pane, c
 
 ### December 8 MGC native intraday provider comparison
 
-The predeclared diagnostic on `ef9070c63c44e2fa31cdb20b763408a3ad2f9728` ran successfully on Babylon. Both November 24 windows (Z26 21:00–22:00 UTC, G27 23:00–00:00 UTC) returned full native 1m/5m/15m/30m/1h coverage. All eight complete aggregate-to-hour comparisons matched all OHLC and volume fields exactly. The last adjusted outgoing close was 3583.8 and first incoming open 3586.0. This establishes the provider-side prototype, not TopstepX equivalence. Independent chart comparison is pending; keep minute activation gated. Do not persist raw candle arrays, interpolate missing slots, or generalize beyond observed retention and verified maps. March MNQ fallback stays diagnostic-only.
+The predeclared diagnostic on `ef9070c63c44e2fa31cdb20b763408a3ad2f9728` ran successfully on the server. Both November 24 windows (Z26 21:00–22:00 UTC, G27 23:00–00:00 UTC) returned full native 1m/5m/15m/30m/1h coverage. All eight complete aggregate-to-hour comparisons matched all OHLC and volume fields exactly. The last adjusted outgoing close was 3583.8 and first incoming open 3586.0. This establishes the provider-side prototype, not TopstepX equivalence. Independent chart comparison is pending; keep minute activation gated. Do not persist raw candle arrays, interpolate missing slots, or generalize beyond observed retention and verified maps. March MNQ fallback stays diagnostic-only.
 
 ### December 8 independent TopstepX MGC November intraday rollover
 
@@ -235,7 +235,7 @@ All ten candles were available, and all 40 price fields match at the 0.1-point t
 
 The sampled boundary and offset are consistent at all five resolutions. The outgoing close is 3583.8 and incoming open 3586.0 throughout, preserving the +2.2 point roll gap. This supports a scoped MGC intraday activation for the verified Z26→G27 map and tested native resolutions, conditional on explicit coverage and capability wiring. A single cutover does not establish historical coverage beyond the sampled windows, other markets, automatic roll inference or future anchor validity. See [architecture decision](HISTORICAL-MARKET-DATA-ARCHITECTURE.md#independent-mgc-intraday-verdict-and-activation-scope).
 
-Restored the layout as observed at the start of this test: MGCG27 daily / 5m / 1m, 1m active, collapsed indicator legends, Berlin (UTC+1), and ETH. The 15-minute item was confirmed to be unfavorited. No provider login, order action, private endpoint inspection or production-code change. Shared Babylon instructions revision `912f3bb`.
+Restored the layout as observed at the start of this test: MGCG27 daily / 5m / 1m, 1m active, collapsed indicator legends, Berlin (UTC+1), and ETH. The 15-minute item was confirmed to be unfavorited. No provider login, order action, private endpoint inspection or production-code change. Shared development instructions revision `912f3bb`.
 
 ### Independent three-market daily holdout (December 8)
 

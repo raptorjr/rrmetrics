@@ -24,7 +24,7 @@ When client cadence changes (for example push instead of polling), update the si
 
 | Metric | Meaning |
 | --- | --- |
-| App first load / reload, warm server (KB) | `/trades` plus its bundle and stylesheet as a browser fetches them (Accept-Encoding, then a reload obeying Cache-Control: `no-store` downloads again, otherwise immutable/max-age is kept and the rest revalidates by ETag). Needs a built checkout (`npm run build`); the Babylon workflow builds both. The reload is measured at the end of the open phase, when maximum brotli is ready |
+| App first load / reload, warm server (KB) | `/trades` plus its bundle and stylesheet as a browser fetches them (Accept-Encoding, then a reload obeying Cache-Control: `no-store` downloads again, otherwise immutable/max-age is kept and the rest revalidates by ETag). Needs a built checkout (`npm run build`); the server workflow builds both. The reload is measured at the end of the open phase, when maximum brotli is ready |
 | Provider calls/min, tab open / closed | REST requests reaching the fake TopstepX (hub connections and subscriptions excluded) |
 | … account mirror | `Account/search`, `Position/searchOpen`, `Order/searchOpen`, `Order/v2/query`, `Trade/search` |
 | … charts/archive | `History/retrieveBars`, `Contract/available`, `Contract/searchById` (includes one-time archive backfill) |
@@ -50,7 +50,7 @@ git worktree add ../rr-base origin/development
 node scripts/perf/communication-benchmark.cjs --checkout before=../rr-base --checkout after=. --markdown report.md
 ```
 
-On Babylon: push the commit to a branch named `babylon-bench/<topic>`. `.github/workflows/babylon-benchmark.yml` compares it with its merge base on `development` and writes the table into the run summary; JSON results and server logs are uploaded as the `babylon-communication-benchmark` artifact. A branch identical to `development` produces a single `current` column. The workflow can also be dispatched manually with another `base`. Delete the branch afterwards. Like the Babylon test workflow it has no `pull_request` trigger and uses no secrets.
+On the server: push the commit to a branch named `server-bench/<topic>`. `.github/workflows/server-benchmark.yml` compares it with its merge base on `development` and writes the table into the run summary; JSON results and server logs are uploaded as the `server-communication-benchmark` artifact. A branch identical to `development` produces a single `current` column. The workflow can also be dispatched manually with another `base`. Delete the branch afterwards. Like the server test workflow it has no `pull_request` trigger and uses no secrets.
 
 `RR_BENCH_TRACE=1` prints every fake provider request (route and the first 200 characters of its body) to stderr for investigation.
 
@@ -67,4 +67,4 @@ On Babylon: push the commit to a branch named `babylon-bench/<topic>`. `.github/
 | Three charts loaded | 3331 ms, 3 local 429 retries |
 | Browser requests/min | 69.5 (mirror polls 65) |
 
-The account mirror keeps polling at the same rate after the tab closes (24 h resume grace). Charts/archive traffic in these short runs is mostly the one-time persistent archive backfill in 3-day windows and rollover contract lookups, not steady state. Numbers from the Babylon runner may differ slightly from this sandbox run; compare commits on the same machine.
+The account mirror keeps polling at the same rate after the tab closes (24 h resume grace). Charts/archive traffic in these short runs is mostly the one-time persistent archive backfill in 3-day windows and rollover contract lookups, not steady state. Numbers from the server runner may differ slightly from this sandbox run; compare commits on the same machine.

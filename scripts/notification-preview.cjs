@@ -38,6 +38,9 @@ async function run(){
     const linked=dialog.locator('[data-notification-id="linked"]');
     const price=manual.getByRole('button',{name:/Edit price MGC/});
     await price.waitFor();
+    // Opening starts on the first alert, never on the gear or a row's buttons.
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.notificationId),'manual');
+    if(diagnostics)await page.screenshot({path:path.join(diagnostics,name+'-first-alert.png')});
     await dialog.getByRole('button',{name:'+ Add alert',exact:true}).click();
     const marketSelect=dialog.getByRole('combobox',{name:'Market',exact:true});
     await marketSelect.locator('option').first().waitFor({state:'attached'});
@@ -87,6 +90,27 @@ async function run(){
      {action:'disarm',id:'manual'},{action:'arm',id:'manual'},
      {action:'remove',id:'manual'},
     ]);
+    // Lists that load after opening: focus waits, then goes to the first alert,
+    // the account alert, or Add alert, and never takes over from the user.
+    const reopen=async(mode)=>{
+     await dialog.getByRole('button',{name:'Close',exact:true}).click();
+     await page.evaluate(value=>window.showFixture(value),mode);
+     await dialog.waitFor();
+    };
+    const focused=()=>page.evaluate(()=>{const e=document.activeElement;return e.dataset.notificationId||('accountAlert' in e.dataset?'account':e.getAttribute('aria-label')||('chartNotifications' in e.dataset?'waiting':e.textContent));});
+    for(const [mode,expected] of [['empty','+ Add alert'],['account','account'],['highlight','linked']]){
+     await reopen(mode);
+     assert.equal(await focused(),'waiting');
+     await page.evaluate(()=>window.loadFixture());
+     await page.waitForFunction(()=>!('chartNotifications' in document.activeElement.dataset));
+     assert.equal(await focused(),expected);
+     if(diagnostics)await page.screenshot({path:path.join(diagnostics,name+'-'+mode+'.png')});
+    }
+    await reopen('empty');
+    await dialog.getByRole('button',{name:'Close',exact:true}).focus();
+    await page.evaluate(()=>window.loadFixture());
+    await dialog.getByText('No alerts yet.').waitFor();
+    assert.equal(await focused(),'Close');
     assert.deepEqual(errors,[]);
     if(diagnostics){
      await writeFile(path.join(diagnostics,name+'-result.json'),JSON.stringify({status:'passed',browser:browser.version(),viewport,checks:'friendly market options, exact delivery creation, price precision, linked price, timeframe, arm/disarm, cancellation, deletion, reopen'},null,2));

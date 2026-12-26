@@ -22,7 +22,7 @@ async function boundedRead(component,parent,ms,work){
  function stop(timeout){
   if(finished)return;
   finished=true;
-  const error=Error(timeout?'Babylon read timed out.':'Read cancelled.');
+  const error=Error(timeout?'The server took too long to answer.':'Read cancelled.');
   error.code=timeout?'RR_TIMEOUT':'RR_CANCELLED';
   rejectWait(error);controller.abort();
  }

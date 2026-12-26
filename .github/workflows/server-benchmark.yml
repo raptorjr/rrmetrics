@@ -1,17 +1,17 @@
-name: Babylon communication benchmark
+name: Server communication benchmark
 
 # Before/after measurement of provider API usage and Live communication on
-# the self-hosted Babylon runner. Runs the real server of two commits against
+# the self-hosted runner. Runs the real server of two commits against
 # a fake TopstepX on loopback (no real provider, no credentials, no orders)
 # and publishes a comparison table in the run summary.
 #
-# Trigger: push a commit to a branch named babylon-bench/<topic>. It is
+# Trigger: push a commit to a branch named server-bench/<topic>. It is
 # compared with its merge base on development (or with the `base` input when
 # run manually). Deliberately NOT triggered by pull_request: this is a public
 # fork, and a self-hosted runner must never execute outside contributions.
 on:
   push:
-    branches: ['babylon-bench/**']
+    branches: ['server-bench/**']
   workflow_dispatch:
     inputs:
       base:
@@ -30,14 +30,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: babylon-benchmark
+  group: server-benchmark
   cancel-in-progress: false
 
 jobs:
   benchmark:
-    name: Communication benchmark on Babylon
+    name: Communication benchmark on the server
     if: github.repository == 'raptorjr/rrmetrics'
-    runs-on: [self-hosted, babylon]
+    runs-on: [self-hosted]
     timeout-minutes: 40
     steps:
       - name: Check out source
@@ -109,7 +109,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: babylon-communication-benchmark
+          name: server-communication-benchmark
           path: ${{ runner.temp }}/rr-benchmark
           if-no-files-found: warn
 
