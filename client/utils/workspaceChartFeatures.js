@@ -25,4 +25,10 @@ function hostTradingOptions(overlayContainer,timeFormatter,intervals,mobile=fals
  return {overlayContainer,trading:false,chartOptions:{timeFormatter,...(mobile?{minPriceAxisWidth:PHONE_PRICE_AXIS_MIN}:{}),features:{trading:true,tradingContextMenu:false,volume:false,pinnedTooltip:!mobile,touchDrawingHold:mobile,defaultTimeframeFavorites:intervals.defaults,timeframes:intervals.menu}}};
 }
 function workspaceAllowsExecution(liveMode,paperMode){return !liveMode||!!paperMode;}
-module.exports={workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution};
+// The phone's chart row already names the market and timeframe, so the candle's
+// prices get that room. The candle's change is optional there:
+// with long prices, as in MNQ, it needs a second row.
+function chartLegend(mobile=false,candleChange=false){
+ return {showVolume:false,showSymbol:!mobile,showChange:!mobile||candleChange};
+}
+module.exports={workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution,chartLegend};

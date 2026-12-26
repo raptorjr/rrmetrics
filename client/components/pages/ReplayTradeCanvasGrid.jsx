@@ -29,7 +29,7 @@ const {economicNewsIndicator,createEconomicNewsHost}=require('../../utils/econom
 const {NewsDayDialog}=require('../shared/EconomicCalendarNews');
 const {createSharedIndicatorPreferences}=require('../../utils/sharedIndicatorPreferences');
 const {createMarketFavoriteHost}=require('../../utils/marketFavorites');
-const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution}=require('../../utils/workspaceChartFeatures');
+const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution,chartLegend}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
 const {bookFacts,chartPayloadFacts,nativeChartFacts,briefError}=require('../../utils/replayActionTrace');
@@ -96,6 +96,8 @@ const ReplayTradeCanvasGrid = ({
   const [crosshairSync,setCrosshairSync]=useState('time'),savedCrosshairSync=useRef('time');
   const [appliedCrosshairSync,setAppliedCrosshairSync]=useState('time');
   const [showNavigation,setShowNavigation]=useState(true),savedNavigationRef=useRef(true);
+  const [phoneCandleChange,setPhoneCandleChange]=useState(false),savedCandleChangeRef=useRef(false);
+  const legendRef=useRef(null);legendRef.current=chartLegend(mobile,phoneCandleChange);
   const savedUnitsRef = useRef(['currency']);
   const [executionHistory,setExecutionHistory]=useState(defaultExecutionHistory),savedExecutionHistoryRef=useRef(defaultExecutionHistory());
   const [practiceConfirmations,setPracticeConfirmations]=useState(defaultConfirmations),savedConfirmationsRef=useRef(defaultConfirmations());
@@ -110,9 +112,9 @@ const ReplayTradeCanvasGrid = ({
     const generation = ++loadGeneration.current;
     setSettingsStatus('loading'); setSettingsError('');confirmationCallback.current?.(null);
     try {
-      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations,crosshairSync:crosshair}=await loadReplayChartPreferences(authFetch);
+      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations,crosshairSync:crosshair,phoneCandleChange:candleChange}=await loadReplayChartPreferences(authFetch);
       if (!mountedRef.current || generation !== loadGeneration.current) return;
-      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);savedCrosshairSync.current=crosshair;setCrosshairSync(crosshair);setAppliedCrosshairSync(crosshair);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);savedCandleChangeRef.current=candleChange;setPhoneCandleChange(candleChange);savedCrosshairSync.current=crosshair;setCrosshairSync(crosshair);setAppliedCrosshairSync(crosshair);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
     } catch {
       if (!mountedRef.current || generation !== loadGeneration.current) return;
       setSettingsStatus('load-error'); setSettingsError('Could not load saved settings. Retry to edit.');
@@ -132,15 +134,15 @@ const ReplayTradeCanvasGrid = ({
   };
   const cancelSettings = () => {
     setLabelUnits(savedUnitsRef.current);setMemoryDraft(savedMemoryRef.current);setTagSide(savedTagSideRef.current);setShowNavigation(savedNavigationRef.current);setExecutionHistory(savedExecutionHistoryRef.current);
-    setPracticeConfirmations(savedConfirmationsRef.current);setCrosshairSync(savedCrosshairSync.current);setSettingsError('');
+    setPracticeConfirmations(savedConfirmationsRef.current);setCrosshairSync(savedCrosshairSync.current);setPhoneCandleChange(savedCandleChangeRef.current);setSettingsError('');
   };
   const saveSettings = async () => {
     if (settingsStatus !== 'ready'||!validExecutionCount(executionHistory.count)) return false;
     setSettingsStatus('saving'); setSettingsError('');
     try {
-      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations,crosshairSync:crosshair}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch,tagSide,showNavigation,executionHistory,onPracticeConfirmations?practiceConfirmations:undefined,crosshairSync);
+      const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations,crosshairSync:crosshair,phoneCandleChange:candleChange}=await saveReplayChartPreferences(labelUnits,memoryDraft,authFetch,tagSide,showNavigation,executionHistory,onPracticeConfirmations?practiceConfirmations:undefined,crosshairSync,mobile?phoneCandleChange:undefined);
       if (!mountedRef.current) return;
-      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);savedCrosshairSync.current=crosshair;setCrosshairSync(crosshair);setAppliedCrosshairSync(crosshair);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);savedCandleChangeRef.current=candleChange;setPhoneCandleChange(candleChange);savedCrosshairSync.current=crosshair;setCrosshairSync(crosshair);setAppliedCrosshairSync(crosshair);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
       settingsRef.current?.close();return true;
     } catch {
       if (!mountedRef.current) return false;
@@ -172,6 +174,7 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{if(optionsOpen)void refreshSettings();},[optionsOpen]);
   const mobileHostNotifications=mobile&&liveMode&&!!chartAlertSourceId&&!!chartOptions;
   useEffect(()=>{gridRef.current?.setCrosshairSyncMode?.(appliedCrosshairSync);},[appliedCrosshairSync]);
+  useEffect(()=>{for(const widget of gridRef.current?.getWidgets()??[])widget.getChart().setLegend(legendRef.current);},[mobile,phoneCandleChange]);
   const [chartTheme,setChartTheme]=useState(()=>readChartTheme());
   const themeRef=useRef(chartTheme), expectedThemeRef=useRef(null);
   const contextWorkRef=useRef(new Map());
@@ -556,7 +559,7 @@ const ReplayTradeCanvasGrid = ({
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
         chart.setTimeFormatter(replayChartTimeFormatter(practiceSession,()=>widget.getTimeframe()));
-        chart.setLegend({showVolume:false});
+        chart.setLegend(legendRef.current);
         if(newsHost){
           for(const event of ['indicatorAdd','indicatorRemove','indicatorChange','visibleRangeChange','timeframeChange','historyChange'])chart.on(event,()=>newsHost.schedule());
           chart.on('markClick',event=>newsHost.click(event.payload.marks??[]));
@@ -946,8 +949,8 @@ const ReplayTradeCanvasGrid = ({
       theme:chartTheme,chooseTheme,
       openNativeSettings:()=>{const trigger=nativeToolbar('button[data-tcw-part~="toolbar.settings"]');if(!trigger||trigger.disabled)return false;trigger.click();return true;},
       settings:{status:settingsStatus,error:settingsError,retry:refreshSettings,save:saveSettings,cancel:cancelSettings,
-        dirty:()=>JSON.stringify([labelUnits,tagSide,executionHistory,practiceConfirmations])!==JSON.stringify([savedUnitsRef.current,savedTagSideRef.current,savedExecutionHistoryRef.current,savedConfirmationsRef.current]),
-        units:labelUnits,setUnits:setLabelUnits,tagSide,setTagSide,spec,executionHistory,setExecutionHistory,
+        dirty:()=>JSON.stringify([labelUnits,tagSide,executionHistory,practiceConfirmations,phoneCandleChange])!==JSON.stringify([savedUnitsRef.current,savedTagSideRef.current,savedExecutionHistoryRef.current,savedConfirmationsRef.current,savedCandleChangeRef.current]),
+        units:labelUnits,setUnits:setLabelUnits,tagSide,setTagSide,spec,executionHistory,setExecutionHistory,candleChange:phoneCandleChange,setCandleChange:setPhoneCandleChange,
         confirmations:onPracticeConfirmations?practiceConfirmations:null,setConfirmations:setPracticeConfirmations,
         followStatistics:liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null}};
   })():null;

@@ -540,6 +540,11 @@ async function main() {
     await trades.getByLabel('Number of completed trades').fill('7');
     await trades.getByRole('button',{name:'Done',exact:true}).click();
     await options.getByRole('button',{name:/^Trades on chart\s*Last 7$/}).waitFor();
+    await options.getByRole('button',{name:/^Candle change\s*Off$/}).click();
+    const candle=phone.getByRole('dialog',{name:'Candle change',exact:true});
+    await candle.getByRole('checkbox',{name:'Show candle change',exact:true}).check();
+    await candle.getByRole('button',{name:'Back',exact:true}).click();
+    await options.getByRole('button',{name:/^Candle change\s*On$/}).waitFor();
     await options.getByRole('button',{name:'More chart settings',exact:true}).click();
     const nativeSettings=phone.locator('.tcw-set[role="dialog"]');
     await nativeSettings.waitFor();

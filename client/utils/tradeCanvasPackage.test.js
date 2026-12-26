@@ -281,6 +281,13 @@ test('drawing hold is enabled for mobile workspaces only, independently of nativ
  assert.equal(typeof InteractionManager.prototype.setTouchDrawingHold,'function');
 });
 
+test('the phone candle line leaves out market, timeframe and, unless chosen, the change; desktop shows all',()=>{
+ const {chartLegend}=require('./workspaceChartFeatures');
+ assert.deepEqual(chartLegend(true),{showVolume:false,showSymbol:false,showChange:false});
+ assert.deepEqual(chartLegend(true,true),{showVolume:false,showSymbol:false,showChange:true});
+ for(const change of [true,false])assert.deepEqual(chartLegend(false,change),{showVolume:false,showSymbol:true,showChange:true});
+});
+
 test('phone charts let the price column fit its numbers; desktop keeps the default',()=>{
  const {hostTradingOptions}=require('./workspaceChartFeatures'),intervals={defaults:['1m'],menu:['1m','5m']};
  assert.equal(hostTradingOptions(undefined,()=>'',intervals,true).chartOptions.minPriceAxisWidth,48);

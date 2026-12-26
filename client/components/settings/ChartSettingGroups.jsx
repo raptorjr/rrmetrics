@@ -68,4 +68,11 @@ function ConfirmationFields({value,onChange,ready,note,untitled=false}){
   {CONFIRMATION_OPTIONS.map(([key,label])=><label key={key} className="flex gap-2 items-center text-sm"><input type="checkbox" checked={value[key]} disabled={!ready} onChange={e=>onChange(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}
  </div>;
 }
-module.exports={THEMES,ChartThemeFields,OrderLabelFields,TradeHistoryFields,ConfirmationFields};
+// Phone only: the desktop chart has room for the change and always shows it.
+function CandleChangeFields({value,onChange,ready}){
+ return <div className="space-y-2 rr-setting-choices">
+  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value} disabled={!ready} onChange={e=>onChange(e.target.checked)}/>Show candle change</label>
+  <p className="text-xs text-text-secondary">The change from the previous candle's close, after open, high, low and close. Markets with long prices, such as Micro Nasdaq, may need a second row for it.</p>
+ </div>;
+}
+module.exports={THEMES,ChartThemeFields,OrderLabelFields,TradeHistoryFields,ConfirmationFields,CandleChangeFields};
