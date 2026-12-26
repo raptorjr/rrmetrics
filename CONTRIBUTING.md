@@ -41,7 +41,6 @@ rrmetrics/
 │   │   ├── shared/          # reusable widgets (StatCard, Toast, Icons, ...)
 │   │   └── ui/              # low-level UI primitives
 │   ├── hooks/               # e.g. useBrokerConnection
-│   ├── services/            # e.g. TradovateWebSocket
 │   ├── styles/              # Tailwind globals
 │   └── utils/               # analytics math, date/period helpers
 ├── server/

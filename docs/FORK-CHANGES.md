@@ -10,6 +10,11 @@
 - While a TradeRaptor theme is active, the sidebar shows the raptor mark and the TradeRaptor working name instead of the RR Metrics logo. All other themes, and the favicon, are unchanged. RR Metrics remains the approved name; TradeRaptor is a trial.
 - No stored-data, schema or chart changes. To end the trial, remove the two presets and the sidebar block, or switch back to another theme.
 
+## Trade Syncer removed (2026-12-25)
+
+- The original RR Metrics page that copied Tradovate orders from one account to others is gone, with its server routes, its Tradovate order functions and its live connection. It was already hidden from the menu. Tradovate trade import is unchanged.
+- New databases no longer get its two tables (`trade_syncer_configs`, `syncer_order_log`). In existing databases they stay untouched and unused.
+
 ## TopstepX provider tile (2026-12-25)
 
 - Settings → Providers → TopstepX is rebuilt around three stages: connect, choose accounts, daily use. One list, "Accounts in your journal", with a tick, the number of trades and a suggested type; new accounts are marked. Two switches: Import trades automatically and Use in Live. Before connecting, the tile offers two choices: connect, or import CSV files without an API subscription. History collection, Import everything again, another login and Disconnect are under More.

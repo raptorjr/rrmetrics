@@ -44,7 +44,6 @@ const LivePage = require('./components/pages/LivePage');
 const TradingDiagnosticsPage=require('./components/pages/TradingDiagnosticsPage');
 const FrozenDemoWorkspace=require('./components/pages/FrozenDemoWorkspace');
 const VirtualDashboardPage=require('./components/pages/VirtualDashboardPage');
-const TradeSyncerPage = require('./components/pages/TradeSyncerPage');
 const TradeZellaImportPage = require('./components/pages/TradeZellaImportPage');
 const DotGrid = require('./components/shared/DotGrid');
 const OnboardingFlow = require('./components/OnboardingFlow');
@@ -504,8 +503,6 @@ const App = () => {
         return <CsvImportPage triggerReload={triggerReload} />;
       case 'trading-diagnostics':
         return <TradingDiagnosticsPage />;
-      case 'syncer':
-        return <TradeSyncerPage />;
       case 'tradezella':
         return <TradeZellaImportPage triggerReload={triggerReload} />;
       default:

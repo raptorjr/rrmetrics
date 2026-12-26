@@ -41,7 +41,6 @@ The standard installation instructions below continue to describe the upstream p
 ![Pre-market checklist](.github/screenshots/premarket.png)
 ![Strategy rules](.github/screenshots/strategy.png)
 ![Backtesting](.github/screenshots/backtesting.png)
-![Trade Syncer](.github/screenshots/syncer.png)
 ![Settings](.github/screenshots/settings.png)
 
 </details>
@@ -57,7 +56,6 @@ Most trading journals are subscription SaaS products that hold your trade histor
 - **Analytics** — customizable metric tiles, equity curve, win rate, profit factor, expectancy, Sharpe and Sortino ratios, Kelly criterion, max drawdown, long/short breakdown
 - **Broker auto-sync** — Tradovate, TopstepX (ProjectX), Webull, and Robinhood, with automatic hourly token refresh
 - **Historical trade imports** — import TradeZella CSV exports with account mapping, currency settings, duplicate detection, and a pre-import review
-- **Trade Syncer** — mirror orders live from a leader account to follower accounts (Tradovate-based accounts, per-follower size multipliers)
 - **Discipline tools** — pre-market checklist, daily notes, strategy rule tracking per trade and per day
 - **Backtesting sessions** — log and review backtests separately from live trades
 - **Preferences** — choose 12/24-hour time display and automatic or manual display time zone
@@ -138,10 +136,6 @@ Tradovate sync uses OAuth, so the server needs an API client:
 Connect with your Robinhood email and password from **Settings**. Your credentials are used once to log in and are never stored — only the resulting session tokens are kept (encrypted). No server configuration required.
 
 > **Caveat:** Robinhood has no official public API for this, so the integration uses the same endpoints as their own apps and may break if Robinhood changes them.
-
-### Trade Syncer
-
-The Trade Syncer mirrors orders in real time from a **leader** account to one or more **follower** accounts (with a size multiplier per follower). It works across your connected Tradovate-based accounts and runs while the app is open in your browser.
 
 ### Roadmap
 
