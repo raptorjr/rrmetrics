@@ -32,6 +32,9 @@ function projectDailyTail(native,minutes,live,nativeAt,at){
  if(!Number.isFinite(last.close)||last.close<low||last.close>high)return null;
  return {...native,high,low,close:last.close};
 }
+// The session opens the evening before the date it is labelled with: until
+// midnight UTC the current daily candle carries a time ahead of the clock.
+const aheadOfDailyClock=(time,before)=>time>before&&time!==Math.ceil(before/86400)*86400;
 function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>null,diagnostics=null){
  const entries=new Map();
  function entry(symbol,tf){
@@ -105,7 +108,7 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
   if(before<=0)return Promise.resolve(false);
   const finish=diagnostics?.start('native history load',{symbol,timeframe:'1d',mode});
   const task=Promise.resolve().then(()=>readPage(symbol,'1d',before,mode)).then(result=>{
-   if(!result||!Array.isArray(result.bars)||result.bars.length>1000||result.bars.some(b=>!Number.isSafeInteger(b.time)||b.time%60||b.time>before||mode==='older'&&b.time===before))throw Error('Invalid daily history page.');
+   if(!result||!Array.isArray(result.bars)||result.bars.length>1000||result.bars.some(b=>!Number.isSafeInteger(b.time)||b.time%60||(mode==='older'?b.time>=before:aheadOfDailyClock(b.time,before))))throw Error('Invalid daily history page.');
    const merged=new Map(e.prefix.map(b=>[b.time,b]));
    for(const b of result.bars){const old=merged.get(b.time);merged.set(b.time,sameBar(old,b)?old:b);}
    const next=[...merged.values()].sort((a,b)=>a.time-b.time).slice(-MAX_BARS);
@@ -145,4 +148,4 @@ function createLiveNativeHistory(readPage,changed,now=Date.now,scenarioFor=()=>n
  }
  return {compose,page,dailyNative:symbol=>entry(symbol,'1d').prefix,status:(symbol,tf)=>{const e=entry(symbol,tf);return {pending:!!e.pending&&!['refresh','holiday'].includes(e.pendingKind),holidayRepair:tf==='1d'&&holidayCandidate(scenarioFor(symbol),e.prefix)===e.holiday?.native?e.holiday?.state??null:null,initialPending:tf!=='1m'&&!e.attempted&&!e.error,error:e.error,exhausted:e.exhausted,receivedAt:e.dailyReceivedAt,tailTime:e.dailyTailTime,missingDays:e.missingDays,tailUnavailable:e.tailUnavailable,representativeStatus:e.representativeStatus};}};
 }
-module.exports={createLiveNativeHistory,STEPS,MAX_BARS,supportsLiveHistory};
+module.exports={createLiveNativeHistory,aheadOfDailyClock,STEPS,MAX_BARS,supportsLiveHistory};

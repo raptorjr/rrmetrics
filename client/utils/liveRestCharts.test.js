@@ -184,3 +184,29 @@ test('chart limiter runs two candle loads together, exclusive actions alone and 
  assert.ok(log.indexOf('start archive 1')>log.lastIndexOf('end bars3'));
  assert.ok(log.indexOf('start bars3 1')>0||log.indexOf('start bars3 2')>0);
 });
+
+test('the first hour of a trading day shows its daily candle, live price and countdown',async()=>{
+ const {createRestChartSource}=require('./liveRestCharts');
+ const {createLiveNativeHistory}=require('./liveNativeHistory'),{createRepresentativeHistoryReader}=require('./liveRepresentativeHistory'),{liveCountdownTimeframe}=require('./liveChartStatus');
+ // Sunday 23:13 UTC. TopstepX dates the candle Monday 00:00 UTC, ahead of the clock.
+ const now=Date.parse('2026-12-27T23:13:20Z'),day=Date.parse('2026-12-28T00:00Z')/1000,friday=day-4*86400;
+ const row=(time,close)=>({time,open:3641,high:3678,low:3621,close,volume:9});
+ const contract={id:'CON.F.US.MGC.G27',name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true},controller=new AbortController(),modes=[];
+ const source=createRestChartSource({signal:controller.signal,polling:false,onChange:()=>{},onStatus:()=>{},request:async(action,body)=>{
+  if(action==='market-catalogue')return {contracts:[contract]};
+  if(!body.history)return {contractId:contract.id,receivedAt:now,bars:[]};
+  const h=body.history;modes.push(h.dailyMode);
+  return {contractId:contract.id,timeframe:'1d',before:h.before,searchedFrom:0,receivedAt:now,bars:[row(friday,3651.9),row(day,3650)]};
+ }});
+ await source.start();
+ const archive={endExclusive:'2026-12-24T00:00:00.000Z',bars:[{...row(friday-86400,3640),sourceContractId:contract.id,adjustmentTicks:0}]};
+ const history=createLiveNativeHistory(createRepresentativeHistoryReader(()=>archive,source.readHistoricalPage),()=>{},()=>now);
+ await history.page('MGCG7','1d');
+ const status=history.status('MGCG7','1d');
+ assert.deepEqual([status.error,status.tailUnavailable,status.tailTime],[null,false,day]);
+ const minute={time:Math.floor(now/60000)*60,open:3651,high:3651.5,low:3650.5,close:3651.2,volume:3},market={instrument:'MGC',key:contract.id,contract};
+ const shown=history.compose('MGCG7','1d',[minute],{market,contract,baseTimeframe:'1m',receivedAt:now,status:'Connected'});
+ assert.deepEqual([shown.at(-1).time,shown.at(-1).close],[day,3651.2]);
+ assert.equal(liveCountdownTimeframe({connection:{state:'connected'},market:{state:'open'}},'1d',{market,daily:status,lastTime:shown.at(-1).time,at:now}),'22h');
+ assert.deepEqual(modes,['initial']);controller.abort();
+});

@@ -1,3 +1,7 @@
+## Daily chart in the first hour of a trading day (2026-12-28)
+
+- TopstepX dates the current daily candle at midnight UTC of its trading date, but the session opens the evening before. Until midnight UTC (one hour in winter, two in summer) that candle was ahead of the clock and rejected, so the daily chart in Live stood still on the previous day, with "History unavailable" and no countdown. The one candle dated at the coming midnight UTC is now accepted for current daily snapshots; every other future candle is still rejected, and completed history is unchanged.
+
 ## Neutral server wording and alert focus (2026-12-27)
 
 - Messages, settings, code, tests and documentation say "the server" instead of the private name of the owner's own server. Test addresses use `.example`. The self-hosted workflows are now `server-tests.yml` and `server-benchmark.yml`, started by `server-test/<topic>` and `server-bench/<topic>` branches. They run on the repository's only self-hosted runner without needing its private label.

@@ -2,6 +2,7 @@
 const {learnMarketSymbol}=require('./marketSymbols');
 const {LIVE_INTERVALS}=require('./liveMarketCatalogue');
 const {chartRequestDetails,safeChartServerTiming}=require('./liveChartLoadDiagnostics');
+const {aheadOfDailyClock}=require('./liveNativeHistory');
 const {selectLiveStartupMarket}=require('./liveWorkspaceLayout');
 const {createSelectedMarketArchiveScheduler}=require('./liveSelectedMarketArchive');
 // Background REST polling still has a cadence; startup/history uses server admission.
@@ -138,7 +139,7 @@ function createRestChartSource({request,signal,onChange,onStatus,now=Date.now,po
   // unadvertised timeframes retain the existing exact-contract path.
   for(let page=0;page<3;page++){
    const data=await serial('market-bars',{contractId:market.key,initial:false,history:{timeframe,before:cursor*1000,...(mode?{dailyMode:mode}:{}),...(version?{continuousVersion:version}:{}),...(representative?{representative:true,...(representativeVersion?{representativeVersion}:{})}:{})}});
-   if(!alive()||data?.contractId!==market.key||data.timeframe!==timeframe||data.before!==cursor*1000||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1000||data.bars.some(b=>b.time>cursor||(!mode||mode==='older')&&b.time===cursor)||version&&data.continuousVersion!==version)throw Error('Invalid history page.');
+   if(!alive()||data?.contractId!==market.key||data.timeframe!==timeframe||data.before!==cursor*1000||!Number.isFinite(data.receivedAt)||!Array.isArray(data.bars)||data.bars.length>1000||data.bars.some(b=>!mode||mode==='older'?b.time>=cursor:aheadOfDailyClock(b.time,cursor))||version&&data.continuousVersion!==version)throw Error('Invalid history page.');
    if(representative){
     if(typeof data.representativeVersion!=='string'||!/^(exact|[a-f0-9]{64})$/.test(data.representativeVersion)||representativeVersion&&representativeVersion!==data.representativeVersion||!['representative','exact-only'].includes(data.representativeStatus)||((data.representativeVersion==='exact')!==(data.representativeStatus==='exact-only')))throw Error('Invalid representative history response.');
     representativeVersion=data.representativeVersion;representativeStatus=data.representativeStatus;
