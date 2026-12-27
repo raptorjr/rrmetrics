@@ -7,7 +7,11 @@ const {createBracketTrading,bracketView}=require('./practiceBracketTrading');
 const {seenFor}=require('./practiceWaitingEntries');
 // Distances in ticks. near: where an entry waits. far: an order that is not
 // to fill. chaseMs: how long the market may stay away before RR moves closer.
-const PLAN=Object.freeze({stop:60,target:90,near:3,closer:2,far:45,chaseMs:12000,fillMs:240000,pollMs:2000,lateMs:12000});
+const PLAN=Object.freeze({stop:60,target:90,near:3,closer:2,far:45,chaseMs:12000,fillMs:240000,pollMs:3000,lateMs:12000,
+ // TopstepX allows about 200 requests a minute for everything RR does, and
+ // the account view needs its share. A new step waits until this many are left
+ // in the last minute; closeCost is what Close all may use.
+ calm:55,closeCost:12,refusals:4});
 const WAITING_TESTS=Object.freeze([
  Object.freeze({id:'wait-limit',group:'waiting',name:'9. Limit entries',question:'Buy and sell: do SL and TP go to the right place when it fills?'}),
  Object.freeze({id:'wait-stop',group:'waiting',name:'10. Stop entries',question:'The same for buy and sell stops.'}),
@@ -16,8 +20,11 @@ const WAITING_TESTS=Object.freeze([
  Object.freeze({id:'wait-late',group:'waiting',name:'13. Filled while RR was closed',question:'Does TopstepX protect it, and does RR put it right later?'}),
  Object.freeze({id:'wait-turn',group:'waiting',name:'14. Turned around by a larger order',question:'Does the new position get its own SL and TP?'})
 ]);
-async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,delay,clock,closeAll,note,view,price,setEntry,stopWith,labels}){
+async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,delay,clock,closeAll,note,view,price,setEntry,stopWith,labels,asked}){
  // Plans live only in this run, so the ticket's own saved ones are untouched.
+ // asked: when each request of this run was sent, shared by all its tests.
+ const count=n=>{for(let i=0;i<n;i++)asked.push(clock());};
+ const direct=io;io={...direct,readBook:()=>{count(2);return direct.readBook();},readOrder:id=>{count(1);return direct.readOrder(id);},send:(route,body)=>{count(1);return direct.send(route,body);}};
  const stored=new Map(),plans={load:async()=>[...stored.values()].map(p=>({...p})),save:async p=>{stored.set(p.tag,{...p});},remove:async tag=>{stored.delete(tag);}};
  const guarded={...io,authorize:async()=>active()&&await io.authorize()===true};
  const engine=createBracketTrading({io:guarded,contractId,tickSize,mark,plans,delay,clock});
@@ -31,7 +38,11 @@ async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,d
  const waitingOf=(b,side)=>b.entries.filter(o=>o.side===(side==='long'?0:1));
  // Below the market for a buy limit and a sell stop, above for the others.
  const sign=(side,type)=>(type==='limit')===(side==='long')?-1:1;
+ // Only before a new order, never while one still needs its SL and TP.
+ const breathe=async()=>{const recent=()=>{const from=clock()-60000;while(asked.length&&asked[0]<=from)asked.shift();return asked.length;};while(recent()>PLAN.calm){alive();await delay(1000);}};
+ const enter=async()=>{await breathe();await price();return engine.enter({direction:main,quantity:1,seen:null,stopTicks:PLAN.stop,targetTicks:PLAN.target});};
  async function place(side,type,away,quantity,b=null){
+  await breathe();
   for(let i=0;;i++){
    const m=await price(),before=new Set(stored.keys()),o=await engine.placeWaiting({direction:side,type,price:ticksAt(m,sign(side,type)*away),quantity,seen:b?.position?{side:b.position.side,size:b.position.size}:null,stopTicks:PLAN.stop,targetTicks:PLAN.target});
    if(o.status==='done'){const plan=[...stored.values()].find(p=>!before.has(p.tag));if(!plan)stopWith('RR lost track of the order it placed.');labels.set(plan.orderId,'waiting '+(side==='long'?'buy':'sell'));return plan;}
@@ -43,7 +54,7 @@ async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,d
  // Waits for an ordinary fill and moves the order closer while the market
  // stays away. Never crosses the market itself.
  async function filled(plan){
-  const end=clock()+PLAN.fillMs;let moved=clock();out.moves??=0;
+  const end=clock()+PLAN.fillMs;let moved=clock(),refused=0;out.moves??=0;
   for(;;){
    alive();const now=await book(),row=now.b.entries.find(o=>o.customTag===plan.tag);
    if(row&&(row.fillVolume??0)>0&&row.fillVolume<row.size)out.partialFillSeen=true;
@@ -52,8 +63,12 @@ async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,d
    const m=mark();
    if(clock()-moved>=PLAN.chaseMs&&m>0){
     moved=clock();
-    const level=ticksAt(m,sign(plan.side,plan.type)*PLAN.closer),at=row.limitPrice??row.stopPrice;
-    if((level-at)*sign(plan.side,plan.type)<0){const o=await engine.moveWaiting({orderId:row.id,price:level});if(o.status==='done')out.moves++;else if(!['blocked','changed'].includes(o.status))stopWith('Moving the order: '+o.message);}
+    const level=ticksAt(m,sign(plan.side,plan.type)*(PLAN.closer+refused*2)),at=row.limitPrice??row.stopPrice;
+    if((level-at)*sign(plan.side,plan.type)<0){const o=await engine.moveWaiting({orderId:row.id,price:level});if(o.status==='done')out.moves++;
+     // The last trade is not the bid or ask: with a wide spread TopstepX can
+     // refuse a stop this close. The order is still where it was.
+     else if(o.refusal&&refused<PLAN.refusals){refused++;(out.refusedMoves??=[]).push({ticksFromPrice:Math.round((level-m)/tickSize),...o.refusal});}
+     else if(!['blocked','changed'].includes(o.status))stopWith('Moving the order: '+o.message);}
    }
    await delay(PLAN.pollMs);
   }
@@ -81,7 +96,7 @@ async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,d
   verify(what,after.b,side,size);
   return after;
  }
- const clean=async()=>{const c=await closeAll.run();if(c.status!=='flat')stopWith('RR could not verify that the account is flat between the steps.');stored.clear();};
+ const clean=async()=>{count(PLAN.closeCost);const c=await closeAll.run();if(c.status!=='flat')stopWith('RR could not verify that the account is flat between the steps.');stored.clear();};
  // Closed by TopstepX, as an SL or TP would: RR's close is not used.
  const closeOutside=async()=>{alive();if(await guarded.authorize()!==true)stopWith('RR trading is locked on this device.');let r;try{r=await io.send('Position/closeContract',{accountId:io.accountId,contractId});}catch{/* read below */}if(r&&r.success!==true)stopWith('Closing the position was refused by TopstepX.');for(let i=0;i<20;i++){if(!(await book()).b.position)return;await delay(500);}stopWith('The position did not close in time.');};
  const main=dir===1?'long':'short',other=dir===1?'short':'long';
@@ -103,7 +118,7 @@ async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,d
   check('Opposite order still waits after the close',waitingOf(now.b,other).some(x=>x.customTag===opposite.tag));
   check('Nothing else is left',now.b.orders.length===1,now.b.orders.length+' order(s)');
  }else if(test.id==='wait-add'){
-  await must('Market entry',(await price(),engine.enter({direction:main,quantity:1,seen:null,stopTicks:PLAN.stop,targetTicks:PLAN.target})));
+  await must('Market entry',enter());
   let now=await book();setEntry(now.b.position?.averagePrice);note('opened 1',now.shown);
   const levels=b=>[b.stop?.stopPrice,b.target?.limitPrice],before=levels(now.b);
   await filled(await place(main,'limit',PLAN.near,1,now.b));
@@ -119,7 +134,7 @@ async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,d
   await engine.settle();now=await book();note('closed with RR',now.shown);
   check('Closing with RR also removed the waiting order',!now.b.position&&!now.b.orders.length,now.b.orders.length+' order(s)');
   await clean();
-  await must('Market entry',(await price(),engine.enter({direction:main,quantity:1,seen:null,stopTicks:PLAN.stop,targetTicks:PLAN.target})));
+  await must('Market entry',enter());
   now=await book();await place(main,'limit',PLAN.far,1,now.b);await closeOutside();
   await engine.settle();now=await book();note('closed at TopstepX',now.shown);
   check('After a close at TopstepX RR removed the waiting order',!now.b.position&&!now.b.orders.length,now.b.orders.length+' order(s)');
@@ -132,7 +147,7 @@ async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,d
   await settleFill('Later',main,2);
  }else if(test.id==='wait-turn'){
   const larger=await place(other,'stop',PLAN.far,2);
-  await must('Market entry',(await price(),engine.enter({direction:main,quantity:1,seen:null,stopTicks:PLAN.stop,targetTicks:PLAN.target})));
+  await must('Market entry',enter());
   await must('Following the position',engine.settle());
   let now=await book();setEntry(now.b.position?.averagePrice);note('opened 1, larger order waiting',now.shown);
   check('RR knows it goes against the position',planOf(other)[0]?.seen===seenFor({side:other},now.b.position)&&planOf(other)[0]?.seen==='against');

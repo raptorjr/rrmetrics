@@ -89,7 +89,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
    const r=await io.send(route,{...body,accountId:io.accountId});
    if(r?.success===true&&r.errorCode===0)return {result:'sent',orderId:id(r.orderId)?r.orderId:null};
    // An explicit answer that nothing was done. Everything else is unclear.
-   if(r?.success===false&&Number.isInteger(r.errorCode)&&r.errorCode!==0)return {result:'refused'};
+   if(r?.success===false&&Number.isInteger(r.errorCode)&&r.errorCode!==0)return {result:'refused',refusal:{errorCode:r.errorCode,messageTags:r.providerResult?.messageTags??[]}};
   }catch{/* unclear */}
   return {result:'unclear',orderId:null};
  }
@@ -148,7 +148,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   const finished=(v,job)=>job.check(v)||job.orderId!==undefined&&gone(job.orderId)(v);
   const open=sent.filter(s=>s.result==='sent'||s.result==='unclear');
   const seen=await until(v=>open.every(s=>finished(v,s.job)),MOVE_MS);
-  return {view:seen.view,problems:sent.filter(s=>!seen.view||!finished(seen.view,s.job)).map(s=>s.result==='refused'?'TopstepX refused to '+s.job.what+'.':'RR could not confirm this change: '+s.job.what+'. Check it in TopstepX.')};
+  return {view:seen.view,refusal:sent.find(s=>s.refusal)?.refusal,problems:sent.filter(s=>!seen.view||!finished(seen.view,s.job)).map(s=>s.result==='refused'?'TopstepX refused to '+s.job.what+'.':'RR could not confirm this change: '+s.job.what+'. Check it in TopstepX.')};
  }
  const cancelJob=(orderId,what)=>({route:'Order/cancel',body:{orderId},orderId,check:gone(orderId),what:what??'cancel a split line'});
  const shrinkJobs=(changes)=>changes.shrink.map(c=>c.cancel?cancelJob(c.id):{route:'Order/modify',body:{orderId:c.id,size:c.quantity},orderId:c.id,check:v=>v.orders.some(o=>o.id===c.id&&o.size===c.quantity),what:'make a split line smaller'});
@@ -276,7 +276,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   for(const kind of kinds)if(plan?.[kind]?.price!==undefined&&!beyondEntry(direction,kind,plan[kind].price,level))return outcome('blocked','Your planned '+labelOf[kind]+' would be on the wrong side of the order. Move that first. Nothing was sent.',{code:'wrong-side'});
   if(row[field]===level)return outcome('done');
   const r=await group([{route:'Order/modify',body:{orderId,[field]:level},orderId,check:v=>v.entries.some(o=>o.id===orderId&&o[field]===level),what:'move the order'}]);
-  return r.locked?LOCKED:r.problems.length?outcome('partial',r.problems.join(' ')):outcome('done');
+  return r.locked?LOCKED:r.problems.length?outcome('partial',r.problems.join(' '),r.refusal?{refusal:r.refusal}:{}):outcome('done');
  }
  async function cancelWaiting({orderId}){
   let view;try{view=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}

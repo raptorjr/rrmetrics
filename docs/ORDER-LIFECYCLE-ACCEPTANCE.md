@@ -256,7 +256,7 @@ Result, test 8 (2026-12-24, Buy): TopstepX accepted 1,000, 2,500, 5,000, 10,000 
 
 ### Tests 9–14 — waiting entries (2026-12-25)
 
-Status: built, tested offline only; no provider run yet. Same panel, Developer tools → Independent order tests; no JSON. They use the order engine of normal trading (`practiceBracketTrading.js`) with plans kept in memory, wait for an ordinary fill a few ticks from the market and move closer while the market stays away. 1 or 2 contracts, SL 60 and TP 90 ticks. Unlike tests 1–8 they have a pass or fail, and what did not pass can be selected on its own.
+Status: tests 9–13 passed at TopstepX on 2026-12-28 (release cdc5565, entry side Sell); test 14 not answered yet. Same panel, Developer tools → Independent order tests; no JSON. They use the order engine of normal trading (`practiceBracketTrading.js`) with plans kept in memory, wait for an ordinary fill a few ticks from the market and move closer while the market stays away. 1 or 2 contracts, SL 60 and TP 90 ticks. Unlike tests 1–8 they have a pass or fail, and what did not pass can be selected on its own.
 
 9. **Limit entries**, buy and sell. 10. **Stop entries**, buy and sell. Does TopstepX add both native orders at the fill, and does RR put them at the plan?
 11. **Both directions waiting:** the opposite order stays after the fill and after a close that RR did not make.
@@ -266,3 +266,10 @@ Status: built, tested offline only; no provider run yet. Same panel, Developer t
 
 Not covered: dragging on the chart, a locked phone and its message, and partial fills, which cannot be forced with so few contracts (one that happens is noted).
 
+Result, 2026-12-28 (Risk and Profit $500):
+
+- A limit or stop entry that fills gets both native orders from TopstepX, at $500 ÷ size (250 ticks for 2, 500 for 1). RR had both at the plan about 0.7 seconds after it started.
+- Opposite orders stayed after the fill and after the close. Orders that would add went, for a close with RR and one outside it. Adding left the lines at their prices and grew them.
+- After 12 seconds without RR the native stop was in place, and RR then set the lines.
+- Test 14 stopped early: TopstepX refused to move the waiting buy stop to 2 ticks above the last trade. The reason was not recorded. Likely the ask was already there; the last trade is not the bid or ask. The test now records the answer and tries again further away.
+- During the run the account view was outdated for up to a minute. The tests sent up to about 250 requests in 60 seconds (measured offline), and TopstepX allows about 200 for everything together, so the server's own reads were probably refused. Not confirmed from a trace. Tests now wait between orders and stay near 105, so a full run takes longer.
