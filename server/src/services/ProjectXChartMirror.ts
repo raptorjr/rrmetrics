@@ -108,11 +108,14 @@ export async function readChartHistoryPage(token:string,contractId:string,page:C
   const rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(startAt).toISOString(),endTime:new Date(page.before).toISOString(),unit:4,unitNumber:1,limit,includePartialBar:partial},'bars',signal,fetcher,onProviderTiming);
   if(rows.length>limit)throw invalid();
   const map=new Map<number,{time:number;open:number;high:number;low:number;close:number;volume:number}>();
+  // The session opens the evening before the date it is labelled with, so
+  // until midnight UTC its candle carries a time ahead of the clock.
+  const latest=partial?Math.ceil(page.before/day)*day:page.before;
   for(const r of rows){
    const t=typeof r.t==='string'?Date.parse(r.t):NaN;
    // Daily timestamps are provider-owned: do not force UTC midnight or
    // assume that the exchange trading session is a fixed 24-hour bucket.
-   if(!finite(t)||t%60000||t<Math.max(0,startAt-day)||t>page.before||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
+   if(!finite(t)||t%60000||t<Math.max(0,startAt-day)||t>page.before&&t!==latest||!finite(r.o)||!finite(r.h)||!finite(r.l)||!finite(r.c)||!finite(r.v)||r.v<0||r.h<Math.max(r.o,r.c,r.l)||r.l>Math.min(r.o,r.c,r.h))throw invalid();
    if((minimumStart===undefined||t>=minimumStart)&&(partial||t<page.before))map.set(t,{time:t/1000,open:r.o,high:r.h,low:r.l,close:r.c,volume:r.v});
   }
   const bars=[...map.values()].sort((a,b)=>a.time-b.time),receivedAt=now();

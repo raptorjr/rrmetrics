@@ -132,3 +132,11 @@ test('archive rejects ambiguous duplicate or out-of-window native rows',async()=
   await assert.rejects(readArchiveIntradayBatch('fixture',contract.id,'1h',start,end,new AbortController().signal,async()=>Response.json({success:true,errorCode:0,bars}),()=>end));
  }
 });
+
+test('the first hour of a trading day keeps its daily candle, which is dated at the coming midnight UTC',async()=>{
+ // Sunday 23:13 UTC: the market opened at 23:00 and trades Monday's date.
+ const before=Date.parse('2026-12-27T23:13:00Z'),row=(t:string)=>({t,o:100,h:101,l:99,c:100,v:5});
+ const read=(mode:'initial'|'refresh'|'older',...rows:string[])=>readChartHistoryPage('fixture',contract.id,{timeframe:'1d',before,dailyMode:mode},signal,(async()=>response('bars',rows.map(row))) as typeof fetch,()=>before);
+ for(const mode of ['initial','refresh'] as const)assert.deepEqual((await read(mode,'2026-12-28T00:00:00Z','2026-12-24T00:00:00Z')).bars.map(b=>b.time*1000),[Date.parse('2026-12-24T00:00Z'),Date.parse('2026-12-28T00:00Z')]);
+ for(const [mode,at] of [['older','2026-12-28T00:00:00Z'],['refresh','2026-12-29T00:00:00Z'],['refresh','2026-12-27T23:30:00Z']] as const)await assert.rejects(read(mode,at));
+});
