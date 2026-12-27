@@ -39,3 +39,19 @@ test('stopping while an order waits cancels it and sends no other order',async()
  const {t,run}=start({walk:()=>0},{tests:all,onProgress:p=>{if(/limit waiting/.test(p.message))run.stop();}}),r=await run.run();
  assert.equal(r.status,'stopped');assert.equal(t.routes().filter(x=>x==='Order/place').length,1);assert.equal(t.orders().length,0);assert.equal(t.size(),0);
 });
+test('a refused move is noted and tried again further from the price',async()=>{
+ const go=async times=>{let left=times;
+  // Quiet first, so the order has to be moved, then a normal market.
+  const quiet=market(977);let n=0;const again=topstep({walk:()=>n++<60?(n%8===0?1:0):quiet()});again.io.send=(send2=>async(route,b)=>route==='Order/modify'&&again.view().entries.some(o=>o.id===b.orderId)&&left-->0?{success:false,errorCode:2,providerResult:{messageTags:['price']}}:send2(route,b))(again.io.send);
+  const r=await createIndependentOrderTests({io:again.io,closeAll:createPracticeCloseAll({io:again.io,delay:again.delay,clock:again.clock}),contractId,tickSize:tick,mark:again.mark,delay:again.delay,clock:again.clock,tests:['wait-limit']}).run();assert.equal(again.orders().length,0);return r.tests[0];};
+ const a=await go(1);assert.equal(a.status,'answered',a.reason??a.conclusion);assert.equal(a.refusedMoves.length,1);assert.equal(a.refusedMoves[0].errorCode,2);assert.ok(a.refusedMoves[0].ticksFromPrice<0);
+});
+test('a full run leaves room for the account view within TopstepX request limit',async()=>{
+ for(const seed of [977,31337,5000]){
+  const t=topstep({walk:market(seed)}),log=[],io={...t.io};
+  for(const [name,cost] of [['readBook',2],['readOrder',1],['send',1]]){const f=t.io[name];io[name]=async(...a)=>{for(let i=0;i<cost;i++)log.push(t.clock());const v=await f(...a);await t.delay(120);return v;};}
+  await createIndependentOrderTests({io,closeAll:createPracticeCloseAll({io,delay:t.delay,clock:t.clock}),contractId,tickSize:tick,mark:t.mark,delay:t.delay,clock:t.clock,tests:all}).run();
+  let most=0;for(let i=0,j=0;i<log.length;i++){while(log[i]-log[j]>=60000)j++;most=Math.max(most,i-j+1);}
+  assert.ok(most<=150,seed+': '+most);
+ }
+});

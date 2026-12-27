@@ -3,7 +3,7 @@
 // safety net beside them? Practice MGC only, a fixed finite plan, no arbitrary
 // orders and no retry of a send. RR observes; it does not coordinate the
 // orders. Every test starts verified flat and ends with Close all.
-const {WAITING_TESTS,runWaitingTest}=require('./practiceWaitingTests');
+const {WAITING_TESTS,PLAN:{closeCost:CLOSE_COST},runWaitingTest}=require('./practiceWaitingTests');
 const RESULT_SCHEMA='rr-practice-independent-result-v1';
 const MGC=/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/;
 const DISTANCE=100,THROUGH=10,FILL_MS=20000;
@@ -40,7 +40,7 @@ class Finding extends Error{}
 const stopWith=message=>{throw new Finding(message);};
 function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy',tests=TESTS.map(t=>t.id),mark,active=()=>true,makeTag=()=>'rrp-ind-'+globalThis.crypto.randomUUID(),delay=wait,clock=()=>Date.now(),onProgress=()=>{}}){
  if(!MGC.test(contractId??'')||!positive(tickSize)||!['buy','sell'].includes(side)||!tests.length||new Set(tests).size!==tests.length||tests.some(t=>!TESTS.some(x=>x.id===t)))throw Error('Invalid independent-order test.');
- let used=false,stopped=false;const results=[],started=clock();
+ let used=false,stopped=false;const asked=[],results=[],started=clock();
  const dir=side==='buy'?1:-1,entrySide=side==='buy'?0:1,exitSide=1-entrySide;
  const at=ticks=>Number((Math.round(ticks)*tickSize).toPrecision(14));
  const publish=(status,message)=>{const out={schema:RESULT_SCHEMA,name:'Independent orders',side,status,message,tests:results.map(r=>({...r,steps:[...r.steps]})),durationMs:Math.round(clock()-started)};try{onProgress(out);}catch{}return out;};
@@ -73,7 +73,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
    if(!id(r.orderId))stopWith(what+': no order number returned.');
    labels.set(r.orderId,label);return r.orderId;
   };
-  if(WAITING_TESTS.some(t=>t.id===test.id))return runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active:()=>!stopped&&active(),delay,clock,closeAll,note,view,price,setEntry:n=>{entry=n;},stopWith,labels});
+  if(WAITING_TESTS.some(t=>t.id===test.id))return runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active:()=>!stopped&&active(),delay,clock,closeAll,note,view,price,setEntry:n=>{entry=n;},stopWith,labels,asked});
   const sizeIs=n=>v=>(v.position?.size??0)===n;
   // Move a resting TP through the market so it fills now.
   // Returns when each part happened, to tell a slow fill from a slow price.
@@ -362,7 +362,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
    if(!clean)return publish('stopped',out.reason);
    if(mayHaveSent){
     publish('running',test.name+': closing everything');
-    const c=await closeAll.run();out.closeAll={status:c.status,rounds:c.rounds,remainingPositions:c.remainingPositions,remainingOrders:c.remainingOrders};
+    const c=await closeAll.run();for(let i=0;i<CLOSE_COST;i++)asked.push(clock());out.closeAll={status:c.status,rounds:c.rounds,remainingPositions:c.remainingPositions,remainingOrders:c.remainingOrders};
     if(c.status!=='flat')return publish('stopped','RR could not verify that the account is flat. '+c.message);
    }
   }
