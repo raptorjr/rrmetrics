@@ -1,6 +1,10 @@
 const React=require('react');
 const {useState}=React;
-const {inactivityStatusText,inactivityUrgent,watchedAccounts,unwatchedAccounts,inactivityRule,parseInactivity}=require('../../utils/inactivityView');
+const {inactivityChoices,inactivityStatusText,inactivityUrgent,watchedAccounts,inactivityRule,parseInactivity}=require('../../utils/inactivityView');
+const {providerLabel}=require('../../utils/providerLabel');
+const {BROKER_CONFIGS}=require('../../hooks/useBrokerConnection');
+// A CSV account without a named provider is just a CSV import.
+const provider=p=>['generic','generic-csv'].includes(p)?'CSV import':providerLabel(p,BROKER_CONFIGS);
 const InfoTooltip=require('./InfoTooltip');
 const button='rounded-md border border-border bg-bg-input px-3 py-1.5 text-sm disabled:opacity-40';
 const icon='shrink-0 p-1.5 rounded hover:bg-bg-input focus-visible:outline focus-visible:outline-1 disabled:opacity-40';
@@ -38,21 +42,21 @@ function InactivityRows({activity,blocked}){
      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3"/></svg>
     </button>
    </div>
-   <div className="pl-1 text-[10px] text-text-secondary">{inactivityRule(a)}</div>
+   <div className="pl-1 text-[10px] text-text-secondary">{provider(a.provider)} · {inactivityRule(a)}</div>
    {editing===a.key&&<EditRow a={a} activity={activity} onDone={()=>setEditing(null)}/>}
   </div>;})}
  </>;
 }
 // Watch another account, for instance a funded account at another firm.
 function InactivityForm({activity,onDone}){
- const choices=unwatchedAccounts(activity?.data);
+ const groups=inactivityChoices(activity?.data,provider),choices=groups.flatMap(g=>g.accounts);
  const [chosen,setChosen]=useState(''),[limit,setLimit]=useState('30'),[warn,setWarn]=useState('7');
  const choice=choices.find(c=>c.key===chosen)??choices[0],next=parseInactivity(limit,warn);
  const submit=async e=>{e.preventDefault();if(choice&&next&&await activity.save({key:choice.key,enabled:true,...next}))onDone();};
  return <form className="border border-border rounded-md p-3 space-y-2" onSubmit={submit}>
   <h4 className="text-sm font-semibold">New activity alert</h4>
   {!activity?.data?<p role="status" className="text-xs text-text-secondary">Loading accounts…</p>:!choices.length?<p className="text-xs text-text-secondary">Every account with trades is already watched.</p>:<>
-   <label className={label}>Account<select className={input} value={choice.key} onChange={e=>setChosen(e.target.value)}>{choices.map(c=><option key={c.key} value={c.key}>{c.name}</option>)}</select></label>
+   <label className={label}>Account<select className={input} value={choice.key} onChange={e=>setChosen(e.target.value)}>{groups.length>1?groups.map(g=><optgroup key={g.provider} label={g.provider}>{g.accounts.map(c=><option key={c.key} value={c.key}>{c.name}</option>)}</optgroup>):choices.map(c=><option key={c.key} value={c.key}>{c.name}</option>)}</select></label>
    <DaysFields limit={limit} warn={warn} setLimit={setLimit} setWarn={setWarn}/>
    <p className="text-xs text-text-secondary">Warns before the account goes too long without a trade.</p>
    {!next&&<p role="status" className="text-xs text-warning">Use whole days, with the warning shorter than the limit.</p>}</>}

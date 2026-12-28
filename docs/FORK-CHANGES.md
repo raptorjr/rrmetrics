@@ -1,3 +1,8 @@
+## Inactivity alerts: accounts grouped by provider (2026-12-28)
+
+- The account picker under Alerts → + Add alert → Activity is grouped by provider (TopstepX, CSV import, other brokers), with the same names as account management, which now shares the naming helper (`client/utils/providerLabel.js`). TradeZella history is left out: it is a one-time move into RR and never gets new trades.
+- Each watched account in the Activity section shows its provider in small text.
+
 ## Close all's "done" message goes by itself (2026-12-28)
 
 - After Close all, "Account was already flat" or "Account verified flat" stayed until the page was reloaded. It now goes after 6 seconds. A problem, or a flat account with an unresolved RR order, stays until the next Close all.

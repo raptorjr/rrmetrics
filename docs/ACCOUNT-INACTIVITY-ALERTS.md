@@ -16,7 +16,7 @@ Owner decisions (2026-12-28):
 - **Active accounts:** TopstepX's `Account/search` returns active accounts only. The journal sync and the connection status record the list (`recordProviderActiveAccounts`); an empty list is ignored as a likely hiccup. A provider without such a list leaves the flag unknown.
 - **Storage:** `rr_account_inactivity(owner, account_key, enabled, limit_days, warn_days, provider_active, active_checked_at, warned)`. A NULL setting means the default. TopstepX's own account settings are not used for this: the sync rewrites them every few minutes, and a change there restarts the live trade import.
 - **API:** `GET /api/account-inactivity` lists the accounts and their state; `POST` saves `{key, enabled, limitDays, warnDays}`.
-- **UI:** the Alerts popup (`InactivityAlerts.jsx`, `inactivityView.js`): an Activity section with each watched account, its rule and status, tap the name to edit, the bin turns it off. + Add alert → Activity watches another account.
+- **UI:** the Alerts popup (`InactivityAlerts.jsx`, `inactivityView.js`): an Activity section with each watched account, its rule and status, tap the name to edit, the bin turns it off. + Add alert → Activity watches another account; its picker is grouped by provider (names from `client/utils/providerLabel.js`, shared with account management) and leaves out TradeZella history, which is a one-time move into RR and never gets new trades. Each watched row shows its provider.
 
 ## Limits and ideas
 

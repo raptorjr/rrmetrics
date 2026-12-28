@@ -3,6 +3,7 @@ const {useConfirm}=require('../shared/AppModal');
 const { useEffect, useState } = React;
 const { authFetch } = require('../../helper.js');
 const { BROKER_CONFIGS } = require('../../hooks/useBrokerConnection');
+const { providerLabel: sharedProviderLabel } = require('../../utils/providerLabel');
 const TradeZellaMoveModal = require('./TradeZellaMoveModal');
 const { getTradePL } = require('../../utils/analytics');
 
@@ -130,16 +131,7 @@ const AccountManagementPanel = ({ triggerReload }) => {
   const visibleAccounts = expandedProvider && groups[expandedProvider] ? groups[expandedProvider] : [];
   const toggleProvider = provider => { setExpandedProvider(current => current === provider ? null : provider); setSelectedIds([]); };
   const toggleVisibleSelection = checked => setSelectedIds(checked ? visibleAccounts.map(account => account.id) : []);
-  const providerLabel = provider => {
-    const normalized = String(provider || '').trim().toLowerCase().replace(/[ _-]+/g, '');
-    if (['projectx', 'toptep', 'topstep'].includes(normalized)) return 'TopstepX';
-    if (normalized === 'tradezella') return 'TradeZella';
-    const configured = Object.values(BROKER_CONFIGS).find(config =>
-      config.key.toLowerCase().replace(/[ _-]+/g, '') === normalized
-      || config.label.toLowerCase().replace(/[ _-]+/g, '') === normalized
-    );
-    return configured?.label || String(provider || 'Other').split(/[_\s-]+/).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
-  };
+  const providerLabel = provider => sharedProviderLabel(provider, BROKER_CONFIGS);
   const providerIcon = provider => {
     const label = providerLabel(provider);
     if (label === 'TopstepX') return '/assets/img/topstep.png';
