@@ -1,3 +1,10 @@
+## Plain message when the device's clock is wrong (2026-12-28)
+
+- When the device's clock was more than two seconds behind, trading paused with "Market timestamp unavailable or clock mismatch". The message now says about how far behind the clock is and to sync it in the device's date and time settings.
+- The pause no longer flickers. Price time is compared with the moment the price arrived, not with the current time, so a slow clock no longer allows trading for a few seconds whenever the market is quiet. After a sync, the next price clears the message.
+- Prices that arrive 15 seconds or more late now say so, or that the clock may be ahead.
+- The clock is deliberately not corrected: after an order, RR searches TopstepX up to this device's time, so a slow clock could leave a new order unconfirmed. The limits are unchanged.
+
 ## Desktop chart Settings in groups (2026-12-28)
 
 - The desktop chart toolbar's Settings has the phone's groups on the left: Chart, Trades on chart, Order labels, Order confirmations and Advanced (the historical data cache). The menu keeps its size and opens on the group used last. Live and Virtual share it.
