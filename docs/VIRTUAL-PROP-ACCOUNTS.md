@@ -59,7 +59,7 @@ The Scaling Plan tiers are a table the trader enters (balance from → max contr
 
 Virtual Trading is bar-based: it knows completed candles, not every tick. Every check below runs at the same completed execution marks the engine already uses for its cash capital failure, and the server verifies the result from the original data as it does today.
 
-- **MLL:** the MLL level starts at starting balance minus the MLL amount. After each trading day it rises to end-of-day balance minus the MLL amount, never moves down, and stops at the lock level. If equity, including open P/L, touches the level, the account fails: working orders are cancelled, positions close, the failure is final and survives save and reopen. This reuses the existing liquidation path with the MLL level in place of zero.
+- **MLL:** the MLL level starts at starting balance minus the MLL amount. After each trading day it rises to end-of-day balance minus the MLL amount, never moves down, and stops at the lock level. If equity, including open P/L at the candle's worst price, touches the level, the account fails: working orders are cancelled, positions close, the failure is final and survives save and reopen. This reuses the existing liquidation path with the MLL level in place of zero.
 - **Daily Loss Limit (if set):** when the day's P/L including open positions reaches it, positions close, orders cancel and trading is paused until the next trading day. Not a failure.
 - **Max contracts:** an order that would take open contracts above the limit is refused with a short reason in the order ticket. Reducing and closing always work. In an XFA the limit comes from the Scaling Plan tier of the start-of-day balance.
 - **Close time:** at 15:08 CT new entries are refused; at 15:10 CT RR closes any open position and cancels working entries. This matches what Topstep's risk desk does.
@@ -107,12 +107,12 @@ Each stage is a set of small PRs into `feature/virtual-prop-accounts`, tested on
 
 - Several XFAs trading at once (Topstep allows five). Later, one journey could hold several XFAs that copy the same trades.
 - Commissions and fees per contract. RR's Virtual Trading is gross today. Adding costs per trade affects all Virtual accounts, so it is a separate decision.
-- Tick-level touches. Within a candle RR cannot know whether the MLL was touched before the target, so it decides at the completed candle. See open question 1.
+- Tick-level touches. Within a candle RR cannot know whether the MLL was touched before the target, so it decides at the completed candle, using the candle's worst price for open positions.
 - Other firms. The rule set fields are general enough that another firm can be entered by hand, but RR ships only the Topstep template for now.
 
 ## Open questions for the owner
 
-1. **MLL touch within a candle.** Use the candle's worst price for open positions (strict, closer to Topstep's "touching it at any point"), or its close (milder, can miss a touch)? Proposal: worst price.
+1. ~~MLL touch within a candle.~~ **Decided 2026-12-28:** use the candle's worst price for open positions, so a wick through the MLL fails the account, as Topstep's "touching it at any point" does.
 2. **Built-in template.** Ship the Topstep template as above, or start with empty rule sets only?
 3. **Consistency percentage** in the template: 55% (main Combine page) or 50% (other Topstep pages)?
 4. **Wallet.** Should a journey start with virtual cash that fees are paid from and that can run out, or only track spending without a limit? Proposal: track only.
