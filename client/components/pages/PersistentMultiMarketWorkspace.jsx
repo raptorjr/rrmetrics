@@ -27,7 +27,8 @@ const ReplayDiagnosticsButton=require('../shared/ReplayDiagnosticsButton');
 const {hasCurrentActionMark,hasShortActionGap,sameActionBook,prepareReplayAction}=require('../../utils/replayActionAlignment');
 const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
-const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
+const {createTrail}=require('../../utils/trailingStop');
+const {marketBook,changeMarketProtection,trailMarketStops,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
 const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalFailed,capitalExhausted}=require('../../utils/multiMarketLifecycle');
 const {syncMarketRisk}=require('../../utils/multiMarketRisk');
 const {workingOrders,validateQueuedOrderCapacity}=require('../../utils/replayOrderQueue');
@@ -211,6 +212,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
     notice:noticeRef.current,
     canContinue:()=>mounted.current&&visibleRef.current&&!closing.current&&playingRef.current&&modelRef.current===initial&&readyNow(initial),
     onFrame:(before,after)=>{if(mounted.current)collect(before,after);},
+    afterFrame:state=>trailFrameRef.current?.(state),
    });
    if(!mounted.current||modelRef.current?.loaded!==initial.loaded)return 0;
    if(batch.frames){
@@ -512,6 +514,52 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const splitBracket=(key,intent)=>mutate(key,'position.splitBracket',{orderId:intent.orderId,quantity:intent.quantity,moveQuantity:intent.moveQuantity,newPrice:intent.newPrice},m=>moveMarketBracketOrder(m.state,key,intent));
  const protect=(key,id,changes)=>mutate(key,'position.protect',{positionId:id,changes:changeFacts(changes)},m=>changeMarketProtection(m.state,key,id,changes));
  const breakeven=(key,id)=>{const m=modelRef.current,b=marketBook(m.state,key),sp=INSTRUMENT_SPECS[b?.instrument];if(b?.position?.id===id&&canMoveToBreakeven(b.position,b.lastBar.close,sp))void protect(key,id,{stopPrice:replayBreakevenPrice(b.position,sp),preserveTighterStops:true});};
+ // Trail, as in Live: every SL level moves the same number of ticks as the
+ // market's best completed close since Trail was pressed, keeping gaps, never
+ // back; TP untouched. Kept only in this tab, like Live: not saved. Turns
+ // itself off when the position closes or has no SL left.
+ const trailRef=useRef(null),trailBusy=useRef(false),[trailing,setTrailing]=useState(false);
+ const stopTrail=()=>{if(trailRef.current)traceAction('position.trailStopped',trailRef.current.key,{positionId:trailRef.current.positionId});trailRef.current=null;setTrailing(false);};
+ const hasStop=p=>!!p&&(p.dynamicBracket?p.dynamicBracket.stops.length>0:Number.isFinite(p.stopPrice));
+ const toggleTrail=key=>{
+  if(trailRef.current){stopTrail();return;}
+  const m=modelRef.current,b=m&&marketBook(m.state,key),p=b?.position;
+  if(lock.current||!canRequest(key,m)||!hasStop(p)||!b.lastBar)return;
+  const t=createTrail({direction:p.direction,tickSize:INSTRUMENT_SPECS[b.instrument].tickSize});
+  if(!t.start(b.lastBar.close))return;
+  trailRef.current={t,key,positionId:p.id};setTrailing(true);traceAction('position.trailStarted',key,{positionId:p.id,mark:b.lastBar.close});
+ };
+ // One Trail step on a state: the moved state, or null. During playback it
+ // runs after every replayed bar inside the batch; otherwise after a render.
+ const trailStep=state=>{
+  const tr=trailRef.current;if(!tr)return null;
+  const b=marketBook(state,tr.key);
+  if(!b?.position||b.position.id!==tr.positionId||!hasStop(b.position)){stopTrail();return null;}
+  const n=b.lastBar?tr.t.due(b.lastBar.close):0;if(!n)return null;
+  const r=trailMarketStops(state,tr.key,tr.positionId,n);
+  if(r.skip)return null;
+  traceAction('position.trail',tr.key,{positionId:tr.positionId,ticks:n,accepted:!r.error,error:r.error?briefError(r.error):undefined});
+  if(r.error){stopTrail();if(r.code!=='closed'&&r.code!=='no-stop')setError(r.error);return null;}
+  tr.t.done(n);return r.state;
+ };
+ const trailFrameRef=useRef(null);trailFrameRef.current=trailStep;
+ const [trailRetry,setTrailRetry]=useState(0);
+ useEffect(()=>{
+  const tr=trailRef.current;if(!tr||!model||trailBusy.current||!visibleRef.current||closing.current)return;
+  const b=marketBook(model.state,tr.key);
+  if(!b?.position||b.position.id!==tr.positionId||!hasStop(b.position)){stopTrail();return;}
+  if(!b.lastBar||!tr.t.due(b.lastBar.close))return;
+  // Busy (playback, a step or a save): look again once it is free.
+  if(lock.current){const held=lock.current;trailBusy.current=true;held.done.then(()=>{trailBusy.current=false;if(mounted.current)setTrailRetry(v=>v+1);});return;}
+  trailBusy.current=true;
+  let again=false;
+  void exclusive(async()=>{
+   const m=modelRef.current;if(trailRef.current!==tr||done(m))return;
+   // The chart is still showing the new candle: look again shortly.
+   if(!readyNow(m)){again=true;return;}
+   const moved=trailStep(m.state);if(moved)apply(m,{state:moved});
+  },false).catch(()=>{again=true;}).finally(()=>{trailBusy.current=false;if(again&&mounted.current&&trailRef.current===tr)setTimeout(()=>{if(mounted.current)setTrailRetry(v=>v+1);},150);});
+ },[model,trailRetry,trailing]);
  const menu=(ctx,key)=>{
   const m=modelRef.current;if(lock.current||!canRequest(key,m)||ctx.price==null){traceAction('workspace.menuRejected',key,{price:ctx.price});return [];}
   const b=marketBook(m.state,key),p=b.position,orders=workingOrders(b),sp=INSTRUMENT_SPECS[b.instrument],current=b.lastBar.close,clicked=snapReplayPrice(ctx.price,sp),items=[];
@@ -520,6 +568,8 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   if(p){
    items.push({label:'Close position',onSelect:()=>close(key,p.id)});
    if(canMoveToBreakeven(p,current,sp))items.push({label:'Move to breakeven',onSelect:()=>breakeven(key,p.id)});
+   if(trailRef.current?.key===key&&trailRef.current.positionId===p.id)items.push({label:'Stop trailing the stop-loss',onSelect:()=>stopTrail()});
+   else if(hasStop(p))items.push({label:'Trail the stop-loss',onSelect:()=>toggleTrail(key)});
    if(p.direction==='long'?clicked<current:clicked>current)items.push({label:p.dynamicBracket?'Set all stop losses':'Set stop loss',onSelect:()=>protect(key,p.id,{stopPrice:clicked})});
    if(p.direction==='long'?clicked>current:clicked<current)items.push({label:p.dynamicBracket?'Set all take profits':'Set take profit',onSelect:()=>protect(key,p.id,{targetPrice:clicked})});
    if(p.stopPrice!=null&&(!p.dynamicBracket||p.dynamicBracket.targets.length===1))items.push({label:'Remove stop loss',onSelect:()=>protect(key,p.id,{stopPrice:null})});
@@ -598,6 +648,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
   savePresets:async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||lock.current)return;presetSaveRef.current=true;setSavingPresets(true);try{const prefs=await saveTicketPreferences(authFetch,{presets:values});if(mounted.current){updateTicket({quantityPresets:prefs.presets,...(values[0]<=100&&modelRef.current?.ticket.quantity===ticket.quantity?{quantity:values[0]}:{})});setEditingPresets(false);setError('');}}catch{if(mounted.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(mounted.current)setSavingPresets(false);}},
   openPosition:(direction,options={})=>submit(m.activeKey,{direction,type:options.type??ticket.orderType,quantity:Number(options.quantity??ticket.quantity),price:options.price??ticket.orderPrice},options),
   cancelPendingOrder:id=>cancel(m.activeKey,id),closeFromChart:id=>close(m.activeKey,id),moveToBreakeven:()=>breakeven(m.activeKey,position?.id),
+  onTrail:()=>toggleTrail(m.activeKey),trailing:trailing&&trailRef.current?.key===m.activeKey&&trailRef.current.positionId===position?.id,trailAvailable:hasStop(position)&&!failed&&ready&&!finished&&(fresh(state,active)||playing&&hasShortActionGap(state,active)),
   blocked:direction=>failed||!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
   displayBlocked:direction=>failed||!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
   closeDisabled:failed||!ready||!(fresh(state,active)||playing&&hasShortActionGap(state,active)),displayCloseDisabled:failed||!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key),compactPositions:true,marketLabel:market?.label}:null;
