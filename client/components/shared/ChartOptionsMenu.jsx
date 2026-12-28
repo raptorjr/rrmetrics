@@ -35,7 +35,7 @@ function ChartOptionsMenu({chart,onClose,developerTools=false,technical=null,sho
       <button type="button" className="rr-chart-option justify-center" disabled={!chart.canUndo} onClick={chart.undo}>Undo</button>
       <button type="button" className="rr-chart-option justify-center" disabled={!chart.canRedo} onClick={chart.redo}>Redo</button>
      </div>
-     <div role="group" aria-label="Chart theme" className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-bg-input p-1">{THEMES.map(([key,label])=><button key={key} type="button" aria-pressed={chart.theme===key} onClick={()=>chart.chooseTheme(key)} className={'rounded-md min-h-[36px] text-sm '+(chart.theme===key?'bg-accent text-accent-text':'text-text-secondary')}>{key==='app'?'Follow RR':label}</button>)}</div>
+     <div role="group" aria-label="Chart theme" className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-bg-input p-1">{THEMES.map(([key,label])=><button key={key} type="button" aria-pressed={chart.theme===key} onClick={()=>chart.chooseTheme(key)} className={'rounded-md min-h-[36px] text-sm '+(chart.theme===key?'bg-accent text-accent-text':'text-text-secondary')}>{label}</button>)}</div>
     </div>
     <div className="rr-chart-options">
      <Row label="Trades on chart" value={ready?tradesSummary(settings.executionHistory):''} onClick={()=>setPage('trades')}/>

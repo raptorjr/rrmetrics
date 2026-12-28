@@ -1,3 +1,10 @@
+## Desktop chart Settings in groups (2026-12-28)
+
+- The desktop chart toolbar's Settings has the phone's groups on the left: Chart, Trades on chart, Order labels, Order confirmations and Advanced (the historical data cache). The menu keeps its size and opens on the group used last. Live and Virtual share it.
+- No Save or Cancel: each change is saved as it is made, by the same code as on the phone. A failed save is shown and the change put back; an invalid number of trades goes back to the last valid one. Reset defaults now asks first, because it takes effect at once.
+- TradeCanvas's own settings open from Chart, More chart settings, with a back arrow and no OK or Cancel. Their separate toolbar button is gone, so there is one settings button. The chart's right-click menu still opens them as before.
+- No setting is removed, and the saved preferences are unchanged.
+
 ## Win Rate tile layout (2026-12-28)
 
 - On a low, wide Win Rate tile the percentage was drawn on top of the gauge and the win/loss counts were cut off; the narrow tile lost its coloured bar. Since the start screen change of 2026-12-24 the app stylesheet loads at the end of the page, so its general layout classes overrode the tile's own rules, which sat in a `<style>` inside the component. The rules now live in `globals.css`, like those of the Average Win/Loss tile. The numbers were never affected.
