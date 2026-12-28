@@ -1,3 +1,7 @@
+## Settings gear in the toolbar's corner (2026-12-28)
+
+- The chart toolbar's Settings is a gear alone, without the word, at the far right of the toolbar, where RR's other gears are. Its name stays for screen readers and as the tooltip. It still never folds under "more".
+
 ## Trading stays ready after switching tabs (2026-12-28)
 
 - Every return to the RR tab, even after one second, closed the price and account connections and built them again. Until a new price and a verified account had arrived, trading paused with "Waiting for a fresh WebSocket quote or trade".

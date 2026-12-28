@@ -34,7 +34,12 @@ module.exports=async function checkChartSettings(browser,output){
     const root=page.locator('[data-live-workspace]'),menu=page.getByRole('dialog',{name:'Settings',exact:true}),group=name=>menu.getByRole('navigation').getByRole('button',{name,exact:true}).click();
     const open=()=>root.locator('.tcw-grid-active-toolbar').getByRole('button',{name:'Settings',exact:true}).click();
     assert.equal(await root.locator('[data-tcw-part~="toolbar.settings"]:visible').count(),0,'one settings button only');
-    await open();await menu.waitFor();
+    {
+      const gear=await root.locator('.tcw-grid-active-toolbar').evaluate(wrap=>{const b=wrap.querySelector('[data-host-button="rr-trading-settings"]'),bar=b.closest('.tcw-toolbar'),shown=[...bar.children].filter(c=>c.getClientRects().length&&!c.matches('.tcw-toolbar-spacer,.tcw-toolbar-sep'));return {parent:b.parentElement===bar,last:shown.at(-1)===b,text:b.textContent.trim(),gap:Math.round(bar.getBoundingClientRect().right-b.getBoundingClientRect().right)};});
+      assert.deepEqual([gear.parent,gear.last,gear.text],[true,true,''],'the gear alone, in the far right corner '+JSON.stringify(gear));
+      assert.ok(gear.gap<=12,'the gear is at the right edge '+JSON.stringify(gear));
+    }
+    await shot('toolbar');await open();await menu.waitFor();
     assert.equal(await menu.getByRole('button',{name:/Save|Cancel/}).count(),0,'changes save themselves');
     const navigation=menu.getByRole('checkbox',{name:'Show chart navigation buttons'});
     await page.waitForFunction(()=>!document.querySelector('[data-chart-settings] input[type=checkbox]').disabled);
