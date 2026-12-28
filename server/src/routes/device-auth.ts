@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { createHash, randomBytes } from 'node:crypto';
 import { bodyLimit } from 'hono/body-limit';
@@ -14,6 +14,15 @@ type AppEnv = { Bindings: Env; Variables: AuthContext };
 const cookieOpts = { httpOnly: true, secure: true, sameSite: 'Lax' as const, path: '/' };
 const bootstrapOpts = { ...cookieOpts, sameSite: 'Strict' as const };
 const REQUEST_COOKIE = '__Host-rr_device_request';
+export const KNOWN_DEVICE_COOKIE = '__Host-rr_device_known';
+// Browsers cap cookie lifetime at 400 days; every unlock renews it. Locking
+// keeps it, because a locked browser is still a known one.
+const KNOWN_DEVICE_SECONDS = 400 * 24 * 60 * 60;
+function rememberDevice(c: Context<AppEnv>, credentialId: string | undefined, renew = true) {
+  const token = credentialId ? deviceStore(c.get('db')).knownDeviceToken(c.get('user').id, credentialId) : null;
+  if (token && (renew || getCookie(c, KNOWN_DEVICE_COOKIE) !== token))
+    setCookie(c, KNOWN_DEVICE_COOKIE, token, { ...bootstrapOpts, maxAge: KNOWN_DEVICE_SECONDS });
+}
 const requestStores = new WeakMap<object, DeviceAccessRequests>();
 function accessRequests(db: AuthContext['db']) {
   let requests = requestStores.get(db);
@@ -50,6 +59,8 @@ export function createDeviceRoutes(siteForRequest: () => DeviceSite | null = con
   app.post('/api/device/status', c => {
     const site = siteForRequest()!, owner = c.get('user').id, db = c.get('db'), store = deviceStore(db);
     const current = readDeviceSession(db, owner, getCookie(c, DEVICE_COOKIE), c.req.header('Host'), site);
+    // Also marks browsers that were unlocked before this marker existed.
+    if(current)rememberDevice(c,current.credentialId,false);
     const requests=accessRequests(db);
     const history=current?requests.list(owner,site):[];
     // Only authenticated browsers receive saved profile display preferences.
@@ -60,7 +71,10 @@ export function createDeviceRoutes(siteForRequest: () => DeviceSite | null = con
       pendingRequests:history.filter(r=>r.state==='pending').length,
       accessRequests:history, displayPreferences,
       ownRequest:!current?requests.browserRequest(owner,site,getCookie(c,REQUEST_COOKIE)):null,
-      recoveryAvailable: !!digestForRequest(), devices: current ? store.listCredentials(owner) : [], currentCredential: current?.credentialId ?? null });
+      recoveryAvailable: !!digestForRequest(),
+      knownDevice: !!current || store.isKnownDevice(owner, getCookie(c, KNOWN_DEVICE_COOKIE), site),
+      hasPasskeys: store.listCredentials(owner).some(d => d.origin === site.origin && d.rpId === site.rpId),
+      devices: current ? store.listCredentials(owner) : [], currentCredential: current?.credentialId ?? null });
   });
   // Every registration (including recovery and additional credentials) requires
   // the administrator key, never an anonymous or legacy-cookie enrollment.
@@ -87,6 +101,7 @@ export function createDeviceRoutes(siteForRequest: () => DeviceSite | null = con
       if (!session) return c.json({ error: 'Passkey enrollment failed. Start again.' }, 403);
       store.revokeSession(owner, getCookie(c, DEVICE_COOKIE));
       setCookie(c, DEVICE_COOKIE, session.token, { ...cookieOpts, maxAge: DEVICE_SESSION_MS / 1000 });
+      rememberDevice(c, body?.response?.id);
       return c.json({ authenticated: true, expiresAt: session.expiresAt });
     });
     app.post('/api/device/login/' + phase, async c => {
@@ -107,6 +122,7 @@ export function createDeviceRoutes(siteForRequest: () => DeviceSite | null = con
       if (!session) return c.json({ error: 'Passkey login failed. Start again.' }, 403);
       store.revokeSession(owner, getCookie(c, DEVICE_COOKIE));
       setCookie(c, DEVICE_COOKIE, session.token, { ...cookieOpts, maxAge: DEVICE_SESSION_MS / 1000 });
+      rememberDevice(c, body?.response?.id);
       return c.json({ authenticated: true, expiresAt: session.expiresAt });
     });
   }
@@ -176,6 +192,7 @@ export function createDeviceRoutes(siteForRequest: () => DeviceSite | null = con
       store.revokeSession(owner,getCookie(c,DEVICE_COOKIE));
       deleteCookie(c,REQUEST_COOKIE,bootstrapOpts);
       setCookie(c,DEVICE_COOKIE,session.token,{...cookieOpts,maxAge:DEVICE_SESSION_MS/1000});
+      rememberDevice(c, body?.response?.id);
       return c.json({authenticated:true,expiresAt:session.expiresAt});
     });
   }
