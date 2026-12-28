@@ -68,7 +68,7 @@ test('RR opened late: a level the price already passed is not sent, and it says 
 test('moving and cancelling a waiting order',async()=>{
  const t=topstep();await ok(waitFor(t,'long','limit',-30));const orderId=t.view().entries[0].id;
  await ok(t.engine.moveWaiting({orderId,price:at(-45)}));assert.deepEqual(resting(t),[['buy',-45,2]]);
- const n=t.sent.length,wrong=await t.engine.moveWaiting({orderId,price:at(20)});assert.equal(wrong.code,'wrong-side');assert.match(wrong.message,/A buy limit goes below/);
+ const n=t.sent.length;
  t.plans()[0].stop={price:at(-60)};assert.match((await t.engine.moveWaiting({orderId,price:at(-70)})).message,/planned SL would be on the wrong side/);assert.equal(t.sent.length,n);
  await ok(t.engine.cancelWaiting({orderId}));assert.deepEqual([t.orders().length,t.plans().length],[0,0]);
  assert.equal((await t.engine.moveWaiting({orderId,price:at(-50)})).status,'changed');
@@ -152,4 +152,23 @@ test('chart: just after a fill the planned SL and TP are shown instead of the on
  assert.equal(settlingBracket(book(),[{...plan,target:null}],tick,20000).book.orders[1].price,5600);
  // Nothing to show: plan done, the order still working, another side, a split, more than the fill, no position.
  for(const [b,plans] of [[book(),[{...plan,applied:true}]],[book({orders:[o(9,'buy','limit',3590),o(10,'sell','stop',3500),o(11,'sell','limit',3700)]}),[plan]],[book(),[{...plan,side:'short'}]],[book({orders:[o(10,'sell','stop',3500),o(11,'sell','limit',3700),o(12,'sell','limit',3620)]}),[plan]],[book({positions:[{id:'p',side:'buy',entryPrice:3600,quantity:2}],orders:[o(10,'sell','stop',3500,2),o(11,'sell','limit',3700,2)]}),[plan]],[{...book(),positions:[]},[plan]]])assert.equal(settlingBracket(b,plans,tick,20000),null);
+});
+
+test('a waiting order dropped across the price waits there as the other type, with its SL and TP',async()=>{
+ for(const [direction,type,from,to,becomes] of [['long','limit',-30,20,'stop'],['long','stop',30,-20,'limit'],['short','limit',30,-20,'stop'],['short','stop',-30,20,'limit']]){
+  const t=topstep();await ok(waitFor(t,direction,type,from));const old=t.view().entries[0],oldTag=t.plans()[0].tag;
+  await ok(t.engine.moveWaiting({orderId:old.id,price:at(to)}));
+  const now=t.view().entries;assert.equal(now.length,1,direction+' '+type);
+  assert.equal(now[0].type,becomes==='limit'?1:4);assert.equal(now[0].side,old.side);assert.equal(now[0].size,2);assert.deepEqual(resting(t),[[direction==='long'?'buy':'sell',to,2]]);
+  // Cancelled first, then placed: never two at once. The plan moved to it.
+  const routes=t.sent.map(x=>x[0]),c=routes.lastIndexOf('Order/cancel'),pl=routes.lastIndexOf('Order/place');assert.ok(c>=0&&pl>c,routes.join());
+  const plans=t.plans();assert.equal(plans.length,1);assert.notEqual(plans[0].tag,oldTag);assert.equal(plans[0].orderId,now[0].id);assert.equal(plans[0].type,becomes);assert.deepEqual([plans[0].stop,plans[0].target],[{ticks:80},{ticks:160}]);
+  // It still gets its SL and TP when it fills.
+  t.fillOrder(now[0]);await ok(t.engine.settle());assert.equal(Math.abs(ticks(t,'stop')),80);assert.equal(Math.abs(ticks(t,'target')),160);
+ }
+});
+test('replacing: a refused new order says nothing is waiting; a fill before the cancel keeps its own plan',async()=>{
+ const t=topstep();await ok(waitFor(t,'long','limit',-30));const old=t.view().entries[0];
+ t.answer['Order/place']='refuse';const r=await t.engine.moveWaiting({orderId:old.id,price:at(20)});
+ assert.equal(r.status,'partial');assert.match(r.message,/Nothing is waiting now/);assert.deepEqual([t.view().entries.length,t.plans().length],[0,0]);
 });

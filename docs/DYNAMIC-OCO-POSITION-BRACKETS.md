@@ -171,6 +171,8 @@ Owner decisions, a trial to be judged in use:
 
 `settle` runs when the account view no longer matches the plans. It decides from TopstepX's own answers and does nothing while an answer is missing. What became of an order that is gone comes from the live stream's report when the stream is whole and the report is complete (owner decision 2026-12-28, `client/utils/practiceStreamOrder.js`); otherwise from `Order/searchById`. When the first account read already shows TopstepX's bracket after a fill, it is moved without reading again.
 
+A waiting entry dropped across the price becomes the other type at that price (owner decision 2026-12-28): a buy limit above the price waits as a buy stop, a sell stop above the price as a sell limit, and so on. TopstepX cannot change an order's type, so `retype` cancels the order and then places the new one, never both at once, and moves its SL/TP plan to the new order. If it filled just before the cancel, its own plan stays and nothing new is placed.
+
 Just after a waiting entry fills, the chart shows the planned SL and TP instead of TopstepX's own until RR has moved them, for at most 3 seconds (`settlingBracket`, owner decision 2026-12-28).
 
 A released move of a waiting order or of its planned SL/TP stays where it was dropped until TopstepX or the saved plan shows it, a refusal or a short timeout, like every other order move.
