@@ -1,3 +1,8 @@
+## Order ticket: fewer lines when trading is closed, no hidden orders (2026-12-28)
+
+- The "Practice entry paused · Topstep trading closed" line under the order ticket is gone; the status under the chart already says when trading resumes. Other paused reasons (waiting for account data, no fresh price) still show.
+- Working orders lists only orders that are on the chart. A Position Bracket leg parked far away, which the chart does not draw, is no longer listed as "hidden · no SL/TP".
+
 ## Trail button: the SL follows the market (2026-12-28)
 
 - A **Trail** button next to BE (Live on TopstepX and Virtual Trading) and a "Trail the stop-loss" chart menu item. While on, every SL line moves with the market's best price, keeping its distance and the gaps between split lines; it never moves back. Turn it off with the same button; it turns off by itself when the position closes.
