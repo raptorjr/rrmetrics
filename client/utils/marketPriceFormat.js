@@ -23,6 +23,10 @@ function marketDecimals(symbol,metadata){
  if(Number.isInteger(metadata?.decimals)&&metadata.decimals>=0&&metadata.decimals<=12)return metadata.decimals;
  return tickDecimals(ticks[marketRoot(symbol)]);
 }
+// The smallest price step, or null when it is not known.
+function marketTick(symbol,metadata){
+ return tickDecimals(metadata?.tickSize)!==null?metadata.tickSize:ticks[marketRoot(symbol)]??null;
+}
 function formatMarketPrice(value,decimals,locale){
  if(!Number.isFinite(value))return '—';
  const fixed=Number.isInteger(decimals)&&decimals>=0&&decimals<=12;
@@ -44,4 +48,4 @@ function applyChartMarketPrecision(chart,decimals){
  if(market?.pricePrecision===decimals)return;
  chart.setMarket({...market,type:market?.type??'futures',pricePrecision:decimals});
 }
-module.exports={tickDecimals,marketRoot,marketDecimals,formatMarketPrice,tradePriceDecimals,applyChartMarketPrecision};
+module.exports={tickDecimals,marketRoot,marketDecimals,marketTick,formatMarketPrice,tradePriceDecimals,applyChartMarketPrecision};

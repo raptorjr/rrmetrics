@@ -536,8 +536,10 @@ async function main() {
     const trades=phone.getByRole('dialog',{name:'Trades on chart',exact:true});
     await trades.getByRole('radio',{name:'Last',exact:true}).check();
     await trades.getByLabel('Number of completed trades').fill('0');
-    await trades.getByRole('button',{name:'Back',exact:true}).click();
     await trades.getByRole('alert').waitFor();
+    // A number that is not valid goes back to the last one that was.
+    await trades.getByRole('button',{name:'Back',exact:true}).click();
+    await options.getByRole('button',{name:/^Trades on chart\s*Last 5$/}).click();
     assert.equal(await trades.getByRole('button',{name:'Done'}).count(),0,'a page that saves itself has no Done button');
     await trades.getByLabel('Number of completed trades').fill('7');
     await trades.getByRole('button',{name:'Back',exact:true}).click();
@@ -550,8 +552,14 @@ async function main() {
     await options.getByRole('button',{name:'More chart settings',exact:true}).click();
     const nativeSettings=phone.locator('.tcw-set[role="dialog"]');
     await nativeSettings.waitFor();
-    await nativeSettings.locator('.tcw-modal-close').click();
+    assert.equal(await nativeSettings.locator('[data-act="ok"],[data-act="cancel"]').count(),0,'changes are kept as they are made');
+    await nativeSettings.locator('.tcw-modal-back').click();
     await nativeSettings.waitFor({state:'hidden'});
+    await options.getByRole('button',{name:'More chart settings',exact:true}).click();
+    await nativeSettings.waitFor();
+    await nativeSettings.locator('.tcw-modal-close:not(.tcw-modal-back)').click();
+    await nativeSettings.waitFor({state:'hidden'});
+    assert.equal(await options.count(),0);
     await compact.waitFor();
     assert.equal(await compact.locator('.tcw-grid-active-toolbar').isVisible(),false);
     await chartControls.getByRole('button',{name:'Indicators',exact:true}).click();

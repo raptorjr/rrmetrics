@@ -294,4 +294,9 @@ test('phone charts let the price column fit its numbers; desktop keeps the defau
  assert.equal('minPriceAxisWidth' in hostTradingOptions(undefined,()=>'',intervals).chartOptions,false);
  const {Chart}=require('@tradecanvas/chart');
  assert.match(String(Chart),/minPriceAxisWidth/,'the installed chart must support the option');
+ // The phone's Auto switch, the settings opened from RR's own menu and the finger's price step.
+ assert.equal(hostTradingOptions(undefined,()=>'',intervals,true).autoScaleCorner,true);
+ assert.equal('autoScaleCorner' in hostTradingOptions(undefined,()=>'',intervals),false);
+ assert.equal(typeof Chart.prototype.setCrosshairPriceStep,'function');
+ assert.equal(typeof require('@tradecanvas/chart/widget').ChartWidget.prototype.openSettings,'function');
 });
