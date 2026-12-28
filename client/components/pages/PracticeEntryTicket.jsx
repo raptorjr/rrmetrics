@@ -1,6 +1,7 @@
 const {hiddenTicketMessage}=require('../../utils/chartFullScreen');
 const {friendlyContract}=require('../../utils/liveTradeHistory');
 const tradingTrace=require('../../utils/tradingDiagnostics');
+const {streamFinishedOrder}=require('../../utils/practiceStreamOrder');
 const {createAutomatedScenario,pendingScenarioExitKey,lateScenarioResult,SAMPLE}=require('../../utils/practiceAutomatedScenario');
 const {parsePracticeTest,createAutomatedSuite,readOnlyFlatRecovery}=require('../../utils/practiceAutomatedSuite');
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
@@ -441,7 +442,10 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   // Problems are shown on the chart too: that is where the finger is.
   const problem=text=>{const message=text&&other?friendlyContract(other.contractId)+': '+text:text;setError(message);if(message)onBracketNotice?.({text:message});};
   try{
-   const tools=directTools(),engine=createBracketTrading({io:tools.io,contractId:other?.contractId??contractId,tickSize:other?.tickSize??spec.tickSize,plans:planStore,
+   // The stream's report of an order that has finished, when the stream is
+   // whole; null sends the engine to TopstepX instead.
+   const streamOrder=orderId=>streamFinishedOrder(getPracticeFastView?.(),accountId,orderId);
+   const tools=directTools(),engine=createBracketTrading({io:{...tools.io,streamOrder},contractId:other?.contractId??contractId,tickSize:other?.tickSize??spec.tickSize,plans:planStore,
     mark:()=>{if(other)return null;const s=scope.current;return s&&s.contractId===contractId&&practiceMarketReadiness(true,s.series,s.instrument,contractId).ready?s.series.price:null;}});
    const outcome=await guard.runNew(async()=>{await tools.verify();return task(engine);});
    tradingTrace.record('bracket-result',{bracketStatus:outcome.status,bracketCode:outcome.code});
@@ -468,14 +472,16 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  },[tidyKey,canManage,staleSnapshot,tidyTurn]);
  // A waiting entry filled, or the position it was to add to is gone. Also
  // looked at when RR opens again. A new state is looked at almost at once.
- const myPlans=waitingPlans.filter(p=>p.accountId===accountId&&p.contractId===contractId),settled=useRef({key:null,tries:0}),[settleTurn,setSettleTurn]=useState(0);
+ const myPlans=waitingPlans.filter(p=>p.accountId===accountId&&p.contractId===contractId),settled=useRef({key:null,tries:0}),settleSeen=useRef({key:null,at:0}),[settleTurn,setSettleTurn]=useState(0);
  const waitPosition=position?{side:position.direction,size:position.quantity}:null,waitOrders=orders.map(o=>({id:o.providerId,fillVolume:o.fillVolume}));
  const settleNow=myPlans.length&&needsSettle(myPlans,waitPosition,waitOrders)?settleKey(myPlans,waitPosition,waitOrders):null;
  useEffect(()=>{
   if(!settleNow||!canManage||staleSnapshot||running.current)return;
   const last=settled.current,tries=last.key===settleNow?last.tries:0;if(tries>=4)return;
+  if(settleSeen.current.key!==settleNow){settleSeen.current={key:settleNow,at:performance.now()};tradingTrace.record('waiting-settle',{stage:'seen'});}
   const timer=setTimeout(()=>{
    if(running.current)return;
+   tradingTrace.record('waiting-settle',{stage:'start',durationMs:performance.now()-settleSeen.current.at});
    settled.current={key:settleNow,tries:tries+1};
    void runBracket(engine=>engine.settle(),canManage,true).then(()=>setTimeout(()=>{if(scope.current)setSettleTurn(n=>n+1);},2000));
   },tries?1000:50);

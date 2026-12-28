@@ -321,7 +321,10 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
     try{await plans.remove(plan.tag);}catch{return 'unclear';}
     continue;
    }
-   let o;try{o=await io.readOrder(plan.orderId);}catch{return 'unclear';}
+   // The stream's own report of a finished order is enough (owner decision
+   // 2026-12-28, as for order checks since 2026-12-21); otherwise ask TopstepX.
+   let o=null;try{o=io.streamOrder?.(plan.orderId)??null;}catch{o=null;}
+   if(!o)try{o=await io.readOrder(plan.orderId);}catch{return 'unclear';}
    // Filled, cancelled, expired or rejected. Anything else is still moving.
    if(![2,3,4,5].includes(o.status))return 'unclear';
    states.push({plan,working:false,filled:o.fillVolume??(o.status===2?plan.size:0),time:String(o.updateTimestamp??'')});
@@ -341,7 +344,8 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
     const own=fresh.filter(s=>s.plan.side===p.side&&s.plan.seen!=='same').sort((a,b)=>a.time.localeCompare(b.time));
     // All of the position comes from these orders: this fill opened it.
     if(own.length&&p.size<=own.reduce((n,s)=>n+s.filled,0)){
-     const native=(await until(v=>!v.position||!!v.stop&&!!v.target,BRACKET_MS)).view;
+     // TopstepX adds its bracket with the fill; the first read usually has it.
+     const native=view.stop&&view.target?view:(await until(v=>!v.position||!!v.stop&&!!v.target,BRACKET_MS)).view;
      if(!native?.position)return 'again';
      const first=own[0].plan;
      if(!native.stop){notes.problem=true;notes.push('No SL from TopstepX. This position has no stop. Set TopstepX to Position Brackets with the automatic bracket on.');}

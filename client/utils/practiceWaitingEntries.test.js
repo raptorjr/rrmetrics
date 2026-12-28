@@ -3,7 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {FAR_TICKS}=require('./practiceBracketTrading');
 const {bracketBook}=require('./practiceBracketDisplay');
-const {needsSettle,markWaiting,waitingBook,waitingGesture,otherMarketsToSettle}=require('./practiceWaitingEntries');
+const {needsSettle,markWaiting,waitingBook,waitingGesture,otherMarketsToSettle,pendingWaitingBook,waitingPendingOver}=require('./practiceWaitingEntries');
 const {topstep,tick,r}=require('./testing/fakeTopstep');
 const MARK=3642.4,at=n=>r(MARK+n*tick);
 const ticks=(t,kind)=>{const v=t.view();return Math.round(((v[kind].stopPrice??v[kind].limitPrice)-v.position.averagePrice)/tick);};
@@ -86,6 +86,17 @@ test('an unknown answer about an order decides nothing',async()=>{
  const t=topstep();await ok(waitFor(t,'long','limit',-30));t.fillOrder(t.view().entries[0]);t.io.readOrder=async()=>({status:1});const n=t.sent.length;
  assert.equal((await t.engine.settle()).status,'unclear');assert.equal(t.sent.length,n);assert.equal(t.plans().length,1);
 });
+test('a fill the stream reported is settled without asking TopstepX about the order again',async()=>{
+ const t=topstep();await ok(waitFor(t,'long','limit',-30));const entry=t.view().entries[0];t.fillOrder(entry);
+ const asked=[],direct=t.io.readOrder;t.io.readOrder=async n=>{asked.push(n);return direct(n);};
+ t.io.streamOrder=n=>n===entry.id?{id:n,status:2,fillVolume:entry.size,updateTimestamp:new Date().toISOString()}:null;
+ await ok(t.engine.settle());
+ assert.deepEqual(asked,[]);assert.equal(ticks(t,'stop'),-80);assert.equal(ticks(t,'target'),160);
+ // Without a report from the stream it asks, as before.
+ const u=topstep();await ok(waitFor(u,'long','limit',-30));u.fillOrder(u.view().entries[0]);
+ const read=[],own=u.io.readOrder;u.io.readOrder=async n=>{read.push(n);return own(n);};u.io.streamOrder=()=>null;
+ await ok(u.engine.settle());assert.equal(read.length,1);assert.equal(ticks(u,'stop'),-80);
+});
 test('a new limit or stop against the position is one of its lines',async()=>{
  const t=await opened(6);await ok(t.engine.exitLine({kind:'target',price:at(60),quantity:2,seen:t.seen()}));
  assert.deepEqual(t.view().inner.map(o=>[o.limitPrice,o.size]),[[at(60),2]]);assert.equal(ticks(t,'target'),150);
@@ -107,4 +118,25 @@ test('chart: waiting orders say what they do, show planned lines and are never a
  assert.equal(needsSettle(plans,null,seen),false);assert.equal(needsSettle(plans,null,seen.slice(1)),true);assert.equal(needsSettle(plans,{side:'long',size:2},seen),true);
  const books={x:{contractId:'C',fresh:true,positions:[],orders:[orders[1]]}},markets=[{key:'C',contract:{tickSize:tick}}];
  assert.deepEqual(otherMarketsToSettle([],books,markets,'A',plans).map(m=>[m.contractId,m.settle]),[['C',true]]);assert.deepEqual(otherMarketsToSettle([],books,markets,'C',plans),[]);
+});
+
+test('chart: a released move of a waiting order or its planned SL is shown where it was dropped until the book shows it',()=>{
+ const plan={tag:'rrp-en-1',accountId:77,contractId:'C',orderId:1,side:'long',type:'limit',size:2,stop:{ticks:50},target:{price:3650},seen:null,applied:false,placedAt:1};
+ const order=price=>({id:'provider:77:order:1',side:'buy',type:'limit',price,quantity:2,meta:{providerStatus:1,parentOrderId:null,fillVolume:0}});
+ const book=price=>waitingBook(markWaiting({contractId:'C',positions:[],orders:[order(price)]},[plan]),tick,true),prices=b=>b.orders.map(o=>[o.id,o.price]);
+ const before=book(3600);
+ // The order moves; the SL kept in ticks moves with it, the TP at a fixed price stays.
+ const move=waitingGesture(before,'modify',{orderId:'provider:77:order:1',newPrice:3590});
+ assert.deepEqual(prices(pendingWaitingBook(before,move,tick)),prices(book(3590)));
+ assert.equal(waitingPendingOver(before,move,tick),false);assert.equal(waitingPendingOver(book(3590),move,tick),true);
+ // A planned SL dragged alone, and one taken away.
+ const line=waitingGesture(before,'modify',{orderId:'rr-plan:rrp-en-1:stop',newPrice:3570});
+ assert.equal(pendingWaitingBook(before,line,tick).orders.find(o=>o.id==='rr-plan:rrp-en-1:stop').price,3570);
+ assert.equal(waitingPendingOver(before,line,tick),false);
+ const gone=waitingGesture(before,'cancel',{orderId:'rr-plan:rrp-en-1:stop'});
+ assert.equal(pendingWaitingBook(before,gone,tick).orders.some(o=>o.id==='rr-plan:rrp-en-1:stop'),false);
+ assert.equal(waitingPendingOver(waitingBook(markWaiting({contractId:'C',positions:[],orders:[order(3600)]},[{...plan,stop:null}]),tick,true),gone,tick),true);
+ // An order that is gone ends the wait; anything else is shown unchanged.
+ assert.equal(waitingPendingOver({...before,orders:[]},move,tick),true);
+ assert.equal(pendingWaitingBook(before,{action:'cancel',orderId:1},tick),before);
 });

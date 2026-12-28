@@ -89,6 +89,39 @@ function waitingGesture(book,name,payload){
  if(name!=='modify'||!positive(payload.newPrice))return null;
  return line?{action:'plan',tag:o.meta.planTag,kind:line,price:payload.newPrice,entry:o.meta.planEntry}:{action:'move',orderId:o.meta.waiting.orderId,price:payload.newPrice};
 }
+// A released move shown where it was dropped until TopstepX or the saved
+// plan shows it: a waiting order and its planned SL/TP move together, a
+// planned SL or TP moves alone or is taken away. gesture: waitingGesture's
+// result. Anything not found is shown as it is.
+const near=(a,b,tickSize)=>Math.abs(a-b)<tickSize/2;
+function pendingWaitingBook(book,gesture,tickSize){
+ if(!book?.waiting||!gesture||!positive(tickSize))return book;
+ if(gesture.action==='move'){
+  const entry=book.orders.find(o=>o.meta?.waiting?.orderId===gesture.orderId);
+  if(!entry||!positive(gesture.price))return book;
+  const plan=entry.meta.waiting;
+  return {...book,orders:book.orders.map(o=>o===entry?{...o,price:gesture.price}:o.meta?.planLine&&o.meta.planTag===plan.tag?{...o,price:plannedPrice(plan,o.meta.planLine,gesture.price,tickSize)??o.price,meta:{...o.meta,planEntry:gesture.price}}:o)};
+ }
+ if(gesture.action==='plan'){
+  const id='rr-plan:'+gesture.tag+':'+gesture.kind;
+  if(gesture.price===null)return {...book,orders:book.orders.filter(o=>o.id!==id)};
+  return positive(gesture.price)?{...book,orders:book.orders.map(o=>o.id===id?{...o,price:gesture.price}:o)}:book;
+ }
+ return book;
+}
+// The book itself now shows the released move (or the order or line is gone).
+function waitingPendingOver(book,gesture,tickSize){
+ if(!book||!gesture)return true;
+ if(gesture.action==='move'){
+  const entry=book.orders?.find(o=>o.meta?.waiting?.orderId===gesture.orderId);
+  return !entry||near(entry.price,gesture.price,tickSize);
+ }
+ if(gesture.action==='plan'){
+  const line=book.orders?.find(o=>o.id==='rr-plan:'+gesture.tag+':'+gesture.kind);
+  return gesture.price===null?!line:!line||near(line.price,gesture.price,tickSize);
+ }
+ return true;
+}
 // Markets not on screen where a waiting entry may have filled. extra: markets
 // already on the list for another reason.
 function otherMarketsToSettle(extra,books,markets,activeKey,plans){
@@ -101,4 +134,4 @@ function otherMarketsToSettle(extra,books,markets,activeKey,plans){
  }
  return [...out.values()];
 }
-module.exports={otherMarketsToSettle,ENTRY_TAG,validPlan,validLevel,restoredWaitingEntries,upsertPlan,withoutPlan,seenFor,entryPlaced,plannedPrice,beyondEntry,needsSettle,settleKey,markWaiting,waitingEffect,waitingBook,waitingGesture};
+module.exports={otherMarketsToSettle,ENTRY_TAG,validPlan,validLevel,restoredWaitingEntries,upsertPlan,withoutPlan,seenFor,entryPlaced,plannedPrice,beyondEntry,needsSettle,settleKey,markWaiting,waitingEffect,waitingBook,waitingGesture,pendingWaitingBook,waitingPendingOver};
