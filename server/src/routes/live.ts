@@ -449,6 +449,9 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
   const revision=accountDemand.revision(demandScope),startedAt=performance.now(),startedWall=Date.now();
   const retained=retainedUserHubs.get(id),model=retained?.owner===owner&&retained.version===encryptedToken&&retained.monitorKey===monitorKey?retained.model:null;
   const barrier=model?.barrier()??null;
+  // Only a stream that was already open when the read started covers the
+  // changes after it; one that reconnected during the read missed some.
+  const hubAtStart=model&&retained!.ready?retained:null;
   if(!allowed())return {status:403,error:'Live account demand revoked.'};
   mirrorActive.add(id);mirrorSchedule.started(id);
   let delay=10_000,source:'local'|'provider'='local',endpoint:string|undefined,backoff=true;
@@ -474,12 +477,14 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    const histories=new Map<number,History>();
    if(previous?.owner===owner&&previous.token===encryptedToken&&previous.monitorKey===monitorKey&&Array.isArray(previous.response.histories))for(const h of previous.response.histories as History[])if(allowedAccounts.has(h.accountId))histories.set(h.accountId,h);
    if(result.history&&allowedAccounts.has(result.history.accountId))histories.set(result.history.accountId,result.history);
-   const streamed=streamHealthy(id,owner,encryptedToken,monitorKey);
+   const streamed=!!hubAtStart&&retainedUserHubs.get(id)===hubAtStart&&streamHealthy(id,owner,encryptedToken,monitorKey);
    const response={...publicResult,accounts,histories:[...histories.values()],managementAnchors:managementAnchors.map(publicManagementAnchor),...(streamed?{streamPollMs:STREAM_POLL_MS}:{})};
    if(mirrorResponses.size>=128&&!mirrorResponses.has(id))mirrorResponses.delete(mirrorResponses.keys().next().value!);
    const currentHub=retainedUserHubs.get(id);
    if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null,startedWall);
    // Still healthy once this read is applied: the next one can wait longer.
+   // Otherwise the read loses its mark and the ordinary limits apply.
+   if(streamed&&!streamHealthy(id,owner,encryptedToken,monitorKey))delete (response as Record<string,unknown>).streamPollMs;
    if(streamed&&streamHealthy(id,owner,encryptedToken,monitorKey))delay=mirrorSchedule.cadence(id,Math.max(result.minPollMs,STREAM_POLL_MS));
    mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,startedWall,response});
    mirrorRejectedTokens.delete(id);accountBaselineWaiters.notify(demandScope);
