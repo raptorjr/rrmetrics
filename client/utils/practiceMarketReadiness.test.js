@@ -54,3 +54,15 @@ test('a slow device clock keeps trading paused with a plain reason until a price
  const {freshExecutableQuote}=require('./practiceMarketReadiness');
  assert.equal(freshExecutableQuote({contractId:id,bid:3799.9,ask:3800.1,observedAt:now+4000,receivedAt:now},id,now+2500),null);
 });
+
+test('ticket cover text while trading is closed, none while flattening or open',()=>{
+ const {closedTicketText}=require('./practiceMarketReadiness');
+ const closed=reason=>closedTicketText({ready:false,code:'market-closed',reason});
+ assert.equal(closed('Market closed · scheduled break'),'Market closed');
+ assert.equal(closed('Topstep trading closed · market open'),'Topstep trading closed');
+ assert.equal(closed('Weekend closure'),'Weekend closure');
+ assert.equal(closed('Topstep trading closed · Christmas'),'Topstep trading closed · Christmas');
+ assert.equal(closed('Topstep flattening window'),null);
+ assert.equal(closedTicketText({ready:false,code:'market-price',reason:'No fresh price'}),null);
+ assert.equal(closedTicketText({ready:true}),null);
+});

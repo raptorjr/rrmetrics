@@ -319,3 +319,11 @@ test('ticket: a failed connection says why on top of Buy/Sell, with Retry; no co
  const panel=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/shared/TradingOrderPanel.jsx'),'utf8');
  assert.match(panel,/readOnly&&!notice&&<p/);
 });
+
+test('ticket: covered while trading is closed, never with a position or working orders open',()=>{
+ const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
+ assert.match(p,/const ticketCover=\(connected\|\|!busy&&!connectError\)&&!position&&!orders\.length&&!ownedTarget\?closedTicketText\(readiness\):null;/);
+ assert.match(p,/ cover=\{ticketCover\} notice=\{ticketNotice\}/);
+ const panel=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/shared/TradingOrderPanel.jsx'),'utf8');
+ assert.match(panel,/\{cover&&!suspension&&<div role="status" data-rr-ticket-cover className="absolute inset-0 z-20/);
+});
