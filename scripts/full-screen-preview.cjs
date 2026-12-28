@@ -28,7 +28,7 @@ module.exports = async function checkFullScreen(browser, output) {
       await page.goto('https://preview.test/?full=' + (phone ? 'phone' : 'desktop'));
       await page.waitForFunction(() => window.mobilePersistenceWidget?.()?.getChart().getData().length > 20);
       const root = page.locator('[data-live-workspace]');
-      await root.getByRole('button', { name: 'Close all (Practice)', exact: true }).waitFor();
+      await root.getByRole('button', { name: 'Close all', exact: true }).waitFor();
       const priceColumn = () => page.evaluate(() => { const c = window.mobilePersistenceWidget().getChart(); return Math.round(c.priceAxisWidth ?? 0); });
       const column = await priceColumn();
       console.log('Price column', phone ? 'phone' : 'desktop', column);
@@ -41,7 +41,7 @@ module.exports = async function checkFullScreen(browser, output) {
         await page.waitForFunction(() => document.fullscreenElement?.matches('[data-live-workspace]'));
         const exit = root.getByRole('button', { name: 'Exit fullscreen', exact: true });
         await exit.waitFor();
-        assert.equal(await root.getByRole('button', { name: 'Close all (Practice)', exact: true }).isVisible(), true);
+        assert.equal(await root.getByRole('button', { name: 'Close all', exact: true }).isVisible(), true);
         // Dialogs must open inside the full screen layer, not behind it.
         await root.getByRole('button', { name: 'Live settings', exact: true }).click();
         assert.equal(await page.locator('dialog[open]').evaluate(d => document.fullscreenElement.contains(d)), true);
@@ -61,7 +61,7 @@ module.exports = async function checkFullScreen(browser, output) {
       assert.doesNotMatch(await info.innerText(), /Order locked/);
       assert.match(await info.innerText(), /Long 2/);
       // The ticket carries every chart gesture: hidden, but still mounted.
-      const closeAll = root.locator('.rr-mobile-ticket button', { hasText: 'Close all (Practice)' });
+      const closeAll = root.locator('.rr-mobile-ticket button', { hasText: 'Close all' });
       assert.equal(await closeAll.count(), 1);
       assert.equal(await closeAll.isVisible(), false);
       for (const [width, height] of [[393, 852], [320, 568], [852, 393]]) {

@@ -3,7 +3,7 @@ const {validateReplayOrderDraft,snapReplayPrice,canMoveToBreakeven}=require('../
 const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const {formatMarketPrice:formatPrice}=require('../../utils/marketPriceFormat');
 // Shared ticket: execution and risk policy belong to the host, never to the chart.
-function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,closeLabel='Close position',displayBlocked,displayCloseDisabled=closeDisabled,breakevenAvailable=null,breakevenDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false,maxQuantity=100,presetMaxQuantity=maxQuantity,savingPresets=false,reduceOnly=false,exitRow=null}){
+function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,closeLabel='Close position',displayBlocked,displayCloseDisabled=closeDisabled,breakevenAvailable=null,breakevenDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false,maxQuantity=100,presetMaxQuantity=maxQuantity,savingPresets=false,reduceOnly=false,exitRow=null,headerAction=null,headerNote=null}){
  const transient=stableMarketPending&&pendingOrder?.type==='market';
  // Keep actual submission locks, but don't flash disabled opacity or insert
  // a tall pending card during a short-lived live market fill.
@@ -19,7 +19,8 @@ function TradingOrderPanel({orderType,orderPrice,spec,pendingOrder,position,quan
  },[marketOrderId]);
  const showWaiting=!suspension&&!!marketOrderId&&waitingId===marketOrderId;
  return (<div className="relative bg-bg-surface border border-border rounded-lg p-3 space-y-3">
-            <h3 className="text-text-primary font-semibold text-sm">Order entry{marketLabel&&<span className="ml-2 text-accent">{marketLabel}</span>}</h3>
+            <div className="flex items-baseline justify-between gap-2"><h3 className="text-text-primary font-semibold text-sm">Order entry{marketLabel&&<span className="ml-2 text-accent">{marketLabel}</span>}</h3>{headerAction}</div>
+            {headerNote}
             {previewOnly?<p className="text-[10px] text-text-secondary">Practice preview · no orders transmitted.</p>:readOnly&&<p className="text-[10px] text-text-secondary">Read-only · place and manage orders in TopstepX.</p>}
             <fieldset disabled={readOnly} className="min-w-0 space-y-3 disabled:opacity-60">
             <div className={orderType === 'market' ? 'grid grid-cols-1' : 'grid grid-cols-2 gap-2'}>

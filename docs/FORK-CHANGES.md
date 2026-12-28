@@ -1,6 +1,7 @@
 ## A simpler order panel: SL/TP in order entry (2026-12-28)
 
 - The "Dynamic OCO · Position Brackets" section is gone. RR always trades this way, so the trader does not need to know about it. Order entry has a folding SL/TP row instead: ticks, with the dollar value for the selected quantity, remembered per market. Its ? explains the chart gestures and the TopstepX setting.
+- "Close all" is now a small link at the top right of order entry, still two taps. It works as before.
 - The "Bracket order…" button (Auto OCO) is gone; "Trailing stop…" stays. With developer tools on, a switch can still turn Dynamic OCO off for the Auto OCO tests.
 - TopstepX's bracket setting cannot be read through its API, so RR looks at the bracket that comes with each fill. Missing, or nearer than the planned SL or TP, gives one message with what to set in TopstepX.
 - The history note under the chart no longer appears for exchange holidays or for reaching the start of the stored history. A missing weekday that is not a US exchange holiday is still reported.
