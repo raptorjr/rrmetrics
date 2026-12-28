@@ -1,3 +1,10 @@
+## Waiting orders stay where they are dropped; faster SL/TP after their fill (2026-12-28)
+
+- Moving a waiting limit or stop entry, or its planned SL or TP, made the line jump back to the old price until TopstepX confirmed, then jump to the new one. It now stays where it was dropped, as other order moves already did.
+- When a waiting entry filled, RR asked TopstepX again what became of the order, although the stream had already reported the fill, and read the account a second time to find TopstepX's bracket. It now uses the stream's report when the stream is whole (owner decision 2026-12-28), and the first read when it already shows the bracket. That saves about half a second between the fill and the SL/TP reaching their planned prices.
+- With Position Brackets on and no amounts set in TopstepX, TopstepX puts its own SL and TP 4 ticks away at the fill. They stay there until RR moves them, so a short jump remains.
+- The trading trace records when RR first sees a waiting entry that needs settling and when it starts (`waiting-settle`), to find a pause of about 0.6 s seen before the start.
+
 ## Quiet accounts are read less often (2026-12-28)
 
 - Every account shown in Live used to be read in full (positions and orders) on every account read, whether anything was happening on it or not. With several accounts most of those requests found nothing.
