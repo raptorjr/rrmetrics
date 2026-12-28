@@ -9,7 +9,9 @@ const ticks=(t,kind)=>{const v=t.view(),p=v[kind].stopPrice??v[kind].limitPrice;
 test('entry puts SL and TP where the ticket says, for any size and both sides',async()=>{
  for(const [direction,s] of [['long',1],['short',-1]])for(const quantity of [1,6,20]){
   const t=topstep(),acks=[];const o=await t.engine.enter({direction,quantity,seen:null,stopTicks:80,targetTicks:160,onSent:a=>acks.push(a)});
-  assert.equal(o.status,'done',JSON.stringify(o));assert.equal(o.message,'');assert.equal(acks.length,1);
+  assert.equal(o.status,'done',JSON.stringify(o));assert.equal(acks.length,1);
+  // TopstepX spreads its $500 over the whole position: 500/quantity ticks.
+  if(500/quantity>=160)assert.equal(o.message,'');else assert.match(o.message,/its own (SL and )?TP closer than yours until RR moved (it|them)\. In TopstepX, Settings > Risk Settings/);
   assert.deepEqual([t.view().position.size,ticks(t,'stop'),ticks(t,'target')],[quantity,-80*s,160*s]);
   assert.deepEqual(t.routes(),['Order/place','Order/modify','Order/modify']);assert.equal(t.sent[0][1].size,quantity);
  }
@@ -313,4 +315,11 @@ test('markets not on screen are looked at when split lines may be left or cover 
  const natives=n=>[o('S','stop',98,n),o('T','limit',103,n)];
  assert.deepEqual(look({b:open('B',3,[...natives(3),o('s','stop',99,1)])}),[]);
  assert.deepEqual(look({b:open('B',2,[...natives(2),o('s','stop',99,1),o('t','stop',99.5,1)])}),[['B',.01]]);
+});
+
+test('a TopstepX bracket nearer than the plan is said once, with the setting, and still moved',async()=>{
+ const t=topstep({risk:50});const o=await t.engine.enter({direction:'long',quantity:1,seen:null,stopTicks:80,targetTicks:160});
+ assert.equal(o.status,'done');assert.match(o.message,/^TopstepX placed its own SL and TP closer than yours until RR moved them\./);
+ assert.deepEqual([ticks(t,'stop'),ticks(t,'target')],[-80,160]);
+ const wide=topstep({risk:5000});assert.equal((await wide.engine.enter({direction:'long',quantity:1,seen:null,stopTicks:80,targetTicks:160})).message,'');
 });

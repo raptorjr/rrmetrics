@@ -1,3 +1,4 @@
+const {usExchangeHoliday}=require('./exchangeHolidays');
 const PAGE_SIZE=80;
 const DAY=86400;
 
@@ -16,7 +17,9 @@ function createRepresentativeDailyReader(readArchive,readExact,isCurrent=()=>tru
      typeof bar.sourceContractId!=='string'||!['open','high','low','close','volume'].every(key=>Number.isFinite(bar[key])))){
     throw Error('Invalid representative daily archive.');
    }
-   return {bars,cutoff,missingDays:result.missingWeekdays?.length??0};
+   // Exchange holidays are expected gaps; only other missing weekdays count.
+   const missing=Array.isArray(result.missingWeekdays)?result.missingWeekdays.filter(d=>!usExchangeHoliday(d)):[];
+   return {bars,cutoff,missingDays:missing.length};
   }).catch(error=>{archives.delete(symbol);throw error;});
   archives.set(symbol,task);
   return task;

@@ -1,7 +1,16 @@
+## A simpler order panel: SL/TP in order entry (2026-12-28)
+
+- The "Dynamic OCO · Position Brackets" section is gone. RR always trades this way, so the trader does not need to know about it. Order entry has a folding SL/TP row instead: ticks, with the dollar value for the selected quantity, remembered per market. Its ? explains the chart gestures and the TopstepX setting.
+- "Close all" is now a small link at the top right of order entry, still two taps. It works as before.
+- The "Bracket order…" button (Auto OCO) is gone; "Trailing stop…" stays. With developer tools on, a switch can still turn Dynamic OCO off for the Auto OCO tests.
+- TopstepX's bracket setting cannot be read through its API, so RR looks at the bracket that comes with each fill. Missing, or nearer than the planned SL or TP, gives one message with what to set in TopstepX.
+- The history note under the chart no longer appears for exchange holidays or for reaching the start of the stored history. A missing weekday that is not a US exchange holiday is still reported.
+
 ## Planned SL/TP shown at once when a waiting entry fills (2026-12-28)
 
 - When a waiting entry filled, TopstepX's own SL and TP appeared at its Position Bracket distances, then jumped to the planned prices when RR moved them, under a second later.
 - The chart now shows the planned prices from the moment of the fill (owner decision 2026-12-28: a display that runs ahead of the orders for under a second is fine). Only for the fill that opened the position, with exactly TopstepX's one SL and one TP, and for at most 3 seconds: if RR has not moved them by then, the real orders show again.
+
 ## The phone sees a fill as soon as the stream reports it (2026-12-28)
 
 - With Live open, the chart and order ticket show the server's copy of the account, which the device asks for once a second. A fill reached the device at once through the stream, but the ticket only saw it at the next turn, up to a second later. RR then started moving the SL/TP of a filled waiting order that much later (0.9 s in the owner's trace).

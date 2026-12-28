@@ -15,6 +15,8 @@ const {ENTRY_TAG,seenFor,entryPlaced,beyondEntry}=require('./practiceWaitingEntr
 // ticks for both on MGC (ORDER-11 test 8), the largest distance tried. That was
 // 55 % of the price. In a market with few ticks in its price (oil, grains) the
 // same distance would be below zero, so there 55 % of the price is the limit.
+// What to change in TopstepX when its bracket is missing or too tight.
+const SETUP='In TopstepX, Settings > Risk Settings: choose Position Brackets, turn on the automatic bracket, and set Risk and Profit wider than your SL and TP. They are for the whole position, so allow for your largest size.';
 const FAR_TICKS=20000,FAR_SHARE=.55,MAX_TICKS=3000;
 const farTicks=(averagePrice,tickSize)=>Math.max(1,Math.min(FAR_TICKS,Math.floor(averagePrice/tickSize*FAR_SHARE)));
 // Half of that distance or more from the average price counts as "none".
@@ -120,6 +122,14 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
  function crossed(view,kind,level,m){const up=(view.position.side==='long')===(kind==='target');return up?level<=m:level>=m;}
  // late: the order filled a while ago, or in a market without a price here.
  // TopstepX itself then refuses a stop on the wrong side.
+ // TopstepX's own bracket, as it came with the fill, sits nearer than the
+ // plan: until RR has moved it a fast market can fill it there. Said once,
+ // with the setting to change; RR moves it as usual.
+ function tightNote(view,wanted){
+  const p=view.position,distance=kind=>view[kind]?Math.round(Math.abs(view[kind][field(kind)]-p.averagePrice)/tickSize):null;
+  const tight=kinds.filter(kind=>wanted[kind]!==null&&view[kind]&&distance(kind)<Math.round(Math.abs(levelFor(view,kind,wanted[kind])-p.averagePrice)/tickSize));
+  return tight.length?'TopstepX placed its own '+tight.map(k=>labelOf[k]).join(' and ')+' closer than yours until RR moved '+(tight.length===1?'it':'them')+'. '+SETUP:null;
+ }
  async function arrange(view,wanted,late=false){
   const jobs=['stop','target'].map(async kind=>{
    if(!view[kind])return kind==='target'?null:'TopstepX did not add an SL.';
@@ -230,10 +240,10 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   // Opening: wait for TopstepX's own bracket, then put it where the ticket says.
   const native=await until(v=>!v.position||!!v.stop&&!!v.target,BRACKET_MS),view=native.view;
   if(!view?.position)return outcome('closed','The position was closed right after the entry, probably by TopstepX\'s own SL or TP.');
-  if(!view.stop)return outcome('no-bracket','No SL from TopstepX. This position has no stop. Set TopstepX to Position Brackets with the automatic bracket on.');
-  const problems=await arrange(view,{stop:stopTicks,target:targetTicks});
-  if(!view.target&&targetTicks!==null)problems.push('TopstepX did not add a TP. Set Profit in TopstepX.');
-  return problems.length?outcome('partial',problems.join(' ')):outcome('done');
+  if(!view.stop)return outcome('no-bracket','No SL from TopstepX. This position has no stop. '+SETUP);
+  const tight=tightNote(view,{stop:stopTicks,target:targetTicks}),problems=await arrange(view,{stop:stopTicks,target:targetTicks});
+  if(!view.target&&targetTicks!==null)problems.push('TopstepX did not add a TP. '+SETUP);
+  return problems.length?outcome('partial',problems.join(' ')):outcome('done',tight??'');
  }
  const entrySide=direction=>direction==='long'?0:1;
  const waitingSize=(view,direction)=>view.entries.filter(o=>o.side===entrySide(direction)).reduce((n,o)=>n+o.size-(o.fillVolume??0),0);
@@ -348,10 +358,11 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
      const native=view.stop&&view.target?view:(await until(v=>!v.position||!!v.stop&&!!v.target,BRACKET_MS)).view;
      if(!native?.position)return 'again';
      const first=own[0].plan;
-     if(!native.stop){notes.problem=true;notes.push('No SL from TopstepX. This position has no stop. Set TopstepX to Position Brackets with the automatic bracket on.');}
+     if(!native.stop){notes.problem=true;notes.push('No SL from TopstepX. This position has no stop. '+SETUP);}
      else{
-      const problems=await arrange(native,{stop:first.stop,target:first.target},true);
-      if(!native.target&&first.target!==null)problems.push('TopstepX did not add a TP. Set Profit in TopstepX.');
+      const tight=tightNote(native,{stop:first.stop,target:first.target}),problems=await arrange(native,{stop:first.stop,target:first.target},true);
+      if(!native.target&&first.target!==null)problems.push('TopstepX did not add a TP. '+SETUP);
+      if(tight&&!problems.length)notes.push(tight);
       if(problems.includes(LOCKED.message)){notes.push(...new Set(problems));return 'stop';}
       if(problems.length)notes.problem=true;
       notes.push(...problems);
