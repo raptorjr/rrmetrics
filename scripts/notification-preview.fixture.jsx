@@ -17,10 +17,12 @@ function Fixture(){
  // The highlight case keeps two rows, so the first one is not the answer.
  const shown=!mode?alerts:mode==='highlight'?initial:[];
  const account=mode?{busy:false,error:'',data:loaded?{sources:[{id:'fixture',available:[{id:1,name:'Practice'}],values:[],accounts:null,levels:mode==='account'?[{accountId:1,kind:'day-loss',amount:-1800}]:[]}]}:null}:null;
- const update=(id,patch)=>setAlerts(rows=>rows.map(a=>a.id===id?{...a,...patch}:a));
+ // A kind change is stored as the server stores it.
+ const fields=p=>!p.kind?p:p.kind==='touch'?{condition:'touch',on_close:0,direction:'above'}:{condition:'cross',on_close:1,direction:p.kind==='close-below'?'below':'above'};
+ const update=(id,patch)=>setAlerts(rows=>rows.map(a=>a.id===id?{...a,...fields(patch)}:a));
  const record=(action,id,patch)=>window.fixtureCalls.push({action,id,...(patch?{patch}:{})});
  return <><button onClick={()=>setOpen(true)}>Open notifications</button>{open&&<ChartNotificationList
-  context={{sourceId:'fixture',contractId:contract,timeframe:'1m',favorites:['1m','5m','15m']}}
+  context={{sourceId:'fixture',contractId:contract,timeframe:'1m',favorites:['30s','1m','5m','15m']}}
   data={mode==='highlight'&&!loaded?null:{sources,alerts:shown,liveEnabled:true,schedulerStarted:true,devices:1}} account={account} highlight={mode==='highlight'?'linked':undefined}
   onClose={()=>setOpen(false)}
   onCreate={(body,done)=>{window.fixtureCalls.push({action:'create',body});done?.();}}

@@ -78,6 +78,25 @@ async function run(){
     // and list dialog intact. Cancellation and deletion must not save a price.
     await linked.waitFor();
     assert.equal(await dialog.getByRole('spinbutton',{name:'Price level'}).count(),0);
+    // Close above/below: chosen when adding, or switched on an existing row.
+    await dialog.getByRole('button',{name:'+ Add alert',exact:true}).click();
+    const when=dialog.getByRole('combobox',{name:'When',exact:true});
+    assert.deepEqual(await when.locator('option').allTextContents(),['Touch','Close above','Close below']);
+    await when.selectOption('close-above');
+    await dialog.getByLabel('Price level',{exact:true}).fill('4010');
+    await dialog.getByRole('button',{name:'Add alert',exact:true}).click();
+    await when.waitFor({state:'detached'});
+    const kind=linked.getByRole('combobox',{name:/Alert type MGC/});
+    assert.equal(await kind.inputValue(),'touch');
+    await kind.selectOption('close-below');
+    assert.equal(await kind.inputValue(),'close-below');
+    // A close alert only offers timeframes with a fixed candle.
+    await linked.getByRole('button',{name:/Timeframe MGC/}).click();
+    await picker.getByRole('button',{name:'15m',exact:true}).waitFor();
+    assert.equal(await picker.getByRole('button',{name:'30s',exact:true}).count(),0);
+    await picker.getByRole('button',{name:'15m',exact:true}).click();
+    await picker.waitFor({state:'detached'});
+    assert.equal(await linked.getByRole('button',{name:/Timeframe MGC/}).innerText(),'15m');
     await dialog.getByRole('button',{name:'Close',exact:true}).click();
     await dialog.waitFor({state:'detached'});
     await page.getByRole('button',{name:'Open notifications'}).click();
@@ -89,6 +108,9 @@ async function run(){
      {action:'edit',id:'manual',patch:{level:4002.3}},
      {action:'disarm',id:'manual'},{action:'arm',id:'manual'},
      {action:'remove',id:'manual'},
+     {action:'create',body:{sourceId:'fixture',contractId:'CON.F.US.MGC.Z6',name:'MGC @ 4,010.0',level:4010,timeframe:'1m',kind:'close-above'}},
+     {action:'edit',id:'linked',patch:{kind:'close-below'}},
+     {action:'edit',id:'linked',patch:{timeframe:'15m'}},
     ]);
     // Lists that load after opening: focus waits, then goes to the first alert,
     // the account alert, or Add alert, and never takes over from the user.
