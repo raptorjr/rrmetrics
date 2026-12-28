@@ -706,7 +706,21 @@ async function main() {
     const outsider=await outside.newPage();
     await outsider.goto(origin+'/trades');
     await outsider.waitForURL(origin+'/device-access');
-    await outsider.getByRole('button',{name:'Unlock with passkey'}).waitFor();
+    // An unknown browser asks for access; unlocking is one step away.
+    const shot=async(p,name)=>{if(process.env.RR_AUTH_SCREENSHOTS)await p.screenshot({path:path.join(process.env.RR_AUTH_SCREENSHOTS,name+'.png'),fullPage:true});};
+    const lockScreen=async(p,mode)=>{
+      await p.locator('#device-'+(mode==='unlock'?'login':'request')).waitFor();
+      assert.equal(await p.locator('#device-'+(mode==='unlock'?'request':'login')).isVisible(),false);
+      assert.equal(await p.locator('#device-enroll').isVisible(),false);
+    };
+    await lockScreen(outsider,'request');await shot(outsider,'unknown');
+    await outsider.getByRole('button',{name:'Other ways to get in'}).click();
+    await outsider.getByText('Use the administrator key',{exact:true}).waitFor();await shot(outsider,'unknown-other');
+    await outsider.getByRole('button',{name:'I already have a passkey'}).click();
+    await lockScreen(outsider,'unlock');
+    await outsider.getByRole('button',{name:'Trouble unlocking?'}).click();
+    await outsider.getByRole('button',{name:'Ask another device for access'}).click();
+    await lockScreen(outsider,'request');
     assert.equal((await post(outsider,'live/trading-authorization')).status,401);
     const oldCookie=session.value;
     await page.goto(origin+'/device-access');
@@ -723,7 +737,11 @@ async function main() {
     await page.getByText('Unlocked until '+formatted,{exact:true}).waitFor();
     assert.equal((await post(outsider,'device/status')).data.displayPreferences,null);
     await page.getByRole('button',{name:'Lock RR Metrics'}).click();
-    await page.getByRole('button',{name:'Unlock with passkey'}).waitFor();
+    // A browser that has unlocked before is only asked to unlock.
+    await lockScreen(page,'unlock');await shot(page,'known');
+    await page.getByRole('button',{name:'Trouble unlocking?'}).click();await shot(page,'known-other');
+    await page.getByRole('button',{name:'Trouble unlocking?'}).click();
+    await lockScreen(page,'unlock');
     assert.equal((await post(page,'live/trading-authorization')).status,401);
     await outside.addCookies([{name:'__Host-rr_device',value:oldCookie,domain:'localhost',path:'/',httpOnly:true,secure:true,sameSite:'Lax'}]);
     assert.equal((await post(outsider,'live/trading-authorization')).status,401);
@@ -744,6 +762,7 @@ async function main() {
     await outsider.getByText('Enter this code on an already registered device.').waitFor();
     const code=await outsider.locator('#device-request-code').textContent();
     assert.match(code,/^\d{6}$/);
+    assert.equal(await outsider.locator('#device-other').isVisible(),false);await shot(outsider,'waiting');
     const own=(await post(outsider,'device/status')).data.ownRequest;
     assert.equal((await post(outsider,'device/request/approve/options',{id:own.id,code})).status,401);
     assert.equal((await post(outsider,'device/request/enroll/options')).status,403);
@@ -778,6 +797,9 @@ async function main() {
     // revocation redirect. Explicit same-origin headers mirror the page call.
     const revoked=await outside.request.post(origin+'/api/live/trading-authorization',{headers:{Origin:origin,'Sec-Fetch-Site':'same-origin'},data:{}});
     assert.equal(revoked.status(),401);
+    // A revoked device is unknown again.
+    await outsider.goto(origin+'/device-access');await lockScreen(outsider,'request');await outsider.close();
+    await page.bringToFront();
     await page.getByRole('button',{name:'Revoke',exact:true}).click();
     await page.getByText(/This is your last passkey/).waitFor();
     await page.getByRole('button',{name:'Revoke passkey',exact:true}).click();
@@ -785,6 +807,10 @@ async function main() {
     const locked=await post(page,'device/status');
     assert.equal(locked.data.enabled,true);
     assert.equal(locked.data.authenticated,false);
+    // No passkey left: nothing can unlock or approve, so only the key is offered.
+    assert.equal(locked.data.hasPasskeys,false);
+    await page.getByLabel('RR administrator access key').waitFor();
+    for(const id of ['login','request','other'])assert.equal(await page.locator('#device-'+id).isVisible(),false);
     assert.equal((await post(page,'live/trading-authorization')).status,401);
     console.log('Virtual WebAuthn enrollment, login, logout, Live grant and last-credential revocation verified.');
   } finally {

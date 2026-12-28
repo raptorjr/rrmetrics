@@ -186,3 +186,29 @@ test('display preferences are read only with an authenticated session',async()=>
   assert.deepEqual(unlocked.displayPreferences,{...settings,developerTools:false,streamVerifiedSince:null});
  }finally{f.db.close();}
 });
+
+test('the lock screen remembers a browser until its passkey is revoked; the marker grants nothing',async()=>{
+ const f=fixture();
+ try{
+  const post=(path:string,body:unknown={},cookie?:string)=>f.request('/api/device/'+path,{method:'POST',body,cookie});
+  const status=async(cookie?:string)=>{const r=await post('status',{},cookie);return {set:r.headers.get('Set-Cookie'),data:await r.json() as {knownDevice:boolean;hasPasskeys:boolean;authenticated:boolean}};};
+  const session=f.register(),cookie=f.cookieFor(session.token);
+  const unknown=await status();
+  assert.deepEqual([unknown.data.knownDevice,unknown.data.hasPasskeys,unknown.set],[false,true,null]);
+  // An already unlocked browser is marked by its next status check, once.
+  const marked=await status(cookie);
+  assert.match(marked.set!,/^__Host-rr_device_known=[a-f0-9]{64};.*HttpOnly.*Secure.*SameSite=Strict/);
+  const known=marked.set!.split(';')[0];
+  assert.equal((await status(cookie+'; '+known)).set,null);
+  // Locking keeps it, but it opens nothing.
+  const logout=await post('logout',{},cookie+'; '+known);
+  assert.doesNotMatch(logout.headers.get('Set-Cookie')??'',/rr_device_known/);
+  assert.deepEqual([(await status(known)).data.knownDevice,(await status(known)).data.authenticated],[true,false]);
+  assert.equal((await f.request('/api/private',{cookie:known})).status,401);
+  assert.equal((await status('__Host-rr_device_known='+'0'.repeat(64))).data.knownDevice,false);
+  f.register('second');f.store.revokeCredential(owner,'fixture-device');
+  assert.deepEqual([(await status(known)).data.knownDevice,(await status(known)).data.hasPasskeys],[false,true]);
+  f.store.revokeCredential(owner,'second');
+  assert.equal((await status(known)).data.hasPasskeys,false);
+ }finally{f.db.close();}
+});

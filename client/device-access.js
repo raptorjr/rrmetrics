@@ -6,6 +6,9 @@ import { setActiveDisplayPreferences, formatDateEST, formatTimeEST, formatDateTi
 const el = id => document.getElementById('device-' + id);
 try { if (localStorage.getItem('theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch {}
 let status = null, busy = false, selected = null, requestsSignature = '', refreshing = false;
+// Locked: one main action, chosen by the server's memory of this browser.
+// view is the user's own choice from the other options, if any.
+let view = null, otherOpen = false;
 let displaySettings=DEFAULT_DISPLAY;
 function applyDisplayPreferences() {
   let cached=null;
@@ -41,14 +44,25 @@ function render() {
   el('status').textContent = status.authenticated
     ? 'Unlocked until ' + formatDateTimeEST(status.expiresAt)
     : status.enabled ? 'RR Metrics is locked.' : 'Passkey protection is not enabled yet.';
-  show('login', supported && status.enabled && !status.authenticated);
-  show('enroll', supported && status.recoveryAvailable);
+  const locked = supported && status.enabled && !status.authenticated;
+  // Without any registered passkey nothing can unlock or approve: only the key helps.
+  const choice = locked && status.hasPasskeys, waiting = requestWaiting();
+  const mode = view || (waiting || !status.knownDevice ? 'request' : 'unlock');
+  show('login', choice && mode === 'unlock');
+  show('other', choice && !waiting);
+  show('switch', otherOpen);
+  el('other-toggle').textContent = mode === 'unlock' ? 'Trouble unlocking?' : 'Other ways to get in';
+  el('other-toggle').setAttribute('aria-expanded', String(otherOpen));
+  el('switch').textContent = mode === 'unlock' ? 'Ask another device for access' : 'I already have a passkey';
+  el('switch').dataset.view = mode === 'unlock' ? 'request' : 'unlock';
+  show('enroll', supported && status.recoveryAvailable && (!choice || (otherOpen && !waiting)));
   show('management', status.authenticated);
-  show('request',supported && status.enabled && !status.authenticated);
+  show('request', choice && mode === 'request');
   show('approvals',status.authenticated);
   renderRequests();
   show('continue', !status.enabled || status.authenticated);
-  el('enroll-title').textContent = !status.enabled ? 'Enable passkey protection' : status.authenticated ? 'Add another passkey' : 'Administrator recovery / add passkey';
+  el('enroll-title').textContent = !status.enabled ? 'Enable passkey protection' : status.authenticated ? 'Add another passkey' : 'Use the administrator key';
+  if (locked && !choice) el('enroll-details').open = true;
   if (!status.enabled) {
     el('enroll-description').textContent = 'Creating the first verified passkey enables protection for the entire app. Keep the administrator key for recovery and consider registering a backup passkey. Other browsers will need to unlock.';
     el('enroll-details').open = true;
@@ -78,9 +92,12 @@ function render() {
     item.append(label, revoke); el('list').append(item);
   }
 }
-function renderRequests() {
+function requestWaiting() {
   const own = status.ownRequest;
-  const waiting = own && ['pending','approved'].includes(own.state) && own.expiresAt > Date.now();
+  return !!own && ['pending','approved'].includes(own.state) && own.expiresAt > Date.now();
+}
+function renderRequests() {
+  const own = status.ownRequest, waiting = requestWaiting();
   show('request-form',!waiting);
   show('request-waiting',!!waiting);
   show('request-result',!!own && !waiting && own.state!=='consumed');
@@ -160,10 +177,28 @@ async function perform(operation) {
     // Browser errors may include arbitrary credential details; only surface
     // fixed browser messages or the bounded server-provided error.
     error(e?.code==='DEVICE_APPROVAL_CODE_REJECTED' ? 'The verification code does not match, or the request has expired. Check the new device. After five incorrect attempts, request access again.' : e?.name === 'NotAllowedError' ? 'Verification was cancelled or timed out. Try again.' :
-      e?.name === 'InvalidStateError' ? 'This passkey may already be registered.' :
+      e?.name === 'InvalidStateError' ? 'This device already has a passkey for RR Metrics. Use it to unlock.' :
       'Device action could not be completed. Try again or use administrator recovery.');
   } finally { setBusy(false); }
 }
+function chooseView(next) { view = next; otherOpen = false; error(''); render(); }
+// The browser refuses a second passkey on a device that already has one.
+async function createPasskey(options, cleanup) {
+  try { return await startRegistration({ optionsJSON: options }); }
+  catch (e) {
+    if (e?.name === 'InvalidStateError' && !status.authenticated) {
+      await cleanup?.().catch(() => {});
+      await refresh().catch(() => {});
+      chooseView('unlock');
+    }
+    throw e;
+  }
+}
+el('other-toggle').addEventListener('click', () => { otherOpen = !otherOpen; render(); });
+el('switch').addEventListener('click', () => {
+  chooseView(el('switch').dataset.view);
+  (view === 'unlock' ? el('unlock') : el('request-name')).focus();
+});
 el('request-form').addEventListener('submit',event=>{
   event.preventDefault();void perform(async()=>{
     await request('request/create',{name:el('request-name').value.trim()});
@@ -175,7 +210,7 @@ el('request-cancel').addEventListener('click',()=>void perform(async()=>{
 }));
 el('request-register').addEventListener('click',()=>void perform(async()=>{
   const pending=await request('request/enroll/options');
-  const response=await startRegistration({optionsJSON:pending.options});
+  const response=await createPasskey(pending.options,()=>request('request/cancel'));
   await request('request/enroll/verify',{ticket:pending.ticket,response});
   location.replace('/trades');
 }));
@@ -193,7 +228,7 @@ el('form').addEventListener('submit', event => {
     el('key').value = '';
     try {
       const pending = await request('register/options', { key });
-      const response = await startRegistration({ optionsJSON: pending.options });
+      const response = await createPasskey(pending.options);
       await request('register/verify', { key, name, ticket: pending.ticket, response });
       el('name').value = '';
       location.replace('/trades');
