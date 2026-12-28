@@ -1,6 +1,8 @@
 // RR owns execution and replay in both workspaces. Only restore native
 // controls whose data is present: the live adapter has bounded history and
-// its own connection status; it is not a native TradeCanvas feed. Full screen
+// its own connection status; it is not a native TradeCanvas feed. Live shows
+// RR's own status dot only when something is wrong (liveHealth.js), never the
+// native always-green one. Full screen
 // belongs to the workspace: the native button would expand one cell without
 // the shared toolbar and the ticket.
 function workspaceChartFeatures(liveMode=false,hideDates=false,hostStatus=false){
@@ -9,7 +11,7 @@ function workspaceChartFeatures(liveMode=false,hideDates=false,hostStatus=false)
   replay:false,'toolbar.replay':false,fullscreen:false,'toolbar.fullscreen':false,'dock.watchlist':false,
   depthLadder:false,symbolSearch:true,symbolTyping:false,'hotkeys.symbolSearch':true,'toolbar.compare':false,dragDropImport:false,
   'statusBar.range':liveMode,'statusBar.rangeTimeframe':false,'statusBar.goToDate':liveMode,
-  'statusBar.market':liveMode&&hostStatus,'statusBar.connection':liveMode&&hostStatus,'statusBar.clock':liveMode,
+  'statusBar.market':liveMode&&hostStatus,'statusBar.connection':false,'statusBar.clock':liveMode,
   goToDate:liveMode,'hotkeys.goToDate':liveMode,'menu.chart.goToDate':liveMode,
   ...(!liveMode&&hideDates?{dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{})
  };

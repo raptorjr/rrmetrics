@@ -1108,6 +1108,11 @@
 .rr-live-mobile-header>[data-live-header-summary]{grid-column:1/-1;grid-row:2;min-width:0}
 .rr-live-header-icon{position:relative;display:flex;align-items:center;justify-content:center;width:var(--rr-live-control-height,44px);height:var(--rr-live-control-height,44px);border:1px solid rgb(var(--border));border-radius:8px;background:rgb(var(--bg-input));color:rgb(var(--text-primary));touch-action:manipulation}
 .rr-live-connection-dot{position:absolute;right:5px;top:5px;width:7px;height:7px;border-radius:50%;background:rgb(var(--positive))}
+/* Live chart status dot (liveHealthItem.js): only present while something is wrong. Amber: market data. Red: account stream. */
+.rr-live-health{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.rr-live-health[data-rr-health="warning"]{color:rgb(var(--warning))}
+.rr-live-health[data-rr-health="error"]{color:rgb(var(--negative))}
+.rr-live-health-dot{flex:none;width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 0 3px color-mix(in srgb,currentColor 20%,transparent)}
 /* iOS native select decoration can paint a shorter control despite min-height.
    Keep the native picker interaction, but paint the field at the exact toolbar height. */
 .rr-live-account-selector{position:relative;min-width:0}

@@ -155,7 +155,8 @@ test('replay host disables native live status, range presets and calendar action
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
   const {workspaceChartFeatures}=require('./workspaceChartFeatures');
   const features=workspaceChartFeatures(false),live=workspaceChartFeatures(true),providerLive=workspaceChartFeatures(true,false,true);
-  for(const key of ['statusBar.market','statusBar.connection'])assert.equal(providerLive[key],true,key);
+  assert.equal(providerLive['statusBar.market'],true);
+  assert.equal(providerLive['statusBar.connection'],false);
   for(const key of ['statusBar.range','statusBar.rangeTimeframe','statusBar.goToDate','statusBar.market','statusBar.connection','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate','goToDate']){
     assert.equal(features[key],false,key);
   }

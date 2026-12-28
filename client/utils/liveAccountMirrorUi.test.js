@@ -70,7 +70,7 @@ test('provider live UI uses native chart status, with technical controls moved t
  assert.match(live,/>Replace saved layout<\/button>/);
  const {workspaceChartFeatures}=require('./workspaceChartFeatures');
  assert.equal(workspaceChartFeatures(false,false,true)['statusBar.connection'],false);
- assert.equal(workspaceChartFeatures(true,false,true)['statusBar.connection'],true);
+ assert.equal(workspaceChartFeatures(true,false,true)['statusBar.connection'],false);
  assert.equal(workspaceChartFeatures(true,false,true)['statusBar.market'],true);
 });
 
