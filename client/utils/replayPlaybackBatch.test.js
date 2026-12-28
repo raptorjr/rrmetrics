@@ -87,3 +87,19 @@ test('stops at final period and settles positions even with a larger budget',asy
  assert.equal(marketBook(r.model.state,a).position,null);
  assert.equal(r.model.state.trades[0].reason,'End of period');
 });
+test('afterFrame runs on every replayed frame, so Trail follows each completed close',async()=>{
+ const {trailMarketStops}=require('./multiMarketReplay');
+ const {createTrail}=require('./trailingStop');
+ const initial=await fixture();
+ initial.state=await submit(initial,a,{type:'market',direction:'long',quantity:1});
+ const id=marketBook(initial.state,a).position.id;
+ initial.state=changeMarketProtection(initial.state,a,id,{stopPrice:95}).state;
+ const trail=createTrail({direction:'long',tickSize:.25});trail.start(100);
+ const seen=[];
+ const afterFrame=state=>{const book=marketBook(state,a);const n=trail.due(book.lastBar.close);if(!n)return null;const r=trailMarketStops(state,a,id,n);if(r.error||r.skip)return null;trail.done(n);seen.push(marketBook(r.state,a).position.stopPrice);return r.state;};
+ const batch=await advancePlaybackBatch(initial,1000,session,{...unlimited,afterFrame});
+ // Closes after the entry: 99, 98, 101, 103, then 105 ends the session and
+ // closes the position. Never back; +1 per point gained, at each frame.
+ assert.deepEqual(seen,[96,98]);
+ assert.equal(batch.finished,true);
+});

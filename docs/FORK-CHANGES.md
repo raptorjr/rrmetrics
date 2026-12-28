@@ -1,3 +1,9 @@
+## Trail in the normal Virtual Trading workspace (2026-12-28)
+
+- The Trail button and the chart menu's "Trail the stop-loss" / "Stop trailing the stop-loss" now also work in the shared V3 Virtual Trading workspace, where new sessions open. Before, Trail was only in the older single-market workspace. Split SL levels move together and keep their gaps; the TP stays; a step that would reach the market waits for the next candle.
+- During playback the SL follows every replayed candle, not only the ones drawn on screen. Trail is kept in the open tab only and is not saved with the session, as in Live.
+- Browser check: `scripts/trail-preview.cjs` (Live against an offline TopstepX, and `--virtual`) on phone and desktop sizes, run in CI.
+
 ## Order ticket covered while trading is closed (2026-12-28)
 
 - While the market or Topstep trading is closed, a semi-transparent overlay covers the whole order ticket with "Market closed", "Topstep trading closed", "Weekend closure" or the holiday name. It is not shown during the flattening window, or while a position or working order is open, so those stay manageable.

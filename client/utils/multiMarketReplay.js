@@ -7,7 +7,7 @@ const {
  calculateTradePnl,evaluateEntryOrder,evaluateCandleExit,
 }=require('./backtestingReplay');
 const {orderIntent,workingOrders,reconcileWorkingOrders,validateQueuedOrderCapacity,applyQueuedFill}=require('./replayOrderQueue');
-const {isBracketOrder,moveBracketOrder,replaceBracketLevels,nextBracketExit}=require('./replayDynamicBrackets');
+const {isBracketOrder,moveBracketOrder,replaceBracketLevels,trailReplayStops,nextBracketExit}=require('./replayDynamicBrackets');
 
 function createMultiMarketReplay(markets,{multipleOrders=false}={}){
  if(!Array.isArray(markets)||!markets.length)throw Error('At least one execution market is required.');
@@ -254,6 +254,16 @@ function changeMarketProtection(state,key,positionId,changes){
  const result=book.position.dynamicBracket?replaceBracketLevels(book.position,changes,book.lastBar.close,specOf(book)):updateReplayLevels(book.position,changes,book.lastBar.close,specOf(book));
  return result.error?result:{state:replaceBook(state,{...book,position:result.position})};
 }
+// Trail: moves every SL of the position `ticks` towards the market at the
+// current completed mark. Without a current mark, or when the SL would reach
+// the market, nothing changes ({skip:true}).
+function trailMarketStops(state,key,positionId,ticks){
+ const book=currentBook(state,key);
+ if(!book)return {skip:true};
+ if(!book.position||book.position.id!==positionId)return {error:'The position is closed.',code:'closed'};
+ const result=trailReplayStops(book.position,ticks,book.lastBar.close,specOf(book));
+ return result.error||result.skip?result:{state:replaceBook(state,{...book,position:result.position})};
+}
 function cancelMarketReplayOrder(state,key,orderId){
  const book=marketBook(state,key);
  if(Array.isArray(book?.pendingOrders)){
@@ -302,4 +312,4 @@ function multiMarketTotals(state,startingBalance){
  const cents=n=>Math.round(n*100)/100;
  return {realized:cents(realized),unrealized:cents(unrealized),balance:cents(startingBalance+realized),equity:cents(startingBalance+realized+unrealized)};
 }
-module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,closeMarketReplayPosition,multiMarketTotals};
+module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,trailMarketStops,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,closeMarketReplayPosition,multiMarketTotals};
