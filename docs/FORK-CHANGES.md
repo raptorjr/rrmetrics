@@ -1,3 +1,7 @@
+## Practice test 15: trailing stop with a Position Bracket (2026-12-28)
+
+- New discovery test under Developer tools → Independent order tests, selected by default. With 1 contract and the automatic Position Bracket it asks TopstepX to turn the native stop into a trailing stop; if that does not happen it places a separate trailing stop, checks that it follows the market, and whether TopstepX cancels it with the position. Answers decide how trailing stops work without Auto OCO. Details: [ORDER-LIFECYCLE-ACCEPTANCE.md](ORDER-LIFECYCLE-ACCEPTANCE.md), test 15.
+
 ## Inactivity alerts: accounts grouped by provider (2026-12-28)
 
 - The account picker under Alerts → + Add alert → Activity is grouped by provider (TopstepX, CSV import, other brokers), with the same names as account management, which now shares the naming helper (`client/utils/providerLabel.js`). TradeZella history is left out: it is a one-time move into RR and never gets new trades.
