@@ -16,7 +16,7 @@ What it answers for the trader:
 ## Idea in one picture
 
 ```
-Prop journey "Topstep 50K practice"   (virtual wallet: fees out, payouts in)
+Prop journey "Topstep 50K practice"   (own budget: fees out, payouts in)
  ├─ Combine #1   failed day 6 (MLL)            -$49 subscription
  ├─ Combine #2   reset                          -$49 reset
  │   └─ passed day 9  →  XFA #1                 -$0 activation (as entered)
@@ -71,14 +71,14 @@ Personal risk profiles still work on top. Whichever limit is stricter applies fi
 
 ## Money: the journey ledger
 
-Trading P/L stays in each account, as today. Everything else goes into an append-only ledger on the journey: subscription, reset, activation, reactivation and payouts. The subscription is charged at the start of each virtual month while a Combine is active, using the virtual calendar Practice already has. A payout lowers the XFA balance by the full amount and adds the trader's share to the ledger.
+Trading P/L stays in each account, as today. The journey has its own **budget**, entered when it is created. Everything else goes into an append-only ledger on the journey and is paid from or into that budget: subscription, reset, activation, reactivation and payouts. The subscription is charged at the start of each virtual month while a Combine is active, using the virtual calendar Practice already has. A payout lowers the XFA balance by the full amount and adds the trader's share to the ledger.
 
-The journey summary shows: fees paid, payouts received, net result, attempts, pass rate, average days to pass or fail, the rule behind each failure, and XFA lifetime.
+A fee the budget cannot pay is not charged: no new Combine or reset can start, and the journey ends there unless the trader adds money to the budget, which is recorded in the ledger. The journey summary shows: budget left, fees paid, payouts received, net result, attempts, pass rate, average days to pass or fail, the rule behind each failure, and XFA lifetime.
 
 ## What the trader sees
 
-- Virtual Trading gets a third creation action, **New prop journey**: pick a rule set and account size. The first Combine starts at once, with the same month pool, market choice and blind-practice options as a practice account.
-- The workspace shows a compact **rules card** in the statistics area: balance, distance to MLL, distance to target (including consistency), days traded, contracts allowed. On the phone it folds into one line. It is status, not warnings. A warning when close to the MLL is optional, off by default, with the trader's own distance.
+- Virtual Trading gets a third creation action, **New prop journey**: pick a rule set, account size and budget. The first Combine starts at once, with the same month pool, market choice and blind-practice options as a practice account.
+- The workspace shows a compact **rules card** in the statistics area: balance, distance to MLL, distance to target (including consistency), days traded, contracts allowed. It is status, not warnings. A warning when close to the MLL is optional, off by default, with the trader's own distance.
 - Failing, passing, a Daily Loss Limit pause and payout eligibility are shown with the app's own dialog. Nothing pops up for normal in-between states.
 - After a failure the account turns read-only and the dialog offers **Reset** (a new Combine, reset fee to the ledger) or **Back to journey**.
 - In the Virtual account list, a journey expands into its attempts, like practice accounts expand into months.
@@ -88,7 +88,7 @@ The journey summary shows: fees paid, payouts received, net result, attempts, pa
 The existing `replay_account_modes` check allows only `backtest` and `practice`, so each Combine and XFA stays a `practice` account and gets its prop data in new tables:
 
 - `prop_rule_sets`, `prop_rule_set_versions`: same pattern as the risk profile tables.
-- `prop_journeys`: owner, name, rule set id and version, account size, created.
+- `prop_journeys`: owner, name, rule set id and version, account size, starting budget in cents, created.
 - `prop_accounts`: replay account id, journey, stage (`combine` or `xfa`), attempt number, parent Combine for an XFA, status (`active`, `passed`, `failed`, `closed`), started and ended.
 - `prop_ledger`: journey, optional account, kind, amount in cents, virtual time, created. Append-only.
 - MLL level, best day, days traded and payout counters go into the account's existing checkpoint, so the server verifies them with everything else, and rule events (failure, pass, pause, payout) go next to the existing risk events.
@@ -108,6 +108,7 @@ Each stage is a set of small PRs into `feature/virtual-prop-accounts`, tested on
 - Several XFAs trading at once (Topstep allows five). Later, one journey could hold several XFAs that copy the same trades.
 - Commissions and fees per contract. RR's Virtual Trading is gross today. Adding costs per trade affects all Virtual accounts, so it is a separate decision.
 - Tick-level touches. Within a candle RR cannot know whether the MLL was touched before the target, so it decides at the completed candle, using the candle's worst price for open positions.
+- Virtual Trading on the phone. Today Virtual is desktop only and the phone has Live only. Journeys follow Virtual; bringing Virtual to the phone is its own feature.
 - Other firms. The rule set fields are general enough that another firm can be entered by hand, but RR ships only the Topstep template for now.
 
 ## Open questions for the owner
@@ -115,5 +116,5 @@ Each stage is a set of small PRs into `feature/virtual-prop-accounts`, tested on
 1. ~~MLL touch within a candle.~~ **Decided 2026-12-28:** use the candle's worst price for open positions, so a wick through the MLL fails the account, as Topstep's "touching it at any point" does.
 2. **Built-in template.** Ship the Topstep template as above, or start with empty rule sets only?
 3. **Consistency percentage** in the template: 55% (main Combine page) or 50% (other Topstep pages)?
-4. **Wallet.** Should a journey start with virtual cash that fees are paid from and that can run out, or only track spending without a limit? Proposal: track only.
+4. ~~Wallet.~~ **Decided 2026-12-28:** each journey has its own budget, chosen at the start ("I have $1,000 for this"). Fees are paid from it, payouts go into it, and when it cannot pay for another reset the journey ends. The owner's reason: a real budget makes it feel like real money. Normal practice accounts are not touched.
 5. **Payout requests.** Does the trader request payouts himself when eligible, or should RR take them automatically by a chosen rule?
