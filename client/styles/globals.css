@@ -924,6 +924,31 @@
   .avg-win-loss-breakdown { transform: none; gap: 0.25rem; }
 }
 
+/* Win Rate tile. Keep these rules here, not in a <style> inside the component:
+   the page loads this stylesheet last, so its utilities would win over them. */
+@container win-rate (max-height: 150px) and (min-width: 220px) {
+  .win-rate-card .win-rate-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(96px, 1fr); grid-template-rows: 1fr; align-items: center; gap: 8px; }
+  .win-rate-card .win-rate-header { grid-column: 1; grid-row: 1; }
+  .win-rate-card .win-rate-gauge-area { grid-column: 2; grid-row: 1; align-self: center; justify-self: end; }
+  .win-rate-card .win-rate-gauge { width: 96px !important; }
+}
+@container win-rate (max-height: 150px) and (width < 220px) {
+  .win-rate-card .win-rate-layout { gap: 2px; }
+  .win-rate-card .win-rate-header > div:first-child { margin-bottom: 2px; }
+  .win-rate-card .win-rate-header .dashboard-tile-icon-button { width: 20px; height: 20px; }
+  .win-rate-card .win-rate-gauge-area { flex: 1 1 0%; min-height: 0; }
+  .win-rate-card .win-rate-gauge { width: 100% !important; gap: 2px; }
+  .win-rate-card .win-rate-gauge svg { display: none; }
+  .win-rate-card .win-rate-compact-bar { display: flex; }
+  .win-rate-card .win-rate-gauge span { height: 16px; }
+  .win-rate-card .win-rate-header .font-mono { font-size: 1.125rem; line-height: 1.25; }
+}
+@container win-rate (height > 150px) {
+  .win-rate-card .win-rate-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .win-rate-card .win-rate-gauge-area { flex: 1 1 0%; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  .win-rate-card .win-rate-gauge { width: min(100%, 90cqh, 720px) !important; }
+}
+
 /* Shared TradeCanvas chrome for trading and read-only review workspaces. */
 :is([data-replay-workspace], [data-live-workspace], [data-review-workspace]) .tcw-root[data-tcw-theme="dark"] {
   --tcw-bg: rgb(var(--rr-dark-bg-surface));

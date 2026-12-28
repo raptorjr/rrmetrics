@@ -1,3 +1,7 @@
+## Win Rate tile layout (2026-12-28)
+
+- On a low, wide Win Rate tile the percentage was drawn on top of the gauge and the win/loss counts were cut off; the narrow tile lost its coloured bar. Since the start screen change of 2026-12-24 the app stylesheet loads at the end of the page, so its general layout classes overrode the tile's own rules, which sat in a `<style>` inside the component. The rules now live in `globals.css`, like those of the Average Win/Loss tile. The numbers were never affected.
+
 ## Daily chart in the first hour of a trading day (2026-12-28)
 
 - TopstepX dates the current daily candle at midnight UTC of its trading date, but the session opens the evening before. Until midnight UTC (one hour in winter, two in summer) that candle was ahead of the clock and rejected, so the daily chart in Live stood still on the previous day, with "History unavailable" and no countdown. The one candle dated at the coming midnight UTC is now accepted for current daily snapshots; every other future candle is still rejected, and completed history is unchanged.
