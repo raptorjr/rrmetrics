@@ -1,4 +1,5 @@
 const {hiddenTicketMessage}=require('../../utils/chartFullScreen');
+const {connectFailureReason}=require('../../utils/practiceConnectFailure');
 const {friendlyContract}=require('../../utils/liveTradeHistory');
 const tradingTrace=require('../../utils/tradingDiagnostics');
 const {streamFinishedOrder}=require('../../utils/practiceStreamOrder');
@@ -95,7 +96,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  const [reservation,setReservation]=useState(null);
  useEffect(()=>{let alive=true;const poll=()=>guard.status().then(value=>{if(alive)setReservation(value);}).catch(()=>{if(alive)setReservation(null);});void poll();const timer=setInterval(poll,2000);return()=>{alive=false;clearInterval(timer);};},[guard]);
  const [,updateGuard]=useState(0);
- const [connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null),[showEvidence,setShowEvidence]=useState(false),[evidence,setEvidence]=useState(null),[reconcileDetails,setReconcileDetails]=useState(null),[flatReview,setFlatReview]=useState(false),[protectedReview,setProtectedReview]=useState(false);
+ const [connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[connectError,setConnectError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null),[showEvidence,setShowEvidence]=useState(false),[evidence,setEvidence]=useState(null),[reconcileDetails,setReconcileDetails]=useState(null),[flatReview,setFlatReview]=useState(false),[protectedReview,setProtectedReview]=useState(false);
  const [nativeEvidenceMode,setNativeEvidenceMode]=useState(false);
  const maxQuantity=practiceQuantityCeiling(contractId);
  const [trailDraft,setTrailDraft]=useState(null),[trailWarning,setTrailWarning]=useState(''),[bracketDraft,setBracketDraft]=useState(null);
@@ -184,13 +185,13 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  useEffect(()=>{onTicketState?.({locked:blocked&&!settling&&!busy,paused:ticketPaused});return()=>onTicketState?.(null);},[blocked,busy,settling,ticketPaused,onTicketState]);
  function disconnect(){
   if(running.current||settlingRef.current||guard.owns())return;
-  controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;fastEnabledRef.current=true;setFastEnabled(true);setConnected(false);setBusy(false);setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setTrailDraft(null);setBracketDraft(null);setTrailWarning('');setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;
+  controller.current?.abort();controller.current=null;session.current=null;autoBindAttempt.current=false;fastEnabledRef.current=true;setFastEnabled(true);setConnected(false);setBusy(false);setConnectError("");setTicket(null);setShowEvidence(false);setEvidence(null);setFlatReview(false);setProtectedReview(false);setTrailDraft(null);setBracketDraft(null);setTrailWarning('');setReconcileDetails(null);setError('');setResult('');setLatency(null);previewDuration.current=null;
  }
  const canPrepare=!ready&&!blocked&&prepareEligible&&streamComparisonView?.userStream==='User WebSocket connected';
  async function connect(event){
   event?.preventDefault();const early=!ready&&!guard.blocked()&&canPrepare;
   if(controller.current||running.current||!secure||!(guard.blocked()?recoverable:ready||early))return;
-  const c=new AbortController();controller.current=c;running.current=true;setBusy(true);setError('');
+  const c=new AbortController();controller.current=c;running.current=true;setBusy(true);setError('');setConnectError('');
   try{
    const next=await createGuardedPracticeEntry({guard,management:true,streamAuthority:()=>streamAuthorityActive(),getDeviceToken:async()=>{
     const token=await deviceAuth.get({signal:c.signal,secure});
@@ -202,8 +203,9 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
    },onProviderTraffic:deviceAuth.recordTraffic,getTraceOperation:()=>traceOperation.current,readSharedBudget:deviceAuth.readBudget,authorizeMutation:async()=>{const run=scenarioRun.current;if(run&&!run.canSend())return false;const allowed=await deviceAuth.authorize({signal:c.signal});return allowed===true&&(!run||scenarioRun.current===run&&run.canSend());},getFastView:()=>fastEnabledRef.current?getPracticeFastView?.():null,getTrailMarketPrice:()=>isReady({accountId,contractId})?scope.current?.series?.price:null,getCloseMarketObservation:()=>isReady({accountId,contractId})?scope.current?.series?.livePriceObservation:null,getCloseQuoteObservation:()=>isReady({accountId,contractId})?scope.current?.series?.liveQuoteObservation:null,allowChainedPending:true,observePreflight:context=>{const sampled=streamAtAction.current;streamReport.current={atAction:comparePracticeStream(sampled?.view,context,sampled?.at??Date.now()),afterPreflight:comparePracticeStream(streamViewRef.current,context)};},accountId,contractId,secure,signal:c.signal,isReady,isReadReady:readReady});
    if(controller.current!==c||c.signal.aborted)return;
    session.current=next;setConnected(true);
-  }catch{
-   if(controller.current===c){c.abort();controller.current=null;deviceAuth?.clear();setError('Trading connection unavailable. Check the browser unlock, provider session and Practice account; retry connection or use TopstepX.');}
+  }catch(e){
+   // Keep the reason: without it a failed connection cannot be diagnosed.
+   if(controller.current===c){c.abort();controller.current=null;deviceAuth?.clear();const reason=connectFailureReason(e);tradingTrace.record('connect-failed',{reason});setConnectError(reason);}
   }finally{running.current=false;if(scope.current)setBusy(false);}
  }
  // An already enabled provider session can bind a newly selected exact scope
@@ -295,6 +297,8 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  // unavailable, so the ticket never jumps (owner direction 2026-12-28).
  // Successful actions show on the chart and in Open positions, not as text.
  const ticketNotice=settling&&settlingSlow?{text:ownedTarget?'Checking target fill and remaining protection. Do not repeat.':'Waiting for TopstepX. Do not repeat the action.'}
+  :!connected&&busy?{text:'Connecting…'}
+  :!connected&&connectError?{text:'Could not connect · '+connectError,action:<button type="button" className="shrink-0 underline" disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry</button>}
   :ticketPrefsError?{text:ticketPrefsError}
   :!ticketPrefsReady?{text:'Loading saved order preferences…'}
   :reservation?.busy&&!reservation.owned?{text:'Another device has an unfinished order. New orders wait until it is done.'}
@@ -822,10 +826,7 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  const changeQuantity=value=>{if(!ticketPrefsReady||!Number.isSafeInteger(value)||value<1||value>maxQuantity||value===quantityRef.current)return;quantityRef.current=value;setQuantity(value);saveDraft({quantity:value});};
  const savePresets=async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||!ticketPrefsReady)return;presetSaveRef.current=true;setSavingPresets(true);try{const saved=await saveTicketPreferences(authFetch,{presets:values});if(prefsAlive.current){setQuantityPresets(saved.presets);setEditingPresets(false);setError('');setTicketPrefsError('');}}catch{if(prefsAlive.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(prefsAlive.current)setSavingPresets(false);}};
  return <>
-  {(!connected||session.current?.recoveryOnly&&!blocked)&&<div className="flex items-center justify-between gap-2 text-xs px-1">
-   {!connected&&<span className="text-text-secondary">Practice device execution</span>}
-   {connected&&session.current?.recoveryOnly&&!blocked?<button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button>:!connected&&!busy&&error?<button type="button" className={button} disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry connection</button>:!connected&&busy?<span className="text-text-secondary">Connecting…</span>:null}
-  </div>}
+  {connected&&session.current?.recoveryOnly&&!blocked&&<div className="flex justify-end text-xs px-1"><button type="button" className={button} disabled={busy||guard.owns()} onClick={disconnect}>Resume trading</button></div>}
   {(developerTools||independentActive)&&<PracticeIndependentOrdersPanel enabled={canManage&&ticketPrefsReady&&workspaceVisible&&instrument==='MGC'&&!compactMode&&!position&&!orders.length&&!closingAll} blockedReason={instrument!=='MGC'?'Select Micro Gold (MGC).':position||orders.length?'The account must be flat with no working orders. Use Close all first.':compactMode?'Turn off compact position brackets.':!marketReady?'Not available: '+readiness.reason+'.':!canManage?'Trading controls are not ready yet.':''} active={independentActive} result={independentResult} onRun={options=>void runIndependent(options)} onStop={()=>scenarioRun.current?.stop()}/>}
   {(developerTools||scenarioActive)&&<PracticeAutomatedScenarioPanel blockedReason={tradingTrace.isRecording()?'Stop the trace recording first. The test records its own trace; export it from Trading Diagnostics afterwards.':position||orders.length?'The account must be flat with no working orders. Close everything in TopstepX and wait for RR to update.':compactMode?'Turn off compact position brackets.':bracketMode?'Turn off Dynamic OCO · Position Brackets.':!marketReady?'Not available: '+readiness.reason+'.':!canManage?'Trading controls are not ready yet.':''} accountLabel={accountLabel} contractId={contractId} enabled={canManage&&ticketPrefsReady&&workspaceVisible&&!compactMode&&!bracketMode&&!position&&!orders.length&&!tradingTrace.isRecording()} nativeReady={instrument==='MGC'&&nativeEnabled&&nativeEntryConfirmed} nativeEnabled={nativeEnabled} active={scenarioActive} result={scenarioResult} source={scenarioSource} onSourceChange={setScenarioSource} sourceReady={ticketPrefsReady} onRun={runScenario} onStop={()=>scenarioRun.current?.stop()} onContinue={()=>scenarioRun.current?.resume?.()}/>}
   {developerTools&&!compactMode&&<label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={bracketMode} disabled={!ticketPrefsReady||busy||settling||blocked||!!position||orders.length>0} onChange={e=>toggleBracketMode(e.target.checked)}/>Dynamic OCO · Position Brackets (developer tools: off for the Auto OCO tests)</label>}
