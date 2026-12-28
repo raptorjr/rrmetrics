@@ -53,6 +53,13 @@ Fields per account size (Topstep values as read on 2026-12-28, 50K / 100K / 150K
 | Payouts | none | Standard: 5 winning days of at least $150, up to 50% of balance, max $5,000, 90% to trader. Consistency: 3 days, best day at most 40% of net profit, max $6,000, resets after each payout |
 | Fees | monthly subscription, reset | activation, Back2Funded reactivation |
 
+Topstep sells several Combine products with different rules, so a rule set describes one product and the template holds more than one:
+
+- **Standard path** and **No Activation Fee path:** same rules; the Standard path has a lower monthly price plus an activation fee on passing, the other a higher monthly price and no activation fee. Both ship in the template, with prices left for the trader to enter.
+- **Limited "Labs" products** (for example the Best Trading Combine, December 2026): static instead of trailing MLL, a one-time price instead of a subscription, 90-day expiry, no resets, no consistency, other payout rules. Not shipped, but the fields allow entering one.
+
+So the rule fields also include: MLL type (trailing end-of-day or static), price model (monthly or one-time), expiry and inactivity days, resets allowed, payout rules per path (minimum, caps per payout and lifetime, profit split, winning-day or consistency requirement), and whether the MLL moves after a payout.
+
 The Scaling Plan tiers are a table the trader enters (balance from → max contracts), because Topstep publishes them only as an image.
 
 ## How the rules are checked
