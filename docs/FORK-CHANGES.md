@@ -1,3 +1,10 @@
+## Close above and close below alerts (2026-12-28)
+
+- A price alert can now fire on a candle close: **Close above** fires when a candle opens at or below the level and closes above it; **Close below** is the mirror image. A candle that gaps open across the level does not count. The candle is the alert's own timeframe (1 minute to 1 day), with the same boundaries as the chart; the daily candle closes at the 16:00 Chicago close.
+- Choose it with "When" when adding a price alert, or switch an existing Touch alert in its row. The timeframe picker of a close alert only offers timeframes with a fixed candle. Changing the timeframe or the type starts the alert afresh and keeps it armed.
+- The server decides from the live trades when it saw the whole candle. Otherwise, for example when the alert was created mid-candle or the stream had a gap, it reads that one candle from TopstepX a few seconds after the close. The phone message reads "Closed above 3650 on 5m · Close 3651.2".
+- Database: one new column on alerts (`on_close`, default 0) and one on alert events (`close_timeframe`). Additive and safe to run twice; existing alerts are unchanged.
+
 ## A simpler order panel: SL/TP in order entry (2026-12-28)
 
 - The "Dynamic OCO · Position Brackets" section is gone. RR always trades this way, so the trader does not need to know about it. Order entry has a folding SL/TP row instead: ticks, with the dollar value for the selected quantity, remembered per market. Its ? explains the chart gestures and the TopstepX setting.
