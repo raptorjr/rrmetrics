@@ -4,6 +4,7 @@
 - Amber: the chart's market data is late, stale, reconnecting or disconnected while the market is open. Red: the TopstepX account stream is offline, reconnecting or refreshing, so RR can't confirm orders and positions straight away. Red wins when both are wrong.
 - Desktop shows the dot with a short word ("Data delayed", "Trading offline"); the phone shows the dot alone, and a tap opens the details. Hovering gives the details on both. The market's own closed state is not a problem.
 - Logic in `client/utils/liveHealth.js`, the status bar item in `client/utils/liveHealthItem.js`.
+
 ## Inactivity alerts for funded accounts (2026-12-28)
 
 - Prop firms close funded accounts that go too long without a trade (Topstep: an XFA traded less than once every 30 days "may be closed"). RR now warns before that happens. Every account marked XFA is watched automatically; any other account, for instance a funded account at another firm, can be added in Alerts → + Add alert → Activity.
