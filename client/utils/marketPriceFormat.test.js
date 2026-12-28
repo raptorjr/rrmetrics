@@ -21,3 +21,7 @@ test('chart native market precision updates once per change and preserves market
  applyChartMarketPrecision(chart,1);applyChartMarketPrecision(chart,1);assert.equal(calls,1);assert.equal(config.timeZone,'America/Chicago');
  applyChartMarketPrecision(chart,2);assert.equal(calls,2);assert.equal(config.pricePrecision,2);
 });
+test('the price step is the provider’s, then the known market’s, else unknown',()=>{
+ const {marketTick}=require('./marketPriceFormat');
+ assert.equal(marketTick('MNQH7',{tickSize:.5}),.5);assert.equal(marketTick('MNQH7'),.25);assert.equal(marketTick('CON.F.US.MGC.G27',{tickSize:0}),.1);assert.equal(marketTick('UNKNOWN'),null);
+});

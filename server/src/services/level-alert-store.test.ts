@@ -125,3 +125,19 @@ test('inline notification fields preserve identity and arming state, with drawin
  assert.equal(store.recordTrades('owner',market,[tick(3,112)]).length,0);
  }finally{db.close();}
 });
+test('an alert drawn between two tradable prices goes by the nearest one, and its line stays put',()=>{
+ const {db,store}=fixture();try{
+ db.exec("CREATE TABLE projectx_market_contracts(broker_connection_id TEXT,contract_id TEXT,tick_size REAL);INSERT INTO projectx_market_contracts VALUES ('fixture','delivery-A',0.25)");
+ const id=store.create('owner',{...d,level:28187.31})!;
+ // 28187.25 is the nearest: it used to take a trade at 28187.50.
+ store.recordTrades('owner',market,[tick(1,28187)]);
+ const [event]=store.recordTrades('owner',market,[tick(2,28187.25)]);
+ assert.deepEqual([event.price,event.level],[28187.25,28187.31]);assert.equal(store.list('owner')[0].level,28187.31);
+ store.remove('owner',id);
+ db.exec('UPDATE projectx_market_contracts SET tick_size=0.1');store.create('owner',{...d,level:3651.93,condition:'touch',timeframe:'5m'});
+ assert.equal(store.recordTrades('owner',market,[tick(3,3651.9)]).length,1);
+ // An unknown step leaves the level as drawn.
+ db.exec('UPDATE projectx_market_contracts SET tick_size=NULL');store.create('owner',{...d,level:100.13});
+ assert.equal(store.recordTrades('owner',market,[tick(4,100),tick(5,100.1)]).length,0);
+ }finally{db.close();}
+});
