@@ -3,7 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {FAR_TICKS}=require('./practiceBracketTrading');
 const {bracketBook}=require('./practiceBracketDisplay');
-const {needsSettle,markWaiting,waitingBook,waitingGesture,otherMarketsToSettle,pendingWaitingBook,waitingPendingOver}=require('./practiceWaitingEntries');
+const {needsSettle,markWaiting,waitingBook,waitingGesture,otherMarketsToSettle,pendingWaitingBook,waitingPendingOver,settlingBracket}=require('./practiceWaitingEntries');
 const {topstep,tick,r}=require('./testing/fakeTopstep');
 const MARK=3642.4,at=n=>r(MARK+n*tick);
 const ticks=(t,kind)=>{const v=t.view();return Math.round(((v[kind].stopPrice??v[kind].limitPrice)-v.position.averagePrice)/tick);};
@@ -139,4 +139,17 @@ test('chart: a released move of a waiting order or its planned SL is shown where
  // An order that is gone ends the wait; anything else is shown unchanged.
  assert.equal(waitingPendingOver({...before,orders:[]},move,tick),true);
  assert.equal(pendingWaitingBook(before,{action:'cancel',orderId:1},tick),before);
+});
+
+test('chart: just after a fill the planned SL and TP are shown instead of the ones TopstepX placed',()=>{
+ const plan={tag:'rrp-en-9',accountId:77,contractId:'C',orderId:9,side:'long',type:'limit',size:1,stop:{ticks:50},target:{price:3650},seen:null,applied:false,placedAt:1};
+ const o=(n,side,type,price,quantity=1)=>({id:'provider:77:order:'+n,side,type,price,quantity,meta:{providerStatus:1,parentOrderId:null,fillVolume:0}});
+ const book=(more={})=>({contractId:'C',positions:[{id:'p',side:'buy',entryPrice:3600,quantity:1}],orders:[o(10,'sell','stop',3500),o(11,'sell','limit',3700)],...more});
+ const shown=settlingBracket(book(),[plan],tick,20000);
+ assert.equal(shown.tag,'rrp-en-9');
+ assert.deepEqual(shown.book.orders.map(x=>x.price),[3595,3650]);
+ // A plan without a TP shows it far away, where RR puts it.
+ assert.equal(settlingBracket(book(),[{...plan,target:null}],tick,20000).book.orders[1].price,5600);
+ // Nothing to show: plan done, the order still working, another side, a split, more than the fill, no position.
+ for(const [b,plans] of [[book(),[{...plan,applied:true}]],[book({orders:[o(9,'buy','limit',3590),o(10,'sell','stop',3500),o(11,'sell','limit',3700)]}),[plan]],[book(),[{...plan,side:'short'}]],[book({orders:[o(10,'sell','stop',3500),o(11,'sell','limit',3700),o(12,'sell','limit',3620)]}),[plan]],[book({positions:[{id:'p',side:'buy',entryPrice:3600,quantity:2}],orders:[o(10,'sell','stop',3500,2),o(11,'sell','limit',3700,2)]}),[plan]],[{...book(),positions:[]},[plan]]])assert.equal(settlingBracket(b,plans,tick,20000),null);
 });

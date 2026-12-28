@@ -165,6 +165,8 @@ Owner decisions, a trial to be judged in use:
 
 `settle` runs when the account view no longer matches the plans. It decides from TopstepX's own answers and does nothing while an answer is missing. What became of an order that is gone comes from the live stream's report when the stream is whole and the report is complete (owner decision 2026-12-28, `client/utils/practiceStreamOrder.js`); otherwise from `Order/searchById`. When the first account read already shows TopstepX's bracket after a fill, it is moved without reading again.
 
+Just after a waiting entry fills, the chart shows the planned SL and TP instead of TopstepX's own until RR has moved them, for at most 3 seconds (`settlingBracket`, owner decision 2026-12-28).
+
 A released move of a waiting order or of its planned SL/TP stays where it was dropped until TopstepX or the saved plan shows it, a refusal or a short timeout, like every other order move.
 
 Tested offline only, and in a real browser at phone size (`scripts/waiting-entries-preview.cjs`). **Not yet known at TopstepX:** whether a waiting order that fills gets both native orders (ORDER-11 showed the stop), partial fills, and how the bracket behaves when an opposite order turns the position around. ORDER-11 tests 9–14 ask TopstepX this from the phone. Trailing entries are not part of this.

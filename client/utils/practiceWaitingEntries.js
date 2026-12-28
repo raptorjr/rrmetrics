@@ -122,6 +122,26 @@ function waitingPendingOver(book,gesture,tickSize){
  }
  return true;
 }
+// Just after a waiting entry fills, TopstepX's own SL and TP sit at its
+// Position Bracket distances until RR moves them, usually under a second.
+// Owner decision 2026-12-28: show the planned prices meanwhile. Only for the
+// fill that opened the position, with exactly TopstepX's one stop and one TP
+// for its whole size; the caller limits it in time (SETTLE_DISPLAY_MS).
+// farTicks: where RR puts a line the plan leaves out.
+const SETTLE_DISPLAY_MS=3000;
+function settlingBracket(book,plans,tickSize,farTicks){
+ const p=book?.positions?.length===1?book.positions[0]:null;
+ if(!p||!positive(tickSize)||!positive(p.entryPrice)||!plans?.length)return null;
+ const side=p.side==='buy'?'long':'short',working=new Set(book.orders.map(o=>orderNumber(o)));
+ const fresh=plans.filter(x=>x.contractId===book.contractId&&!x.applied&&x.side===side&&x.seen!=='same'&&x.orderId!==null&&!working.has(x.orderId));
+ if(fresh.length!==1||p.quantity>fresh[0].size)return null;
+ const plan=fresh[0],exits=book.orders.filter(o=>!o.meta?.waiting&&o.meta?.parentOrderId==null&&o.side!==p.side&&['limit','stop'].includes(o.type));
+ const stop=exits.filter(o=>o.type==='stop'),target=exits.filter(o=>o.type==='limit');
+ if(stop.length!==1||target.length!==1||exits.length!==2||exits.some(o=>o.quantity!==p.quantity))return null;
+ const away=(kind,price)=>price??tidyPrice(p.entryPrice+signOf(plan.side,kind)*farTicks*tickSize,tickSize);
+ const priceFor={stop:away('stop',plannedPrice(plan,'stop',p.entryPrice,tickSize)),target:away('target',plannedPrice(plan,'target',p.entryPrice,tickSize))};
+ return {tag:plan.tag,book:{...book,orders:book.orders.map(o=>o===stop[0]?{...o,price:priceFor.stop}:o===target[0]?{...o,price:priceFor.target}:o)}};
+}
 // Markets not on screen where a waiting entry may have filled. extra: markets
 // already on the list for another reason.
 function otherMarketsToSettle(extra,books,markets,activeKey,plans){
@@ -134,4 +154,4 @@ function otherMarketsToSettle(extra,books,markets,activeKey,plans){
  }
  return [...out.values()];
 }
-module.exports={otherMarketsToSettle,ENTRY_TAG,validPlan,validLevel,restoredWaitingEntries,upsertPlan,withoutPlan,seenFor,entryPlaced,plannedPrice,beyondEntry,needsSettle,settleKey,markWaiting,waitingEffect,waitingBook,waitingGesture,pendingWaitingBook,waitingPendingOver};
+module.exports={otherMarketsToSettle,ENTRY_TAG,validPlan,validLevel,restoredWaitingEntries,upsertPlan,withoutPlan,seenFor,entryPlaced,plannedPrice,beyondEntry,needsSettle,settleKey,markWaiting,waitingEffect,waitingBook,waitingGesture,pendingWaitingBook,waitingPendingOver,settlingBracket,SETTLE_DISPLAY_MS};

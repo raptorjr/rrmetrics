@@ -5,7 +5,8 @@ const ChartStatusInfo=require('../shared/ChartStatusInfo');
 const useWorkspaceFullscreen=require('../shared/useWorkspaceFullscreen');
 const {chartStatusInfo}=require('../../utils/chartFullScreen');
 const {accountMaxAgeMs}=require('../../utils/accountFreshness');
-const {markWaiting,waitingBook,waitingGesture,otherMarketsToSettle,pendingWaitingBook,waitingPendingOver}=require('../../utils/practiceWaitingEntries');
+const {markWaiting,waitingBook,waitingGesture,otherMarketsToSettle,pendingWaitingBook,waitingPendingOver,settlingBracket,SETTLE_DISPLAY_MS}=require('../../utils/practiceWaitingEntries');
+const {FAR_TICKS}=require('../../utils/practiceBracketTrading');
 const {otherMarketsToTidy,bracketBook,bracketGesture,bracketPending,bracketPendingOver,pendingBracketBook}=require('../../utils/practiceBracketDisplay');
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
 const {TradingRecordingIndicator}=require('./TradingDiagnosticsPage');
@@ -251,16 +252,29 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
  const resizeEligible=!!accountBook&&!stale&&accountBook.positions.length===0&&accountBook.orders.length===1&&accountBook.orders[0].parentOrderId==null&&accountBook.orders[0].linkedOrderId==null;
  const waitingPlans=useMemo(()=>allWaitingPlans.filter(p=>p.accountId===account?.id),[allWaitingPlans,account?.id]);
  const marked=useMemo(()=>waitingPlans.length?Object.fromEntries(Object.entries(overlays.bySymbol).map(([symbol,book])=>[symbol,markWaiting(book,waitingPlans)])):overlays.bySymbol,[overlays,waitingPlans]);
+ // The planned SL/TP are shown for a moment after a waiting entry fills,
+ // while RR moves TopstepX's own (settlingBracket). Each fill once, at most
+ // SETTLE_DISPLAY_MS from when it is first seen here.
+ const settleSeen=React.useRef(new Map()),[settleTurn,setSettleTurn]=useState(0);
+ const settling=(book,tickSize)=>{
+  if(!practiceEnabled||!bracketMode||book.contractId!==activeMarket?.key)return book;
+  const s=settlingBracket(book,waitingPlans,tickSize,FAR_TICKS);if(!s)return book;
+  const first=settleSeen.current.get(s.tag)??Date.now();settleSeen.current.set(s.tag,first);
+  if(settleSeen.current.size>40)settleSeen.current.delete(settleSeen.current.keys().next().value);
+  return Date.now()-first<SETTLE_DISPLAY_MS?s.book:book;
+ };
  const providerBooksBase=useMemo(()=>Object.fromEntries(Object.entries(marked).map(([symbol,book])=>{
   const market=chartData.markets.find(m=>m.key===book.contractId);
   const grouped=practiceEnabled&&market?.contract?.id===book.contractId?aggregateNativeUnitOrders({book,snapshot:accountBook,accountId:account?.id,tickSize:market.contract.tickSize}):null;
   if(grouped){const enabled=enableNativeUnitDrag(grouped,practiceEditable&&book.contractId===activeMarket?.key);return [symbol,compactMode&&book.contractId===activeMarket?.key?compactNativeUnitOrders(enabled,compactRecords,currentSeries?.price):enabled];}
   // Dynamic OCO on Position Brackets: the ticket says when it is on.
-  const bracket=practiceEnabled&&bracketMode&&book.contractId===activeMarket?.key?bracketBook(book,market?.contract?.tickSize):book;
+  const bracket=practiceEnabled&&bracketMode&&book.contractId===activeMarket?.key?bracketBook(settling(book,market?.contract?.tickSize),market?.contract?.tickSize):book;
   const wait=b=>waitingBook(b,market?.contract?.tickSize,practiceEditable&&book.contractId===activeMarket?.key);
   if(bracket.bracketSides)return [symbol,wait({...bracket,practiceEditable,splitPresets,orders:bracket.orders.map(o=>o.meta?.bracketLine?{...o,draggable:practiceEditable,quantitySplitDraggable:practiceEditable}:o)})];
   return [symbol,wait(practiceEditable&&book.contractId===activeMarket?.key?{...book,practiceEditable:true,practiceProtectedClose,orders:book.orders.map(o=>({...o,draggable:['limit','stop'].includes(o.type)&&[1,6].includes(o.meta?.providerStatus)&&!(o.meta?.fillVolume>0)&&!accountBook?.orders.some(child=>child.parentOrderId!=null&&'provider:'+account.id+':order:'+child.parentOrderId===o.id),quantityEditable:resizeEligible&&book.orders.length===1&&book.positions.length===0&&['limit','stop'].includes(o.type)&&[1,6].includes(o.meta?.providerStatus)&&o.meta?.fillVolume===0&&o.meta?.parentOrderId==null}))}:book)];
- })),[marked,practiceEnabled,practiceEditable,practiceProtectedClose,activeMarket?.key,resizeEligible,accountBook,account?.id,chartData.markets,bracketMode,splitPresets,compactMode,compactRecords,currentSeries?.price]);
+ })),[marked,practiceEnabled,practiceEditable,practiceProtectedClose,activeMarket?.key,resizeEligible,accountBook,account?.id,chartData.markets,bracketMode,splitPresets,compactMode,compactRecords,currentSeries?.price,waitingPlans,settleTurn]);
+ // Redraw when the moment is over, so the real orders show again.
+ useEffect(()=>{const now=Date.now(),left=[...settleSeen.current.values()].map(t=>t+SETTLE_DISPLAY_MS-now).filter(ms=>ms>0);if(!left.length)return;const t=setTimeout(()=>setSettleTurn(n=>n+1),Math.min(...left)+20);return()=>clearTimeout(t);},[providerBooksBase]);
  const otherTidy=useMemo(()=>practiceEnabled&&!compactMode?otherMarketsToSettle(otherMarketsToTidy(marked,chartData.markets,activeMarket?.key),marked,chartData.markets,activeMarket?.key,waitingPlans):[],[practiceEnabled,compactMode,marked,waitingPlans,chartData.markets,activeMarket?.key]);
  // Released drag shown at its intended result until the provider book
  // changes, the ticket reports a refusal (snap back) or a short timeout.
