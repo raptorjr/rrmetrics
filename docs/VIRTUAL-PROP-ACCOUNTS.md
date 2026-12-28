@@ -32,7 +32,7 @@ A **journey** groups attempts against one rule set. Each Combine and XFA is an o
 Firm rules change often. On 2026-12-28 Topstep's own help pages disagreed with each other on the Consistency Target (50% or 55%) and the Daily Loss Limit (on or off for TopstepX). So rules are never hard-coded.
 
 - A **rule set** is a versioned, editable record, like personal risk profiles: edits create a new immutable version.
-- RR ships one **built-in template, "Topstep as checked 2026-12-28"**, with the numbers below and a link to Topstep's rule pages. The trader copies it and corrects anything that has changed. The template itself cannot be edited.
+- RR ships one **built-in template, "Topstep as checked 2026-12-28"**, with the numbers below and a link to Topstep's rule pages. A trader who just wants to start picks it and goes. To change anything, he copies it into his own rule set, or creates one from scratch. The template itself cannot be edited.
 - Fees are always the trader's own numbers. The template leaves them empty.
 - A Combine or XFA **pins the exact rule set version** when it starts. Editing the rule set later never changes an attempt in progress.
 - Within an attempt the firm rules **cannot be overridden**, unlike personal risk lockouts. That is the point of the exercise. The trader may still take any risky trade the rules allow.
@@ -45,12 +45,12 @@ Fields per account size (Topstep values as read on 2026-12-28, 50K / 100K / 150K
 | Profit Target | 3,000 / 6,000 / 9,000 | none |
 | Maximum Loss Limit (MLL) amount | 2,000 / 3,000 / 4,500 | same |
 | MLL trails end-of-day balance, locks at | starting balance | 0 |
-| Consistency Target | best day below X% of Profit Target (55% on the main page) | per payout type |
+| Consistency Target | best day at or below 55% of Profit Target | per payout type |
 | Minimum trading days | 2 | per payout type |
 | Max contracts | 5 / 10 / 15 minis, micros at 10:1 | Scaling Plan tiers |
 | Optional Daily Loss Limit | off, or 1,000 / 2,000 / 3,000 | carried from the Combine |
 | Close time | 15:10 CT, no new positions after 15:08 | same |
-| Payouts | none | Standard: 5 winning days of at least $150, up to 50% of balance, max $5,000, 90% to trader. Consistency: 3 days, 40% target, max $6,000 |
+| Payouts | none | Standard: 5 winning days of at least $150, up to 50% of balance, max $5,000, 90% to trader. Consistency: 3 days, best day at most 40% of net profit, max $6,000, resets after each payout |
 | Fees | monthly subscription, reset | activation, Back2Funded reactivation |
 
 The Scaling Plan tiers are a table the trader enters (balance from → max contracts), because Topstep publishes them only as an image.
@@ -63,7 +63,7 @@ Virtual Trading is bar-based: it knows completed candles, not every tick. Every 
 - **Daily Loss Limit (if set):** when the day's P/L including open positions reaches it, positions close, orders cancel and trading is paused until the next trading day. Not a failure.
 - **Max contracts:** an order that would take open contracts above the limit is refused with a short reason in the order ticket. Reducing and closing always work. In an XFA the limit comes from the Scaling Plan tier of the start-of-day balance.
 - **Close time:** at 15:08 CT new entries are refused; at 15:10 CT RR closes any open position and cancels working entries. This matches what Topstep's risk desk does.
-- **Consistency:** RR tracks the best trading day. The effective Profit Target is the larger of the Profit Target and best day ÷ consistency %. Topstep's example matches this: a $2,200 best day with 55% gives $4,000.
+- **Consistency:** RR tracks the best trading day. The effective Profit Target is the larger of the Profit Target and best day ÷ consistency %. This is Topstep's own formula (best day ÷ 0.55), from its Consistency article: a $1,800 best day on a 50K gives $3,273.
 - **Passing a Combine:** checked at the end of a trading day: balance at or above start + effective target, minimum days met, MLL not touched. RR then offers the XFA, as the firm does.
 - **Trading day:** 17:00 CT to 15:10 CT, which matches the existing 18:00 New York day boundary.
 
@@ -114,7 +114,7 @@ Each stage is a set of small PRs into `feature/virtual-prop-accounts`, tested on
 ## Open questions for the owner
 
 1. ~~MLL touch within a candle.~~ **Decided 2026-12-28:** use the candle's worst price for open positions, so a wick through the MLL fails the account, as Topstep's "touching it at any point" does.
-2. **Built-in template.** Ship the Topstep template as above, or start with empty rule sets only?
-3. **Consistency percentage** in the template: 55% (main Combine page) or 50% (other Topstep pages)?
+2. ~~Built-in template.~~ **Decided 2026-12-28:** ship the Topstep template and let a trader start with it directly; copying or creating an own rule set is for those who want to change something.
+3. ~~Consistency percentage.~~ **Resolved 2026-12-28:** Topstep's Consistency article gives 55% for the Combine, with the target raised to best day ÷ 0.55. Pages saying 50% are older.
 4. ~~Wallet.~~ **Decided 2026-12-28:** each journey has its own budget, chosen at the start ("I have $1,000 for this"). Fees are paid from it, payouts go into it, and when it cannot pay for another reset the journey ends. The owner's reason: a real budget makes it feel like real money. Normal practice accounts are not touched.
 5. **Payout requests.** Does the trader request payouts himself when eligible, or should RR take them automatically by a chosen rule?
