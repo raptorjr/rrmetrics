@@ -32,3 +32,25 @@ test('market readiness explains exact blocking phase using bounded codes without
  assert.equal(check(series,true,now+16000).code,'market-stale');
  assert.equal(check().code,undefined);
 });
+
+test('a slow device clock keeps trading paused with a plain reason until a price arrives in time',()=>{
+ // The clock is four seconds behind: each price seems to come from the future.
+ const behind={...series,livePriceObservation:{...observation,observedAt:now+4000,receivedAt:now}};
+ // Without a new price the clock passes the price time. It must stay paused.
+ for(const at of [now,now+1000,now+2500,now+10000]){
+  const r=check(behind,true,at);
+  assert.deepEqual([r.ready,r.code],[false,'market-clock']);
+  assert.match(r.reason,/clock is about 4 seconds behind/);
+ }
+ // The clock is synced: the next price is accepted at once.
+ assert.equal(check({...series,livePriceObservation:{...observation,observedAt:now+4000,receivedAt:now+4100}},true,now+4200).ready,true);
+ // Ordinary small differences are still accepted.
+ assert.equal(check({...series,livePriceObservation:{...observation,observedAt:now+1900,receivedAt:now}}).ready,true);
+ const reason=(observedAt,receivedAt=now)=>check({...series,livePriceObservation:{...observation,observedAt,receivedAt}}).reason;
+ assert.match(reason(now+5*60000),/about 5 minutes behind/);
+ assert.match(reason(now-20000),/arrive 20 seconds late, or this device's clock is ahead/);
+ assert.match(reason(now-500,now+1),/clock was changed/);
+ assert.match(reason(NaN),/no valid time/);
+ const {freshExecutableQuote}=require('./practiceMarketReadiness');
+ assert.equal(freshExecutableQuote({contractId:id,bid:3799.9,ask:3800.1,observedAt:now+4000,receivedAt:now},id,now+2500),null);
+});

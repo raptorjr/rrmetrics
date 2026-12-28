@@ -2,6 +2,10 @@
 // No REST fallback, old cycle, heartbeat or empty relay batch is a live price.
 const {regularSession}=require('./liveTradingCalendar');
 const MAX_AGE=15000,MAX_FUTURE_SKEW=2000;
+const duration=ms=>{
+ const s=Math.round(ms/1000);if(s<120)return s+' seconds';
+ const m=Math.round(s/60);return m<120?m+' minutes':Math.round(m/60)+' hours';
+};
 const unavailable=(reason,code)=>({ready:false,reason,code});
 function livePriceReadiness(series,contractId,now=Date.now()){
  if(!series||!contractId||series.contract?.id!==contractId)return unavailable('Waiting for the selected contract','market-contract');
@@ -9,8 +13,17 @@ function livePriceReadiness(series,contractId,now=Date.now()){
  if(!observation||observation.contractId!==contractId)return unavailable('Waiting for a fresh WebSocket quote or trade','market-no-observation');
  const {price,observedAt,receivedAt}=observation;
  if(!Number.isFinite(price)||price<=0||price!==series.price)return unavailable('Current live price unavailable','market-price-mismatch');
- if(!Number.isFinite(receivedAt)||!Number.isFinite(observedAt)||receivedAt>now||observedAt>now+MAX_FUTURE_SKEW)return unavailable('Market timestamp unavailable or clock mismatch','market-clock');
+ if(!Number.isFinite(receivedAt)||!Number.isFinite(observedAt))return unavailable('The price has no valid time','market-clock');
+ if(receivedAt>now)return unavailable('This device\'s clock was changed. Waiting for the next price','market-clock');
+ // A price cannot arrive before it happened, so this device's clock is behind.
+ // Compare with the receipt, not with now: otherwise the price becomes usable
+ // for a moment whenever the market is quiet. Never correct the price time
+ // here instead: order verification searches the provider up to this clock.
+ const behind=observedAt-receivedAt;
+ if(behind>MAX_FUTURE_SKEW)return unavailable('This device\'s clock is about '+duration(behind)+' behind. Sync it in the device\'s date and time settings','market-clock');
  const age=Math.max(now-receivedAt,now-observedAt);
+ // Just received, yet old: late delivery or a clock ahead. RR cannot tell which.
+ if(age>=MAX_AGE&&now-receivedAt<MAX_AGE&&receivedAt-observedAt>=MAX_AGE)return unavailable('Prices arrive '+duration(receivedAt-observedAt)+' late, or this device\'s clock is ahead','market-stale');
  if(age>=MAX_AGE)return unavailable('Live market price is '+Math.floor(age/1000)+'s old','market-stale');
  return {ready:true,reason:null};
 }
@@ -29,7 +42,7 @@ const CLOSE_QUOTE_MAX_AGE=2000;
 function freshExecutableQuote(observation,contractId,now=Date.now()){
  if(!observation||!contractId||observation.contractId!==contractId||!Number.isFinite(now))return null;
  const {bid,ask,observedAt,receivedAt}=observation;
- if(!Number.isFinite(bid)||!Number.isFinite(ask)||bid<=0||ask<bid||!Number.isFinite(observedAt)||!Number.isFinite(receivedAt)||receivedAt>now||observedAt>now+MAX_FUTURE_SKEW)return null;
+ if(!Number.isFinite(bid)||!Number.isFinite(ask)||bid<=0||ask<bid||!Number.isFinite(observedAt)||!Number.isFinite(receivedAt)||receivedAt>now||observedAt>receivedAt+MAX_FUTURE_SKEW)return null;
  const ageMs=Math.max(now-receivedAt,now-observedAt);
  if(ageMs>=CLOSE_QUOTE_MAX_AGE)return null;
  return {bid,ask,ageMs};
