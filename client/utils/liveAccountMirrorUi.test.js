@@ -10,7 +10,9 @@ test('normal Live has trusted access, independent provider connections and expli
  assert.match(mirror,/await readLiveConnections\(controller.signal\)/);
  assert.match(mirror,/await readLiveConnections\(\)/);
  assert.ok(access.includes("boundedRead('connections',signal,timeoutMs,child=>liveRequest('connections',null,{},child,fetcher))"));
- assert.ok(mirror.includes("liveRequest('mirror',null,{connectionId:s.id,managed:true,enroll:!s.managed,transport:s.mode,knownVersion:s.managedVersion}"));
+ assert.ok(mirror.includes("liveRequest('mirror',null,{connectionId:s.id,managed:true,enroll:!s.managed,transport:s.mode,knownVersion:s.managedVersion,...focusFor(s)}"));
+ // The selected account goes with each account request, so the server reads it every time.
+ assert.match(mirror,/const focusFor=s=>focusRef\.current\.connectionId===s\.id&&Number\.isSafeInteger\(focusRef\.current\.accountId\)\?\{focusAccountIds:\[focusRef\.current\.accountId\]\}:\{\};/);
  assert.ok(mirror.includes("liveRequest('selection',null,value)"));
  assert.ok(mirror.includes("if(s.mode!=='websocket'"));
  assert.ok(mirror.includes("readMirrorEvents(null,s.id"));

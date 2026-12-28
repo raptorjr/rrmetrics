@@ -28,11 +28,11 @@ function bars(body){
  }
  return out;
 }
-function rest(route,body){
+function rest(route,body,accounts=[ACCOUNT]){
  const ok=extra=>({success:true,errorCode:0,errorMessage:null,...extra});
  switch(route){
   case 'Auth/loginKey':case 'Auth/validate':return ok({token:'bench-token',newToken:'bench-token'});
-  case 'Account/search':return ok({accounts:[ACCOUNT]});
+  case 'Account/search':return ok({accounts});
   case 'Position/searchOpen':return ok({positions:[]});
   case 'Order/searchOpen':return ok({orders:[]});
   case 'Order/v2/query':return ok({orders:[],totalCount:0});
@@ -45,9 +45,11 @@ function rest(route,body){
  }
 }
 /**
- * @param {{restLatencyMs?:number,barsLatencyMs?:number,tickIntervalMs?:number}} options
+ * @param {{restLatencyMs?:number,barsLatencyMs?:number,tickIntervalMs?:number,tradeLegs?:number,quietAccounts?:number}} options
+ * quietAccounts: extra Practice accounts with no positions, orders or trades.
  */
-async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickIntervalMs=500,tradeLegs=0}={}){
+async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickIntervalMs=500,tradeLegs=0,quietAccounts=0}={}){
+ const accounts=[ACCOUNT,...Array.from({length:quietAccounts},(_,i)=>({...ACCOUNT,id:ACCOUNT.id+1+i,name:'PRAC-V2-BENCH'+(i+1)}))];
  // A realistic trading day: round trips (entry + exit legs) spread over the
  // last 24 h, so account payload sizes resemble real use.
  const started=Date.now(),legs=[];
@@ -63,7 +65,7 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
   let body={};try{body=raw?JSON.parse(raw):{};}catch{}
   if(process.env.RR_BENCH_TRACE)process.stderr.write(route+' '+raw.slice(0,200)+'\n');
   if(route==='Trade/search')body.__legs=legs;
-  const result=route==='Order/v2/query'||route==='Order/searchOpen'?{success:true,errorCode:0,errorMessage:null,orders:orders.filter(o=>o.accountId===body?.filter?.accountId||o.accountId===body?.accountId),...(route==='Order/v2/query'?{totalCount:orders.filter(o=>o.accountId===body?.filter?.accountId).length}:{})}:rest(route,body);
+  const result=route==='Order/v2/query'||route==='Order/searchOpen'?{success:true,errorCode:0,errorMessage:null,orders:orders.filter(o=>o.accountId===body?.filter?.accountId||o.accountId===body?.accountId),...(route==='Order/v2/query'?{totalCount:orders.filter(o=>o.accountId===body?.filter?.accountId).length}:{})}:rest(route,body,accounts);
   await sleep(route==='History/retrieveBars'?barsLatencyMs:restLatencyMs);
   if(!result){res.writeHead(404).end();return;}
   res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(result));
@@ -89,6 +91,9 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
    ws.on('close',()=>{marketSockets.delete(ws);userSockets.delete(ws);});
   });
  });
+ // SignalR keep-alive on the account stream, as TopstepX sends it: a quiet
+ // stream without it is rightly taken for a dead one.
+ const pinger=setInterval(()=>{for(const ws of userSockets)if(ws.readyState===1)ws.send(JSON.stringify({type:6})+RS);},10_000);
  // Trades carry a unique, increasing price so a client can match each
  // arrival to its emission time without trusting clocks across processes.
  const ticker=setInterval(()=>{
@@ -123,7 +128,7 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
   },
   /** Emit one user-hub order event (no real order exists; read-only fixture). */
   userEvent(target,args){for(const ws of userSockets)if(ws.readyState===1)ws.send(JSON.stringify({type:1,target,arguments:args})+RS);},
-  async close(){clearInterval(ticker);for(const ws of [...marketSockets,...userSockets])ws.terminate();wss.close();await new Promise(r=>server.close(r));},
+  async close(){clearInterval(ticker);clearInterval(pinger);for(const ws of [...marketSockets,...userSockets])ws.terminate();wss.close();await new Promise(r=>server.close(r));},
  };
 }
 module.exports={startFakeTopstepX,ACCOUNT,CONTRACTS};

@@ -137,3 +137,19 @@ test('drawing evidence eligibility uses visible tradable simulated provider Prac
  }) as typeof fetch);
  assert.deepEqual(result.practiceEvidenceAccountIds,[7]);
 });
+test('a quiet account keeps its earlier result without asking TopstepX, marked as kept',async()=>{
+ const calls:string[]=[],earlier={accountId:8,positions:[],orders:[],orderCoverage:'open-only',receivedAt:11000,error:null};
+ let asked:number[]=[];
+ const result=await readProjectXMirror('fixture-token',new AbortController().signal,(async(url,options)=>{
+  const route=String(url).split('/api/')[1],body=JSON.parse(String(options?.body));
+  calls.push(route+':'+(body.accountId??'all'));
+  if(route==='Account/search')return reply('accounts',accounts);
+  if(route==='Position/searchOpen')return reply('positions',[]);
+  return reply('orders',[]);
+ }) as typeof fetch,()=>12345,null,undefined,ids=>{asked=ids;return new Map([[8,earlier]]);});
+ assert.deepEqual(asked,[7,8],'decided with the visible monitored accounts');
+ assert.deepEqual(calls,['Account/search:all','Position/searchOpen:7','Order/searchOpen:7']);
+ assert.deepEqual(result.snapshots.map(s=>[s.accountId,s.receivedAt,s.carried??false]),[[7,12345,false],[8,11000,true]]);
+ assert.equal(result.accountsRead,1);assert.equal(result.accountsKept,1);
+ assert.equal(result.accounts.find(a=>a.id===8)?.balance,50000,'balances are still read for every account');
+});

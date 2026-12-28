@@ -7,6 +7,9 @@ import type {ProjectXTradeLeg} from './ProjectXReconstruction';
 const BASE='https://api.topstepx.com/api/';
 type Route='Account/search'|'Position/searchOpen'|'Order/searchOpen'|'Order/v2/query'|'Trade/search'|'Contract/available'|'History/retrieveBars';
 type Row=Record<string,unknown>;
+type MirrorPosition={id:number;contractId:string;side:string;size:number;averagePrice:number};
+/** One account's positions and orders. `carried`: kept from an earlier read (AccountReadPlan). */
+export type MirrorAccountRow={accountId:number;positions:MirrorPosition[]|null;orders:Row[]|null;orderCoverage?:string;receivedAt:number|null;error:string|null;carried?:boolean};
 export class MirrorError extends Error {
  constructor(public readonly status:401|429|502, message:string,public readonly endpoint?:Route,public readonly retryAfterMs?:number,public readonly providerStatus?:401|403){super(message);}
 }
@@ -15,6 +18,8 @@ const id=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const text=(v:unknown,max=200):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
 const invalid=()=>new MirrorError(502,'Invalid provider snapshot.');
+/** No single provider request of a read takes longer than this. */
+export const MIRROR_REQUEST_TIMEOUT_MS=10_000;
 export function validMirrorTokenExpiry(expiry:unknown,now=Date.now()){
  return typeof expiry==='string'&&Number.isFinite(Date.parse(expiry))&&Date.parse(expiry)>now+60_000;
 }
@@ -27,11 +32,11 @@ export function providerRetryDelay(header:string|null,now=Date.now()){
  const ms=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-now:0;
  return Math.max(60_000,Math.min(86_400_000,Number.isFinite(ms)?Math.ceil(ms):0));
 }
-export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=mirrorProjectXFetch,now=Date.now,monitorIds:number[]|null=null,historyAfter?:number|null){
+export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=mirrorProjectXFetch,now=Date.now,monitorIds:number[]|null=null,historyAfter?:number|null,carry:(ids:number[])=>Map<number,Row>=()=>new Map()){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
  const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
   if(!['Account/search','Position/searchOpen','Order/searchOpen','Order/v2/query','Trade/search'].includes(route))throw invalid();
-  const response=await fetcher(BASE+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(10_000)]),redirect:'error'});
+  const response=await fetcher(BASE+route,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',accept:'text/plain'},body:JSON.stringify(body),signal:AbortSignal.any([signal,AbortSignal.timeout(MIRROR_REQUEST_TIMEOUT_MS)]),redirect:'error'});
   if(response.status===401||response.status===403)throw new MirrorError(401,'Stored journal session rejected.',route,undefined,response.status);
   if(response.status===429)throw new MirrorError(429,'Provider rate limit reached.',route,providerRetryDelay(response.headers.get('Retry-After'),now()));
   if(!response.ok)throw new MirrorError(502,'Provider snapshot unavailable.');
@@ -59,9 +64,15 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
   return rows;
  };
  const monitored=accounts.filter(a=>monitorIds===null||monitorIds.includes(a.id));
- const snapshots=[];
+ // Quiet accounts keep their last result while the stream carries their
+ // changes (AccountReadPlan); it is marked so no check takes it as new.
+ const kept=carry(monitored.map(a=>a.id));
+ const snapshots:MirrorAccountRow[]=[];let readCount=0;
  for(const a of monitored){
   if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');
+  const previous=kept.get(a.id);
+  if(previous){snapshots.push({...(previous as MirrorAccountRow),accountId:a.id,carried:true});continue;}
+  readCount++;
   try{
    const completeOrders=a.name==='PRACTICE'||/^PRAC-V2(?:-[A-Z0-9]+)*$/i.test(a.name);
    const [positionRows,orderRows]=await Promise.all([read('Position/searchOpen',{accountId:a.id},'positions'),completeOrders?read('Order/v2/query',{filter:{accountId:a.id,statuses:[1,6,7,8]},pageSize:500,pageOffset:0,includeTotalCount:true},'orders'):read('Order/searchOpen',{accountId:a.id},'orders')]);
@@ -106,6 +117,6 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
    history={accountId,startAt,endAt,receivedAt:null,trades:null,error:'Execution history unavailable.',truncated:false};
   }
  }
- const interval=mirrorPollInterval(monitored.length,historyAfter!==undefined);
- return {practiceEvidenceAccountIds,accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,history,nextPollMs:interval,minPollMs:interval};
+ const interval=mirrorPollInterval(readCount,historyAfter!==undefined);
+ return {practiceEvidenceAccountIds,accountsRead:readCount,accountsKept:kept.size,accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,history,nextPollMs:interval,minPollMs:interval};
 }

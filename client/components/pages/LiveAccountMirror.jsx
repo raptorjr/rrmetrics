@@ -37,6 +37,12 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  const groups=useMemo(()=>accountGroups(connections,states),[connections,states]);
  const account=resolveLiveSelection(groups,remembered),connectionId=account?.connectionId??Object.keys(states)[0]??'',selected=account?String(account.id):'',selectedKey=account?.selectionKey??'';
  const current=states[connectionId],snapshot=current?.snapshot??null,accounts=snapshot?.accounts??[];
+ // The selected account is sent with each account request, so the server
+ // reads it every time even when it skips quiet accounts.
+ const focusRef=useRef({connectionId:'',accountId:null});
+ focusRef.current={connectionId,accountId:selected?Number(selected):null};
+ const focusFor=s=>focusRef.current.connectionId===s.id&&Number.isSafeInteger(focusRef.current.accountId)?{focusAccountIds:[focusRef.current.accountId]}:{};
+ useEffect(()=>{const s=sessions.current.get(connectionId);if(s&&selected)invalidate(s);},[connectionId,selected]);
  const active=Object.keys(states).length>0;
  const currentSession=sessions.current.get(connectionId);
  const [journalState,setJournalState]=useState(null),[resumeRevision,setResumeRevision]=useState(0);
@@ -218,7 +224,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  // barrier without delaying warm display or causing a new provider poll.
  async function maintainManagedBaseline(s,health,signal){
   const valid=()=>!signal.aborted&&sessions.current.get(s.id)===s&&s.fast===health&&health.connected&&s.managed;
-  await runManagedBaseline({signal,valid,capture:()=>({orderBarrier:s.orderProjection.barrier(),positionBarrier:s.positionProjection.barrier(),startedAt:Date.now(),accountEvents:health.diagnostics?.counts?.account}),read:child=>liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,baseline:true,...(health.baselineReady?{}:{initial:true})},child),accept:(data,before)=>{
+  await runManagedBaseline({signal,valid,capture:()=>({orderBarrier:s.orderProjection.barrier(),positionBarrier:s.positionProjection.barrier(),startedAt:Date.now(),accountEvents:health.diagnostics?.counts?.account}),read:child=>liveRequest('mirror',null,{connectionId:s.id,managed:true,transport:s.mode,baseline:true,...focusFor(s),...(health.baselineReady?{}:{initial:true})},child),accept:(data,before)=>{
     if(data.sharedSnapshot!==false||data.managedSnapshot!==true||data.managedCurrent!==true||health.unsafe||data.accountReceivedAt<(s.snapshot?.accountReceivedAt??0))return false;
     s.snapshot=mergeMirrorSnapshot(s.snapshot,data);s.orderProjection.reconcile(s.snapshot,before.orderBarrier);s.positionProjection.reconcile(s.snapshot,before.positionBarrier);
     record('fast-baseline');s.fastStale=false;health.baselineReady=true;health.baselinePollStartedAt=before.startedAt;health.baselineAccountEvents=health.diagnostics?.counts?.account===before.accountEvents?before.accountEvents:null;
@@ -308,7 +314,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   const readController=new AbortController();s.mirrorRead=readController;
   const timeout=setTimeout(()=>readController.abort(),65000);
   try{
-   let data=await liveRequest('mirror',null,{connectionId:s.id,managed:true,enroll:!s.managed,transport:s.mode,knownVersion:s.managedVersion},readController.signal);
+   let data=await liveRequest('mirror',null,{connectionId:s.id,managed:true,enroll:!s.managed,transport:s.mode,knownVersion:s.managedVersion,...focusFor(s)},readController.signal);
    if(sessions.current.get(s.id)!==s)return;
    // A response started before foreground recovery cannot restore freshness.
    if((s.resumeGeneration||0)!==resumeGeneration){delay=s.managed?0:3000;return;}

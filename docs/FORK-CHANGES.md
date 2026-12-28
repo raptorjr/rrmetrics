@@ -1,3 +1,12 @@
+## Quiet accounts are read less often (2026-12-28)
+
+- Every account shown in Live used to be read in full (positions and orders) on every account read, whether anything was happening on it or not. With several accounts most of those requests found nothing.
+- Every shown account stays on the server's live stream, and all balances are still read every time. While that stream is healthy, a full read now skips a quiet account and keeps its last result (marked `carried`). Quiet means flat, with no working orders, no stream event in the last 10 minutes, and not selected in Live on any device.
+- Quiet accounts take turns, so each is read again at least every 5 minutes in case the stream ever misses something (`server/src/services/AccountReadPlan.ts`). A stream event on a quiet account, or selecting it, reads it at once.
+- A kept result is used only if it was read after the current stream was ready. Without a healthy stream every account is read as before. The stream check skips kept results, and the order checks still need a fresh read of the selected account.
+- "Accounts shown in Live" is unchanged and still decides which accounts are listed and watched.
+- Communication benchmark, six accounts, 5 minutes: account requests with Live open 30.8 → 18 a minute, with the tab closed 28 → 12. The dropped test event was still caught, with no false alarms.
+
 ## Full account reads every 30 s while the stream is healthy (2026-12-28)
 
 - With Live open, RR read the whole TopstepX account (balance, orders, positions, trades) about every 10–12 s, even though the live stream already delivers each change. The stream check had found 0 missed and 1 late event in 16,153 checks.
