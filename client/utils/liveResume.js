@@ -25,5 +25,11 @@ function resumeMirrorSession(session,now){
  if(session.managed){session.earliest=Math.max(now,session.limitedUntil||0);return session.earliest;}
  return Math.max(now,session.earliest||0);
 }
+// The account stream is connected, sound and verified, so its book is current.
+// Anything else is rebuilt after a wake as before.
+function liveAccountCurrent(session){
+ const h=session?.fast;
+ return session?.mode==='websocket'&&!!h&&session.stream?.signal?.aborted===false&&h.connected===true&&h.unsafe===false&&h.baselineReady===true&&session.fastStale===false&&session.displayStale===false;
+}
 const {observeLiveResume}=require('./recovery');
-module.exports={resumeMirrorSession,observeLiveResume,markMirrorStale,accountDisplayRecovered};
+module.exports={resumeMirrorSession,observeLiveResume,markMirrorStale,accountDisplayRecovered,liveAccountCurrent};

@@ -5,7 +5,7 @@ const {useState,useRef,useEffect,useCallback,useMemo}=React;
 const {record,retryDelay}=require('../../utils/recovery');
 const {runManagedBaseline,earlierManagedPoll}=require('../../utils/managedBaseline');
 const {liveRequest,readLiveConnections}=require('../../utils/liveAccess');
-const {observeLiveResume,resumeMirrorSession,markMirrorStale,accountDisplayRecovered}=require('../../utils/liveResume');
+const {observeLiveResume,resumeMirrorSession,markMirrorStale,accountDisplayRecovered,liveAccountCurrent}=require('../../utils/liveResume');
 const {browserLiveConnectionIntent,providerResumeReady}=require('../../utils/liveConnectionIntent');
 const {runMgcRegistrySetup,runMnqRegistrySetup}=require('../../utils/liveHistoricalProbe');
 const {secureOrigin}=require('../../utils/liveDiagnostics');
@@ -192,7 +192,9 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  },[showConnections]);
  useEffect(()=>{
   if(!visible)return;
-  return observeLiveResume(document,window,()=>{
+  return observeLiveResume(document,window,wake=>{
+   // A tab that stayed open behind another one missed nothing: keep trading.
+   if(wake?.continuous&&[...sessions.current.values()].every(liveAccountCurrent))return;
    setResumeRevision(n=>n+1);
    void refreshConnections();
    for(const s of sessions.current.values()){

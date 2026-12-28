@@ -195,7 +195,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  }
  function accept(c,batch){
   if(!current(c))return;
-  c.lastRelayAt=now();
+  c.lastRelayAt=now();require('./recovery').markLiveFrame();
   if(batch.revoked||batch.status==='revoked'){revoke(c);return;}
   if(batch.replaced||batch.status==='replaced'){retryStream(c,'replaced','Market data replaced by another API session');return;}
   if(batch.status==='rate-limited'){retryStream(c,'rate-limited','Market Hub connection limit reached',batch.retryAfterMs);return;}

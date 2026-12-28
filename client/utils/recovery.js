@@ -41,32 +41,55 @@ async function boundedRead(component,parent,ms,work){
 
 // One clock and one set of listeners per document. Never infer provider
 // health from the OS online flag. Explicit loss/recovery beats debounce.
-const observers=new WeakMap();
+//
+// A desktop tab behind another tab keeps running: its connections stay open
+// and their messages are still handled. A phone, or a frozen tab, stops.
+// Each wake says which it was: continuous means the page provably ran the
+// whole time and the market relay (10 s heartbeat) kept delivering, so
+// nothing was missed and nothing needs rebuilding. Any doubt is not continuous.
+const LIVE_GAP_MS=12000;
+const observers=new WeakMap(),running=new Set();
+// Called for every market relay frame: proof the page and the relay ran.
+function markLiveFrame(){for(const state of running)state.frame();}
 function observeLiveResume(doc,win,onResume,clock=Date.now){
  let state=observers.get(doc);
  if(!state){
   const clients=new Set();
   let hidden=doc.visibilityState==='hidden',offline=false,last=-Infinity,tick=clock();
-  function wake(force=false){
+  // While hidden: when the page last provably ran, the longest silence, a freeze.
+  let hiddenAt=null,aliveAt=0,longestGap=0,frozen=hidden,frameAt=-Infinity,aliveTimer=null;
+  const alive=()=>{if(hiddenAt===null)return;const now=clock();longestGap=Math.max(longestGap,now-aliveAt);aliveAt=now;};
+  function wake(force=false,reason='other'){
    const now=clock();tick=now;
    if(doc.visibilityState==='hidden'||(!force&&now>=last&&now-last<500))return;
-   last=now;hidden=false;generation++;wokeAt=Date.now();record('foreground','wake');
-   for(const client of [...clients])client();
+   alive();
+   const continuous=reason==='visible'&&hiddenAt!==null&&!frozen&&longestGap<=LIVE_GAP_MS&&now-frameAt<=LIVE_GAP_MS&&now>=frameAt;
+   const hiddenMs=hiddenAt===null?null:Math.max(0,now-hiddenAt);
+   clearInterval(aliveTimer);aliveTimer=null;hiddenAt=null;frozen=false;
+   last=now;hidden=false;
+   if(continuous){record('foreground','connected');for(const client of [...clients])client({continuous:true,hiddenMs});return;}
+   generation++;wokeAt=Date.now();record('foreground','wake');
+   for(const client of [...clients])client({continuous:false,hiddenMs});
   }
-  const hide=()=>{hidden=true;};
-  const visibility=()=>{if(doc.visibilityState==='hidden')hide();else if(hidden)wake(true);};
-  const check=()=>{const now=clock();if(doc.visibilityState!=='hidden'&&(hidden||now-tick>=15000||now<tick))wake();tick=now;};
-  const events=[[doc,'visibilitychange',visibility],[doc,'freeze',hide],[doc,'resume',visibility],
-   [win,'pagehide',hide],[win,'pageshow',e=>{if(e.persisted||hidden)wake();}],
-   [win,'offline',()=>{offline=true;}],[win,'online',()=>{wake(offline);offline=false;}],[win,'focus',check]];
+  const hide=()=>{
+   if(!hidden||hiddenAt===null){hiddenAt=aliveAt=clock();longestGap=0;clearInterval(aliveTimer);aliveTimer=setInterval(alive,1000);aliveTimer.unref?.();}
+   hidden=true;
+  };
+  const freeze=()=>{hide();frozen=true;};
+  const visibility=()=>{if(doc.visibilityState==='hidden')hide();else if(hidden)wake(true,'visible');};
+  // Focus can arrive just before the visibility change: same return to the tab.
+  const check=()=>{const now=clock();if(doc.visibilityState!=='hidden'){if(hidden)wake(true,'visible');else if(now-tick>=15000||now<tick)wake();}tick=now;};
+  const events=[[doc,'visibilitychange',visibility],[doc,'freeze',freeze],[doc,'resume',visibility],
+   [win,'pagehide',freeze],[win,'pageshow',e=>{if(e.persisted)frozen=true;if(e.persisted||hidden)wake();}],
+   [win,'offline',()=>{offline=true;frozen=true;}],[win,'online',()=>{wake(offline);offline=false;}],[win,'focus',check]];
   const timer=setInterval(check,5000);timer.unref?.();
   for(const [target,event,fn] of events)target.addEventListener(event,fn);
-  state={clients,dispose(){
-   clearInterval(timer);
+  state={clients,frame(){frameAt=clock();alive();},dispose(){
+   clearInterval(timer);clearInterval(aliveTimer);running.delete(state);
    for(const [target,event,fn] of events)target.removeEventListener(event,fn);
    observers.delete(doc);
   }};
-  observers.set(doc,state);
+  observers.set(doc,state);running.add(state);
  }
  state.clients.add(onResume);
  return()=>{if(state.clients.delete(onResume)&&!state.clients.size)state.dispose();};
@@ -82,4 +105,4 @@ function waitForRetry(signal,ms){
   if(signal.aborted)done();else signal.addEventListener('abort',done,{once:true});
  });
 }
-module.exports={retryDelay,waitForRetry,boundedRead,observeLiveResume,recoveryTrace,record};
+module.exports={retryDelay,waitForRetry,boundedRead,observeLiveResume,markLiveFrame,recoveryTrace,record};
