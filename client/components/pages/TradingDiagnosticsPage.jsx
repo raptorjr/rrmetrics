@@ -53,7 +53,7 @@ function StreamReliability(){
  const t=data?.total,kinds=t?Object.entries(t.byKind??{}).filter(([,v])=>v.late||v.missed):[];
  return <section className="space-y-2 rounded border border-border p-4" aria-labelledby="stream-reliability">
   <div className="flex items-center justify-between"><h2 id="stream-reliability" className="font-semibold">Live stream reliability</h2><button type="button" className="rounded border border-border px-3 py-1 text-sm" onClick={load}>Refresh</button></div>
-  <p className="text-sm text-text-secondary">Each TopstepX REST check (every 10 s with Live open) is compared with what the live stream alone showed. Missed = the stream never delivered the change; late = it arrived after REST had shown it. Observation only.</p>
+  <p className="text-sm text-text-secondary">Each TopstepX REST check (every 30 s with Live open while the stream is healthy, otherwise every 10 s) is compared with what the live stream alone showed. Missed = the stream never delivered the change; late = it arrived after REST had shown it. Observation only.</p>
   {error&&<p role="alert" className="text-sm text-red-500">{error}</p>}
   {t&&<><dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
    <div><dt className="text-text-secondary">Checks</dt><dd>{t.checks.toLocaleString()}</dd></div>

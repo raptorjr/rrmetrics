@@ -1,3 +1,12 @@
+## Full account reads every 30 s while the stream is healthy (2026-12-28)
+
+- With Live open, RR read the whole TopstepX account (balance, orders, positions, trades) about every 10–12 s, even though the live stream already delivers each change. The stream check had found 0 missed and 1 late event in 16,153 checks.
+- While the server's own User stream is open and has applied every event since the last full read, the full reads are now 30 s apart (owner decision 2026-12-28). In the communication benchmark this cut account reads with Live open by about 30%.
+- Every age check follows the same rule (`client/utils/accountFreshness.js`): a read may be up to 35 s old only while it is marked stream-backed (`streamPollMs`); otherwise the old limits apply. The server adds the mark only while its stream is healthy, so the marked read and the stream agree.
+- When the server's stream closes while someone is looking, the next read is pulled forward. Reads at start, reconnect and wake are unchanged. With the tab closed nothing changes.
+- The fast baseline waits up to 35 s on the server and 40 s on the device for the next read, so it is not reported unavailable between reads.
+- The stream check keeps running on every full read, so it now collects about a third as many checks per hour.
+
 ## Live is ready at once after another RR view (2026-12-28)
 
 - Leaving Live for another view removed the trading panel and showed a read-only copy. Coming back built the panel again, so it jumped and Buy/Sell stayed disabled for a moment.

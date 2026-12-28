@@ -58,3 +58,13 @@ test('managed account diagnostics classify the unchanged freshness predicate wit
   assert.equal(currentAccountObservation(s,revision,now),prior);
  }
 });
+test('a stream-backed read may be as old as its 30 s interval only while the stream is healthy',()=>{
+ const s={at:10000,until:40000,revision:2,response:{accountReceivedAt:9500,minPollMs:12000,streamPollMs:30000}};
+ // Healthy stream: up to 35 s old.
+ assert.equal(accountObservationFault(s,2,44000,30000),null);assert.equal(accountObservationFault(s,2,45000,30000),'managed-age');
+ // Stream not healthy: the old limit of 17 s for a 12 s interval.
+ assert.equal(accountObservationFault(s,2,26000),null);assert.equal(accountObservationFault(s,2,27000),'managed-age');
+ // Revision and clock checks are unchanged.
+ assert.equal(accountObservationFault(s,3,20000,30000),'managed-revision');assert.equal(accountObservationFault(s,2,9000,30000),'managed-clock');
+ assert.ok(currentAccountObservation(s,2,44000,30000));assert.equal(currentAccountObservation(s,2,44000),false);
+});

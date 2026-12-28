@@ -2,16 +2,17 @@
 // session. No connection-wide readiness, snapshot mutation or provider I/O.
 const {nativeMatchingReport}=require('./practiceFastPreflight');
 const {groupShape}=require('./practiceNativeGroupInspector');
+const {accountMaxAgeMs}=require('./accountFreshness');
 const MAX_MS=15000;
 const counter=x=>Number.isSafeInteger(x)&&x>=0;
 const fresh=(stamp,now,limit)=>Number.isFinite(stamp)&&now>=stamp&&now-stamp<=limit;
 function clean(v,accountId,name,now){
  const d=v?.diagnostics,s=v?.snapshot;
- if(v?.mode!=='websocket'||v.userStream!=='User WebSocket connected'||v.managedCurrent!==true||v.unsafe!==false||v.generation==null||!counter(v.orderBarrier)||!counter(d?.counts?.account)||!counter(d?.counts?.position)||!fresh(d?.lastRelayAt,now,10000)||!fresh(s?.accountReceivedAt,now,MAX_MS))return false;
+ if(v?.mode!=='websocket'||v.userStream!=='User WebSocket connected'||v.managedCurrent!==true||v.unsafe!==false||v.generation==null||!counter(v.orderBarrier)||!counter(d?.counts?.account)||!counter(d?.counts?.position)||!fresh(d?.lastRelayAt,now,10000)||!fresh(s?.accountReceivedAt,now,accountMaxAgeMs(s,MAX_MS)))return false;
  if([v.orderConflicts,v.positionConflicts,v.orderRejected,v.positionRejected,d.rejectedOrders,d.rejectedPositions,d.unrecognizedCount].some(x=>x!==0))return false;
  if(!Array.isArray(s.accounts)||!Array.isArray(s.snapshots))return false;
  const accounts=s.accounts.filter(a=>a.id===accountId),rows=s.snapshots.filter(a=>a.accountId===accountId),a=accounts[0],row=rows[0];
- return accounts.length===1&&a.name===name&&a.canTrade===true&&a.practiceEligible===true&&a.monitored!==false&&rows.length===1&&!row.error&&row.orderCoverage==='complete'&&Array.isArray(row.orders)&&Array.isArray(row.positions)&&fresh(row.receivedAt,now,MAX_MS)&&d.subscribedAccountCount===s.accounts.filter(a=>a.monitored!==false).length;
+ return accounts.length===1&&a.name===name&&a.canTrade===true&&a.practiceEligible===true&&a.monitored!==false&&rows.length===1&&!row.error&&row.orderCoverage==='complete'&&Array.isArray(row.orders)&&Array.isArray(row.positions)&&fresh(row.receivedAt,now,accountMaxAgeMs(s,MAX_MS))&&d.subscribedAccountCount===s.accounts.filter(a=>a.monitored!==false).length;
 }
 // Adapt only the local native verification consumer. Never change the source
 // projection, its timestamps, the scheduled baseline or ordinary fast path.

@@ -4,6 +4,7 @@ const ChartNotice=require('./ChartNotice');
 const ChartStatusInfo=require('../shared/ChartStatusInfo');
 const useWorkspaceFullscreen=require('../shared/useWorkspaceFullscreen');
 const {chartStatusInfo}=require('../../utils/chartFullScreen');
+const {accountMaxAgeMs}=require('../../utils/accountFreshness');
 const {markWaiting,waitingBook,waitingGesture,otherMarketsToSettle}=require('../../utils/practiceWaitingEntries');
 const {otherMarketsToTidy,bracketBook,bracketGesture,bracketPending,bracketPendingOver,pendingBracketBook}=require('../../utils/practiceBracketDisplay');
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
@@ -162,7 +163,9 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
  // The existing session clock also re-renders the workspace as marks expire.
  const markTime=Date.now();
  const accountAge=markTime-(snapshot?.accountReceivedAt??0);
- const displayReady=ready||(!displayStale&&!!account&&!!rows[0]?.available&&accountAge>=-2000&&accountAge<=30000);
+ // Longer while the server's stream carries the changes between full reads.
+ const accountMaxAge=accountMaxAgeMs(snapshot,30000);
+ const displayReady=ready||(!displayStale&&!!account&&!!rows[0]?.available&&accountAge>=-2000&&accountAge<=accountMaxAge);
  // 30 s matches prepareEligible: the chart already hides positions while the
  // account is outdated, so P/L must not keep moving on a position that may be
  // closed (seen 2026-12-23 after a verified close).
@@ -236,7 +239,7 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
  // ready the moment Live is shown again. workspaceVisible still stops tests.
  const practiceEnabled=!!(chartEnabled&&!locked&&account&&practiceProviderName(account.name)&&chartReady&&gridReady&&activeMarket);
  const onPracticeAvailability=React.useCallback(available=>setPracticeAccess(old=>available?practiceKey:old===practiceKey?null:old),[practiceKey]);
- const prepareEligible=practiceEnabled&&account.practiceEligible===true&&account.canTrade===true&&accountAge>=0&&accountAge<=30000&&rows[0]?.available===true&&rows[0]?.current?.orderCoverage==='complete'&&activeMarket.contract?.activeContract===true;
+ const prepareEligible=practiceEnabled&&account.practiceEligible===true&&account.canTrade===true&&accountAge>=0&&accountAge<=accountMaxAge&&rows[0]?.available===true&&rows[0]?.current?.orderCoverage==='complete'&&activeMarket.contract?.activeContract===true;
  const practiceEditable=practiceEnabled&&practiceAccess===practiceKey;
  const [compactExperiment,setCompactExperiment]=useState(null),[compactRecords,setCompactRecords]=useState([]);
  const compactMode=practiceEnabled&&activeMarket?.instrument==='MGC'&&compactExperiment===practiceKey;

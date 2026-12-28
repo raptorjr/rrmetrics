@@ -1,6 +1,7 @@
 const {comparePracticeStream}=require('./practiceStreamComparison');
 const {nativeMoveBook}=require('./practiceNativeUnitMove');
 const {groupShape}=require('./practiceNativeGroupInspector');
+const {accountMaxAgeMs}=require('./accountFreshness');
 const MAX_ANCHOR_MS=15000,MAX_BASELINE_MS=15000,MAX_RELAY_MS=10000,MAX_CONTRACT_MS=60000;
 function healthy(view){
  return !!view&&view.mode==='websocket'&&view.userStream==='User WebSocket connected'&&view.stale===false&&view.baselineReady===true&&view.unsafe===false&&view.generation!=null&&Number.isSafeInteger(view.diagnostics?.counts?.account)&&view.diagnostics.counts.account>=0&&Number.isSafeInteger(view.diagnostics.subscribedAccountCount)&&view.diagnostics.subscribedAccountCount>0;
@@ -11,10 +12,10 @@ function matchingReport(view,context,now){
  const direct=context.accounts?.filter(a=>a.id===context.accountId);
  if(account?.length!==1||direct?.length!==1||account[0].monitored===false||account[0].canTrade!==true||account[0].name!==direct[0].name||direct[0].simulated!==true||direct[0].canTrade!==true||direct[0].isVisible!==true)return {status:'different',reason:'native-account-eligibility'};
  const monitored=view.snapshot.accounts.filter(a=>a.monitored!==false).length;
- const accountAge=now-view.snapshot.accountReceivedAt;
- if(!Number.isFinite(accountAge)||accountAge<0||accountAge>MAX_BASELINE_MS||view.diagnostics.subscribedAccountCount!==monitored)return {status:'stream stale',reason:'native-account-freshness'};
+ const accountAge=now-view.snapshot.accountReceivedAt,maxAge=accountMaxAgeMs(view.snapshot,MAX_BASELINE_MS);
+ if(!Number.isFinite(accountAge)||accountAge<0||accountAge>maxAge||view.diagnostics.subscribedAccountCount!==monitored)return {status:'stream stale',reason:'native-account-freshness'};
  const report=comparePracticeStream(view,context,now);
- return report.status==='matched'&&(report.ageMs>MAX_BASELINE_MS||report.relayAgeMs>MAX_RELAY_MS)?{...report,status:'stream stale',reason:'native-book-freshness'}:report;
+ return report.status==='matched'&&(report.ageMs>maxAge||report.relayAgeMs>MAX_RELAY_MS)?{...report,status:'stream stale',reason:'native-book-freshness'}:report;
 }
 function matchingView(view,context,now){return matchingReport(view,context,now).status==='matched';}
 // This is not generic inference of a missing link. On a stable direct
@@ -58,7 +59,7 @@ function ordinaryFastAction(action,c){
 // account and a flat, ordinary single-entry book. No new provider requests.
 function mirrorContext(view,original,now){
  const raw=view?.rawSnapshot,stamp=view?.baselinePollStartedAt;
- if(!raw||!Number.isFinite(stamp)||now<stamp||now-stamp>MAX_BASELINE_MS||view.baselineAccountEvents!==view.diagnostics?.counts?.account)return null;
+ if(!raw||!Number.isFinite(stamp)||now<stamp||now-stamp>accountMaxAgeMs(raw,MAX_BASELINE_MS)||view.baselineAccountEvents!==view.diagnostics?.counts?.account)return null;
  const account=raw.accounts?.filter(a=>a.id===original.accountId),row=raw.snapshots?.filter(r=>r.accountId===original.accountId);
  if(account?.length!==1||account[0].practiceEligible!==true||row?.length!==1||row[0].error||row[0].orderCoverage!=='complete'||!Array.isArray(row[0].positions)||row[0].positions.length||!Array.isArray(row[0].orders)||row[0].orders.length>1)return null;
  const orders=[];
