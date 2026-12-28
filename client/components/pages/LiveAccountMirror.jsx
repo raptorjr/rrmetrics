@@ -21,6 +21,8 @@ const {createOrderProjection}=require('../../utils/liveOrderProjection');
 const {createPositionProjection}=require('../../utils/livePositionProjection');
 const {updateAdvisory}=require('../../utils/liveMirrorAdvisory');
 const field='rounded-md border border-border bg-bg-input px-3 py-2 text-sm text-text-primary min-w-0';
+// Shortest gap between two managed reads when the stream reported a change.
+const MANAGED_EVENT_POLL_GAP_MS=150;
 const button='rounded-md border border-border px-3 py-2 text-sm disabled:opacity-40';
 function LiveAccountMirror({visible,onActivity,mobile=false}){
  const developerTools=useDeveloperTools();
@@ -215,10 +217,14 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   if(sessions.current.get(s.id)!==s)return;
   clearTimeout(s.timer);s.next=at;s.timer=setTimeout(()=>void poll(s),Math.max(0,at-Date.now()));
  }
+ // A managed reader asks the server again soon after a stream change: the
+ // server applied the event before relaying it, so its view already has
+ // it. Only RR's server is asked; the 1 s pace stays for quiet polls.
  function invalidate(s){
   if(sessions.current.get(s.id)!==s)return;
-  s.dirty=true;if(!s.running)schedule(s,Math.max(Date.now(),s.earliest));
+  s.dirty=true;if(!s.running)schedule(s,Math.max(Date.now(),eventPollAt(s)));
  }
+ const eventPollAt=s=>s.managed&&s.lastPollOk===true?Math.min(s.earliest,(s.polledAt??0)+MANAGED_EVENT_POLL_GAP_MS):s.earliest;
  const displayedSnapshot=s=>s.managedView??s.positionProjection.project(s.orderProjection.project(s.snapshot));
  // A separate local wait preserves the original independent browser fast
  // barrier without delaying warm display or causing a new provider poll.
@@ -307,7 +313,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  }
  async function poll(s){
   if(sessions.current.get(s.id)!==s||s.running)return;
-  clearTimeout(s.timer);s.running=true;s.dirty=false;patch(s,old=>({busy:!s.managed||!s.snapshot,status:s.managed&&s.snapshot?old.status:'Refreshing',lastRestStartedAt:Date.now()}));
+  clearTimeout(s.timer);s.running=true;s.dirty=false;s.polledAt=Date.now();patch(s,old=>({busy:!s.managed||!s.snapshot,status:s.managed&&s.snapshot?old.status:'Refreshing',lastRestStartedAt:Date.now()}));
   let delay=30000;
   const orderBarrier=s.orderProjection.barrier(),positionBarrier=s.positionProjection.barrier(),health=s.fast?.connected?s.fast:null;
   const baselineStartedAt=Date.now(),baselineAccountEvents=health?.diagnostics?.counts?.account,resumeGeneration=s.resumeGeneration||0;
@@ -344,8 +350,9 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
    if(data.sharedSnapshot&&health&&(!s.managed||!sameShared))health.baselineReady=false;if(!data.sharedSnapshot&&health&&s.fast===health&&health.connected&&!health.unsafe){health.baselineReady=true;health.baselineAccountEvents=health.diagnostics?.counts?.account===baselineAccountEvents?baselineAccountEvents:null;health.baselinePollStartedAt=baselineStartedAt;}
    patch(s,old=>({snapshot:displayedSnapshot(s),orderProjection:s.orderProjection.stats(),positionProjection:s.positionProjection.stats(),lastRestCompletedAt:data.sharedSnapshot?data.accountReceivedAt:Date.now(),managed:s.managed,stale:accountStale,displayStale:accountStale&&s.displayStale!==false,retryAt:null,error:'',status:accountStale?'Waiting for fresh account snapshot':data.snapshots.some(a=>a.error)?'Some accounts unavailable':'Connected',advisories:Object.fromEntries(Object.entries(old.advisories??{}).filter(([id])=>data.accounts.some(a=>String(a.id)===id&&a.monitored!==false)))}));
    startUserStream(s,data);
-   delay=s.managed?1000:data.nextPollMs+250;s.earliest=Date.now()+(s.managed?1000:Math.max(3000,data.minPollMs??data.nextPollMs)+250);
+   s.lastPollOk=true;delay=s.managed?1000:data.nextPollMs+250;s.earliest=Date.now()+(s.managed?1000:Math.max(3000,data.minPollMs??data.nextPollMs)+250);
   }catch(e){
+   s.lastPollOk=false;
    if(sessions.current.get(s.id)!==s)return;
    if((s.resumeGeneration||0)!==resumeGeneration){delay=s.managed?0:3000;return;}
    if(e.deviceAuthRequired){verificationRequired();return;}
@@ -359,7 +366,7 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   }finally{
    clearTimeout(timeout);if(s.mirrorRead===readController)s.mirrorRead=null;
    s.running=false;
-   if(sessions.current.get(s.id)===s){patch(s,{busy:false});schedule(s,s.dirty?Math.max(Date.now(),s.earliest):Date.now()+delay);}
+   if(sessions.current.get(s.id)===s){patch(s,{busy:false});schedule(s,s.dirty?Math.max(Date.now(),eventPollAt(s)):Date.now()+delay);}
   }
  }
  function start(id,mode='websocket',available=connections){

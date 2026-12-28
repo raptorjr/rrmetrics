@@ -285,3 +285,10 @@ test('Report a problem is always in the Live gear, without developer tools, navi
 
 
 test('managed baseline wait is scoped to the relay generation, with bounded local diagnostics',()=>{const mirror=read('../components/pages/LiveAccountMirror.jsx'),routes=read('../../server/src/routes/live.ts');assert.ok(mirror.includes('finally{cancelBaseline();controller.signal.removeEventListener'));assert.ok(mirror.includes('baselineController.signal'));assert.ok(routes.includes('baselineWaitMs,baselineCooldownMs'));});
+test('a stream change asks the server again after 150 ms, but never inside an error wait',()=>{
+ const source=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/LiveAccountMirror.jsx'),'utf8');
+ assert.match(source,/const MANAGED_EVENT_POLL_GAP_MS=150;/);
+ assert.match(source,/const eventPollAt=s=>s\.managed&&s\.lastPollOk===true\?Math\.min\(s\.earliest,\(s\.polledAt\?\?0\)\+MANAGED_EVENT_POLL_GAP_MS\):s\.earliest;/);
+ assert.match(source,/s\.dirty=true;if\(!s\.running\)schedule\(s,Math\.max\(Date\.now\(\),eventPollAt\(s\)\)\);/);
+ assert.match(source,/\}catch\(e\)\{\n   s\.lastPollOk=false;/);
+});

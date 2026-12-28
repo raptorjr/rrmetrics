@@ -1,3 +1,8 @@
+## The phone sees a fill as soon as the stream reports it (2026-12-28)
+
+- With Live open, the chart and order ticket show the server's copy of the account, which the device asks for once a second. A fill reached the device at once through the stream, but the ticket only saw it at the next turn, up to a second later. RR then started moving the SL/TP of a filled waiting order that much later (0.9 s in the owner's trace).
+- A stream change now asks the server again at once, at most every 150 ms. The server applied the event before relaying it, so its answer already has it. Only RR's server is asked, never TopstepX. After a failed request the usual wait still applies.
+
 ## Waiting orders stay where they are dropped; faster SL/TP after their fill (2026-12-28)
 
 - Moving a waiting limit or stop entry, or its planned SL or TP, made the line jump back to the old price until TopstepX confirmed, then jump to the new one. It now stays where it was dropped, as other order moves already did.
