@@ -45,6 +45,12 @@ test('a fresh independently eligible background REST book can renew the stream f
  for(const patch of [{baselineAccountEvents:1},{baselinePollStartedAt:t-16000},{rawSnapshot:{...fresh,accounts:[{...account,practiceEligible:false}]}},{rawSnapshot:{...fresh,snapshots:[{...fresh.snapshots[0],orderCoverage:'open-only'}]}},{snapshot:{...fresh,snapshots:[{...fresh.snapshots[0],orders:[{...updated,size:4}]}]}},{generation:{}}]){
   const saved=v;v={...saved,...patch};assert.equal(candidate.valid(),false);assert.equal(fast.candidate(next),null);v=saved;
  }
+ // While the server's stream is healthy its reads are 30 s apart, and the
+ // background baseline may be that old; without the mark it may not.
+ const streamed={...fresh,streamPollMs:30000},saved=v;
+ v={...saved,rawSnapshot:streamed,snapshot:streamed,baselinePollStartedAt:t-30000};assert.equal(candidate.valid(),true);
+ v={...v,baselinePollStartedAt:t-36000};assert.equal(candidate.valid(),false);
+ v=saved;
  t=at+60001;assert.equal(candidate.valid(),false);assert.equal(fast.candidate(next),null);
 });
 

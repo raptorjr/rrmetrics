@@ -1,6 +1,8 @@
 // Process-owned read-only account demand, bounded by existing device access.
 // A browser may disappear without destroying the source; explicit stop,
 // revocation and expiry remove its grant. No login or mutation API here.
+import {createRequire} from 'node:module';
+const {STREAM_GRACE_MS}=createRequire(import.meta.url)('../../../client/utils/accountFreshness.js') as {STREAM_GRACE_MS:number};
 type Scope={owner:string;sourceId:string};
 type Grant=Scope&{device:string;until:number;authorized:()=>boolean;websocket:boolean;refresh:()=>Promise<void>};
 const allowed=(fn:()=>boolean)=>{try{return fn()===true;}catch{return false;}};
@@ -47,20 +49,22 @@ export class LiveAccountDemand{
  }
 }
 type AccountObservation={at:number;until:number;revision:number;response:Record<string,unknown>};
-export function accountObservationFault(snapshot:AccountObservation,revision:number,now:number){
+// streamPollMs: the read was stream-backed and the stream is still healthy
+// (client/utils/accountFreshness.js). Otherwise the limit is unchanged.
+export function accountObservationFault(snapshot:AccountObservation,revision:number,now:number,streamPollMs:number|null=null){
  const observedAt=snapshot.response.accountReceivedAt,interval=snapshot.response.minPollMs;
  if(typeof observedAt!=='number'||!Number.isFinite(observedAt)||typeof interval!=='number'||!Number.isFinite(interval)||interval<0)return 'managed-invalid-observation';
- const age=now-observedAt,limit=Math.min(30000,Math.max(15000,interval+5000));
+ const age=now-observedAt,limit=streamPollMs!==null?streamPollMs+STREAM_GRACE_MS:Math.min(30000,Math.max(15000,interval+5000));
  if(snapshot.revision!==revision)return 'managed-revision';
  if(!(snapshot.at<=now&&age>=0))return 'managed-clock';
  if(!(age<=limit))return 'managed-age';
  if(!(now<=snapshot.until+5000))return 'managed-expired';
  return null;
 }
-export function currentAccountObservation(snapshot:AccountObservation,revision:number,now:number){
+export function currentAccountObservation(snapshot:AccountObservation,revision:number,now:number,streamPollMs:number|null=null){
  // A completed snapshot must not be renewed by a cache read; allow a
  // bounded overlap while the next scheduled refresh is in flight.
- return accountObservationFault(snapshot,revision,now)===null;
+ return accountObservationFault(snapshot,revision,now,streamPollMs)===null;
 }
 
 

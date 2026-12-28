@@ -1,4 +1,5 @@
 // Shadow validation only; the authoritative device REST preflight still runs.
+const {accountMaxAgeMs}=require('./accountFreshness');
 const finite=Number.isFinite;
 const id=v=>Number.isSafeInteger(v)&&v>0;
 function comparePracticeStream(view,context,now=Date.now()){
@@ -6,7 +7,7 @@ function comparePracticeStream(view,context,now=Date.now()){
  if(!view||view.mode!=='websocket'||view.userStream!=='User WebSocket connected'||view.stale)return result('stream unavailable');
  const snap=view.snapshot,d=view.diagnostics,row=snap?.snapshots?.find(r=>r.accountId===context.accountId);
  const age=finite(row?.receivedAt)?now-row.receivedAt:null,relay=finite(d?.lastRelayAt)?now-d.lastRelayAt:null;
- if(age===null||age<0||age>30000||relay===null||relay<0||relay>10000)return result('stream stale',age,relay);
+ if(age===null||age<0||age>accountMaxAgeMs(snap,30000)||relay===null||relay<0||relay>10000)return result('stream stale',age,relay);
  const reasons=[];
  if(!row||row.error)reasons.push('account-snapshot-unavailable');
  if(row?.orderCoverage!=='complete')reasons.push('order-coverage');

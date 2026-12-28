@@ -4,6 +4,8 @@ import { Hono } from 'hono';
 import {SharedRefresh} from '../services/shared-refresh';
 import {createUserRelayTiming} from '../services/UserRelayTiming';
 import {runRelayProbe} from '../services/RelayProbe';
+import {createRequire} from 'node:module';
+const {STREAM_POLL_MS,STREAM_GRACE_MS,streamPollMs}=createRequire(import.meta.url)('../../../client/utils/accountFreshness.js') as {STREAM_POLL_MS:number;STREAM_GRACE_MS:number;streamPollMs:(snapshot:unknown)=>number|null};
 import {practiceReservation,releaseVerifiedFlat,type FlatEvidence} from '../db/practice-reservation';
 import {localTiming} from '../middleware/local-timing';
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie';
@@ -172,10 +174,16 @@ function streamShadow(db:Db,owner:string,id:string){
  return tracker;
 }
 // Pull the next account read forward (fresher, never staler); see AccountMirrorSchedule.
-function wantMirror(db:Db,encryptionKey:string,owner:string,id:string,reason:MirrorTrigger){
+// Move the next full read forward within the scheduler's limits. The demand
+// poll then starts it; wantMirror also starts it at once.
+function pullMirror(id:string,reason:MirrorTrigger){
  const until=mirrorSchedule.request(id,reason,mirrorNext.get(id),mirrorActive.has(id));
+ if(until!==null)mirrorNext.set(id,{...(mirrorNext.get(id)??{source:'local' as const}),until,backoff:false});
+ return until;
+}
+function wantMirror(db:Db,encryptionKey:string,owner:string,id:string,reason:MirrorTrigger){
+ const until=pullMirror(id,reason);
  if(until===null)return;
- mirrorNext.set(id,{...(mirrorNext.get(id)??{source:'local' as const}),until,backoff:false});
  const run=()=>void refreshManagedAccount(db,encryptionKey,owner,id).catch(()=>{});
  // Do not wait for the 1 s demand tick; refreshManagedAccount re-checks every gate.
  if(until<=Date.now())run();else setTimeout(run,until-Date.now()).unref();
@@ -192,8 +200,21 @@ function sweepAccountHubs(){
  for(const [id,h] of retainedUserHubs)if(!h.authorized()||h.ready&&!h.lease.current()){
   if(h.authorized()&&h.ready){const terminal=h.terminal?.();accountHubRetry.set(id,Date.now()+Math.max(60000,terminal?.retryAfterMs??0));if(terminal?.code==='session-revoked')h.reject();}
   accountDemand.invalidate({owner:h.owner,sourceId:id});h.lease.release();retainedUserHubs.delete(id);
+  // Changes may have been missed while it was closing: read soon, but only
+  // for a browser that is still looking (a closed tab also ends the stream).
+  if(h.authorized()&&mirrorSchedule.present(id))pullMirror(id,'stream-unsafe');
  }
  for(const [id,until] of accountHubRetry)if(until<=Date.now())accountHubRetry.delete(id);
+}
+// The server's own User stream is open and has applied every event since the
+// last full read. Only then are full reads spaced out to 30 s and allowed to
+// be that old (owner decision 2026-12-28, client/utils/accountFreshness.js).
+function streamHealthy(id:string,owner:string,token:string,monitorKey:string){
+ const h=retainedUserHubs.get(id);
+ return !!h&&h.ready&&h.owner===owner&&h.version===token&&h.monitorKey===monitorKey&&h.lease.current()&&h.model.safe();
+}
+function observationStream(id:string,saved:{owner:string;token:string;monitorKey:string;response:Record<string,unknown>}){
+ return streamHealthy(id,saved.owner,saved.token,saved.monitorKey)?streamPollMs(saved.response):null;
 }
 const accountAccessRevision=()=>{const digest=readLiveAccessDigest();return digest?createHash('sha256').update(JSON.stringify(['live-account-demand-v1',digest])).digest('hex'):null;};
 function validStoredAccountDemand(db:Db,d:StoredAccountDemand){
@@ -453,10 +474,13 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    const histories=new Map<number,History>();
    if(previous?.owner===owner&&previous.token===encryptedToken&&previous.monitorKey===monitorKey&&Array.isArray(previous.response.histories))for(const h of previous.response.histories as History[])if(allowedAccounts.has(h.accountId))histories.set(h.accountId,h);
    if(result.history&&allowedAccounts.has(result.history.accountId))histories.set(result.history.accountId,result.history);
-   const response={...publicResult,accounts,histories:[...histories.values()],managementAnchors:managementAnchors.map(publicManagementAnchor)};
+   const streamed=streamHealthy(id,owner,encryptedToken,monitorKey);
+   const response={...publicResult,accounts,histories:[...histories.values()],managementAnchors:managementAnchors.map(publicManagementAnchor),...(streamed?{streamPollMs:STREAM_POLL_MS}:{})};
    if(mirrorResponses.size>=128&&!mirrorResponses.has(id))mirrorResponses.delete(mirrorResponses.keys().next().value!);
    const currentHub=retainedUserHubs.get(id);
    if(currentHub?.owner===owner&&currentHub.version===encryptedToken&&currentHub.monitorKey===monitorKey)currentHub.model.publish(response,currentHub.model===model?barrier:null,startedWall);
+   // Still healthy once this read is applied: the next one can wait longer.
+   if(streamed&&streamHealthy(id,owner,encryptedToken,monitorKey))delay=mirrorSchedule.cadence(id,Math.max(result.minPollMs,STREAM_POLL_MS));
    mirrorResponses.set(id,{owner,token:encryptedToken,monitorKey,at:Date.now(),until:Date.now()+delay,revision,startedAt,startedWall,response});
    mirrorRejectedTokens.delete(id);accountBaselineWaiters.notify(demandScope);
    backoff=false;
@@ -523,6 +547,8 @@ async function ensureManagedUserHub(db:Db,encryptionKey:string,owner:string,id:s
 }
 
 async function refreshManagedAccount(db:Db,encryptionKey:string,owner:string,id:string){
+ // A stream that closed must not keep reads spaced out.
+ sweepAccountHubs();
  const scope={owner,sourceId:id};
  if(!accountDemand.active(scope)||mirrorActive.has(id)||(mirrorNext.get(id)?.until??0)>Date.now())return;
  const connection=await brokerDb.findById(db,id),px=await pxConnDb.findByBrokerConnectionId(db,id);
@@ -606,7 +632,7 @@ live.post('/api/live/mirror',async c=>{
   // Diagnostic only. Do not change the current/fresh predicate, independent
   // barrier or scheduler. Report fixed categories instead of an unexplained
   // false flag; never expose revision numbers, scope or provider errors.
-  const managedFault=fresh?null:model?.fault()??(!current?(!independent&&body.baseline!==true&&cooldown?.source==='provider'?'managed-provider-cooldown':saved?accountObservationFault(saved,revision,Date.now())??'managed-not-current':'managed-no-observation'):'managed-not-current');
+  const managedFault=fresh?null:model?.fault()??(!current?(!independent&&body.baseline!==true&&cooldown?.source==='provider'?'managed-provider-cooldown':saved?accountObservationFault(saved,revision,Date.now(),observationStream(id,saved))??'managed-not-current':'managed-no-observation'):'managed-not-current');
   if(!independent&&body.baseline!==true&&body.knownVersion===managedVersion)return c.json({managedSnapshot:true,managedCurrent:fresh,managedFault,managedVersion,unchanged:true,sharedSnapshot:true,nextPollMs:1000,accountReceivedAt:response.accountReceivedAt});
   return c.json({...response,managedSnapshot:true,managedCurrent:fresh,managedFault,managedVersion,managedView:model?.project()??null,sharedSnapshot,nextPollMs:sharedSnapshot?1000:response.nextPollMs,...(baselineTiming??{})});
  };
@@ -618,17 +644,18 @@ live.post('/api/live/mirror',async c=>{
   // for the next scheduled read. The snapshot must still start after this request.
   if(body.initial===true)wantMirror(db,c.env.ENCRYPTION_KEY,owner,id,'baseline');
   const waitStarted=performance.now(),baselineCooldownMs=Math.max(0,(cooldown?.until??now)-now);
-  const next=await accountBaselineWaiters.wait(demandScope,c.req.raw.signal,find);
+  // Long enough for the next read when the stream spaces them 30 s apart.
+  const next=await accountBaselineWaiters.wait(demandScope,c.req.raw.signal,find,STREAM_POLL_MS+STREAM_GRACE_MS);
   const baselineWaitMs=Math.max(0,performance.now()-waitStarted);
   if(!authorized()||!retainAuthorized())return c.json({error:'Live account scope changed; refresh again.'},409);
   if(mirrorRejectedTokens.get(id)===encryptedToken)return c.json({error:'Stored journal session rejected.'},401);
   const saved=next??mirrorResponses.get(id);
   if(!saved||saved.owner!==owner||saved.token!==encryptedToken||saved.monitorKey!==monitorKey)return c.json({error:'Account baseline unavailable.'},409);
-  return managedResponse(saved.response,currentAccountObservation(saved,accountDemand.revision(demandScope),Date.now()),!!next,{baselineWaitMs,baselineCooldownMs});
+  return managedResponse(saved.response,currentAccountObservation(saved,accountDemand.revision(demandScope),Date.now(),observationStream(id,saved)),!!next,{baselineWaitMs,baselineCooldownMs});
  }
  // A warm managed reader never waits for the provider or starts a parallel
  // refresh. The scheduler owns subsequent provider requests.
- if(managed&&matching&&cached){return managedResponse(cached.response,cooldown?.source!=='provider'&&currentAccountObservation(cached,accountDemand.revision(demandScope),now));}
+ if(managed&&matching&&cached){return managedResponse(cached.response,cooldown?.source!=='provider'&&currentAccountObservation(cached,accountDemand.revision(demandScope),now,observationStream(id,cached)));}
  const reuse=(response:Record<string,unknown>,until:number)=>c.json({...response,sharedSnapshot:true,nextPollMs:Math.max(1000,until-Date.now()),minPollMs:Math.max(1000,until-Date.now())});
  if(cached&&cached.owner===owner&&cached.token===encryptedToken&&cached.until>now&&cooldown?.source!=='provider'&&cached.monitorKey===monitorKey)return reuse(cached.response,cached.until);
  if(cooldown&&cooldown.until>now&&!mirrorActive.has(id))return limited(cooldown.source==='provider'?'provider_rate_limited':'mirror_cooldown',cooldown.until-now,cooldown.endpoint);
@@ -647,7 +674,7 @@ live.post('/api/live/mirror',async c=>{
  if(result.status!==200)return c.json({error:result.error},result.status);
  // A joining browser cannot use a pre-existing request as its own fresh
  // execution barrier. The original initiating reader retains that ability.
- if(managed){const saved=mirrorResponses.get(id);return managedResponse(result.response,!!saved&&currentAccountObservation(saved,accountDemand.revision(demandScope),Date.now()));}
+ if(managed){const saved=mirrorResponses.get(id);return managedResponse(result.response,!!saved&&currentAccountObservation(saved,accountDemand.revision(demandScope),Date.now(),observationStream(id,saved)));}
  return flight.joined?reuse(result.response,mirrorResponses.get(id)?.until??Date.now()):c.json(result.response);
 });
 
