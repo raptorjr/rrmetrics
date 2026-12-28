@@ -887,6 +887,7 @@ async function verifyPreview() {
     await page.close();
     await require('./atr-legend-preview.cjs')(browser, output);
     await require('./full-screen-preview.cjs')(browser, output);
+    await require('./chart-settings-preview.cjs')(browser, output);
   } finally {
     await browser?.close();
     await rm(output, { recursive: true, force: true });
