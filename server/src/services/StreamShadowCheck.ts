@@ -49,6 +49,8 @@ export function compareStreamToRest(stream:Row,previous:Row,rest:Row,startedAt:n
  for(const account of (rest?.accounts??[]).filter((a:Row)=>a.monitored!==false)){
   const id=account.id,r=snapshotFor(rest,id),s=snapshotFor(stream,id);
   if(!usable(r)||!usable(s))continue;
+  // A result kept from an earlier read is not a new REST observation.
+  if(r.carried===true)continue;
   const streamOrders=new Map<unknown,Row>(s.orders.map((o:Row)=>[o.id,o]));
   for(const o of r.orders as Row[]){
    orders++;

@@ -13,6 +13,7 @@
 //   node scripts/perf/communication-benchmark.cjs \
 //     --checkout before=/path/to/base --checkout after=/path/to/head \
 //     [--active-seconds 120] [--idle-seconds 90] [--out results.json] [--markdown report.md]
+//     [--quiet-accounts 0]   extra accounts with nothing on them
 'use strict';
 const {spawn,spawnSync}=require('node:child_process');
 const fs=require('node:fs');
@@ -30,13 +31,14 @@ const HERE=__dirname;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 function parseArgs(argv){
- const args={checkouts:[],active:120,idle:90,out:null,markdown:null,tradeLegs:200};
+ const args={checkouts:[],active:120,idle:90,out:null,markdown:null,tradeLegs:200,quietAccounts:0};
  for(let i=0;i<argv.length;i++){
   const a=argv[i],v=argv[i+1];
   if(a==='--checkout'){const [label,dir]=v.split('=');if(!label||!dir)throw Error('--checkout label=path');args.checkouts.push({label,dir:path.resolve(dir)});i++;}
   else if(a==='--active-seconds'){args.active=Number(v);i++;}
   else if(a==='--idle-seconds'){args.idle=Number(v);i++;}
   else if(a==='--trade-legs'){args.tradeLegs=Number(v);i++;}
+  else if(a==='--quiet-accounts'){args.quietAccounts=Number(v);i++;}
   else if(a==='--out'){args.out=v;i++;}
   else if(a==='--markdown'){args.markdown=v;i++;}
   else throw Error('Unknown argument '+a);
@@ -139,9 +141,9 @@ async function appLoad(port,cookie){
  const kb=n=>Math.round(n/102.4)/10;
  return {firstKB:kb(page.body.length+first.reduce((n,f)=>n+f.bytes,0)),reloadKB:kb(reload),assets:first.map(f=>({url:f.url.replace(/\?.*$/,''),kb:kb(f.bytes),cache:f.cache||'none'}))};
 }
-async function runCheckout({label,dir},{active,idle,tradeLegs}){
+async function runCheckout({label,dir},{active,idle,tradeLegs,quietAccounts}){
  if(!fs.existsSync(path.join(dir,'server/src/node.ts')))throw Error(label+': not an RR Metrics checkout: '+dir);
- const fake=await startFakeTopstepX({tradeLegs});
+ const fake=await startFakeTopstepX({tradeLegs,quietAccounts});
  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'rr-bench-'));
  const env={...process.env,DATA_DIR:dataDir,RR_DEVICE_ORIGIN:SITE.origin,RR_BENCH_PROVIDER:fake.origin,NODE_ENV:'production'};
  let server=null;
@@ -161,7 +163,7 @@ async function runCheckout({label,dir},{active,idle,tradeLegs}){
   const c=client(port,cookie),stop=new AbortController(),signal=stop.signal;
 
   const activeFrom=Date.now();
-  const result={label,checkout:dir,activeSeconds:active,idleSeconds:idle,tradeLegs};
+  const result={label,checkout:dir,activeSeconds:active,idleSeconds:idle,tradeLegs,quietAccounts};
   // 0. App load like a browser: first visit, then a reload that honours
   // Cache-Control and revalidates with ETag. Needs a built checkout.
   result.appLoad=await appLoad(port,cookie);
@@ -321,7 +323,7 @@ function markdown(results){
  });
  const routes=results.map(r=>'**'+r.label+'** tab open: '+Object.entries(r.providerActive.byRoute).map(([k,v])=>k+' '+v).join(', ')+' · tab closed: '+(Object.entries(r.providerIdle.byRoute).map(([k,v])=>k+' '+v).join(', ')||'none'));
  const traffic=results.map(r=>'**'+r.label+'** '+Object.entries(r.client.byPath).map(([k,v])=>k.replace('/api/live/','')+' '+v.requestsPerMinute+' req, '+v.kilobytesPerMinute+' KB').join(' · '));
- return ['### RR Metrics communication benchmark','',`Fake TopstepX on loopback with ${results[0].tradeLegs} trade legs in the last 24 h, ${results[0].activeSeconds} s with a Live tab open, then ${results[0].idleSeconds} s after it closed. Same scenario for every checkout.`,'',head,sep,...rows,'','Provider calls per minute by route:','',...routes.map(r=>'- '+r),'','Browser traffic per minute by endpoint:','',...traffic.map(r=>'- '+r),''].join('\n');
+ return ['### RR Metrics communication benchmark','',`Fake TopstepX on loopback with ${results[0].tradeLegs} trade legs in the last 24 h${results[0].quietAccounts?` and ${results[0].quietAccounts} quiet accounts`:''}, ${results[0].activeSeconds} s with a Live tab open, then ${results[0].idleSeconds} s after it closed. Same scenario for every checkout.`,'',head,sep,...rows,'','Provider calls per minute by route:','',...routes.map(r=>'- '+r),'','Browser traffic per minute by endpoint:','',...traffic.map(r=>'- '+r),''].join('\n');
 }
 
 (async()=>{

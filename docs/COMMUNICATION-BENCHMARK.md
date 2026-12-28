@@ -37,6 +37,8 @@ When client cadence changes (for example push instead of polling), update the si
 
 The fake account has a trading day of `--trade-legs` fills (default 200, round trips over the last 24 h) so payload sizes resemble real use; the simulated browser sends `Accept-Encoding: gzip, deflate, br` and byte counts are wire bytes. `RR_BENCH_DUMP=<file>` saves the last full managed mirror payload for size analysis.
 
+`--quiet-accounts N` adds N Practice accounts with nothing on them, to measure how reads scale with the number of monitored accounts. The fake's User Hub sends a SignalR keep-alive every 10 s as TopstepX does; without it the server rightly closes a quiet stream after about a minute.
+
 Fake latency: 150 ms per REST call, 250 ms per `History/retrieveBars`, a trade and a quote every 500 ms per contract. Repeated runs of the same commit agree within about 5 % (tail percentiles move most); the comparison marks changes under 10 %, tick moves under 5 ms, readiness moves under 1 s, KB moves under 10 KB and other timing moves under 100 ms as noise (≈).
 
 ## Running it

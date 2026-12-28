@@ -5,6 +5,7 @@ import {SharedRefresh} from '../services/shared-refresh';
 import {createUserRelayTiming} from '../services/UserRelayTiming';
 import {runRelayProbe} from '../services/RelayProbe';
 import {createRequire} from 'node:module';
+import {AccountReadPlan,type PlanRow} from '../services/AccountReadPlan';
 const {STREAM_POLL_MS,STREAM_GRACE_MS,streamPollMs}=createRequire(import.meta.url)('../../../client/utils/accountFreshness.js') as {STREAM_POLL_MS:number;STREAM_GRACE_MS:number;streamPollMs:(snapshot:unknown)=>number|null};
 import {practiceReservation,releaseVerifiedFlat,type FlatEvidence} from '../db/practice-reservation';
 import {localTiming} from '../middleware/local-timing';
@@ -17,7 +18,7 @@ import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
 import {projectXGeneralBudget,ProjectXBudgetError,mirrorProjectXFetch,foregroundProjectXFetch,backgroundProjectXFetch} from '../services/ProjectXRequestBudget';
-import { MirrorError, readProjectXMirror, validMirrorTokenExpiry } from '../services/ProjectXAccountMirror';
+import { MirrorError, readProjectXMirror, validMirrorTokenExpiry, MIRROR_REQUEST_TIMEOUT_MS } from '../services/ProjectXAccountMirror';
 import {refreshManagementAnchors,publicManagementAnchor,MANAGEMENT_MAX_AGE,type ManagementAnchor} from '../services/ProjectXManagementAnchors';
 import {validateManagementObservation,saveLiveManagementObservation} from '../db/live-management-evidence';
 import {validateLiveEntryStrategy,saveLiveEntryStrategy} from '../db/live-strategy-evidence';
@@ -193,7 +194,9 @@ function wantMirror(db:Db,encryptionKey:string,owner:string,id:string,reason:Mir
 type MirrorOutcome={status:200;response:Record<string,unknown>}|{status:401|403|409|502;error:string}|{status:429;code:'mirror_cooldown'|'provider_rate_limited';retryAfterMs:number;endpoint?:string};
 const mirrorFlights=new SharedRefresh<MirrorOutcome>();
 const mirrorResponses=new Map<string,{owner:string;token:string;monitorKey:string;at:number;until:number;revision:number;startedAt:number;startedWall?:number;response:Record<string,unknown>}>();
-const retainedUserHubs=new Map<string,{owner:string;version:string;monitorKey:string;lease:NonNullable<ReturnType<typeof projectXUserSessions.acquire>>;authorized:()=>boolean;ready:boolean;model:LiveAccountReadModel;terminal?:()=>import('../services/ProjectXServerHub').HubTerminal|null;reject:()=>void}>();
+// Which quiet accounts a full read may skip (owner decision 2026-12-28).
+const accountReadPlan=new AccountReadPlan();
+const retainedUserHubs=new Map<string,{owner:string;version:string;monitorKey:string;accounts:number[];readyAt:number|null;lease:NonNullable<ReturnType<typeof projectXUserSessions.acquire>>;authorized:()=>boolean;ready:boolean;model:LiveAccountReadModel;terminal?:()=>import('../services/ProjectXServerHub').HubTerminal|null;reject:()=>void}>();
 const mirrorRejectedTokens=new Map<string,string>();
 const accountHubRetry=new Map<string,number>();
 function sweepAccountHubs(){
@@ -215,6 +218,25 @@ function streamHealthy(id:string,owner:string,token:string,monitorKey:string){
 }
 function observationStream(id:string,saved:{owner:string;token:string;monitorKey:string;response:Record<string,unknown>}){
  return streamHealthy(id,saved.owner,saved.token,saved.monitorKey)?streamPollMs(saved.response):null;
+}
+// The rows of the latest read for this connection, if it is still the scope.
+function latestRows(id:string,owner:string,token:string,monitorKey:string):PlanRow[]{
+ const s=mirrorResponses.get(id);
+ return s&&s.owner===owner&&s.token===token&&s.monitorKey===monitorKey&&Array.isArray(s.response.snapshots)?s.response.snapshots as PlanRow[]:[];
+}
+function keptInLatestRead(id:string,accountId:number){
+ const rows=mirrorResponses.get(id)?.response.snapshots;
+ return Array.isArray(rows)&&rows.some((r:PlanRow)=>r.accountId===accountId&&r.carried===true);
+}
+// A stream event makes its account active; if the latest read kept its old
+// result, read it now rather than at the next turn.
+function streamTouched(db:Db,encryptionKey:string,owner:string,id:string,target:string,args:unknown){
+ if(!Array.isArray(args)||!args[0]||typeof args[0]!=='object')return;
+ const outer=args[0] as Record<string,unknown>,row=outer.data&&typeof outer.data==='object'?outer.data as Record<string,unknown>:outer;
+ const accountId=Number(target==='GatewayUserAccount'?row.id:row.accountId);
+ if(!Number.isSafeInteger(accountId)||accountId<=0)return;
+ accountReadPlan.event(id,accountId);
+ if(keptInLatestRead(id,accountId))wantMirror(db,encryptionKey,owner,id,'account-active');
 }
 const accountAccessRevision=()=>{const digest=readLiveAccessDigest();return digest?createHash('sha256').update(JSON.stringify(['live-account-demand-v1',digest])).digest('hex'):null;};
 function validStoredAccountDemand(db:Db,d:StoredAccountDemand){
@@ -459,7 +481,18 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    const token=await decrypt(encryptedToken,encryptionKey);
    if(!allowed())return {status:403,error:'Live account demand revoked.'};
    const authorizedFetch:typeof fetch=async(input,init)=>{if(!allowed())throw new MirrorError(502,'Live account demand revoked.');return mirrorProjectXFetch(input,init);};
-   const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),authorizedFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null);
+   // Decided once the account list is in, against the latest rows and what
+   // the stream has shown since. Only a stream open since before this read
+   // started covers the accounts it skips; it must also be subscribed to them.
+   const carry=(ids:number[])=>{
+    const healthy=!!hubAtStart&&retainedUserHubs.get(id)===hubAtStart&&streamHealthy(id,owner,encryptedToken,monitorKey);
+    // A kept result must have been read after this stream was ready: its
+    // requests started at most MIRROR_REQUEST_TIMEOUT_MS before it arrived.
+    const since=(hubAtStart?.readyAt??Infinity)+MIRROR_REQUEST_TIMEOUT_MS;
+    const rows=latestRows(id,owner,encryptedToken,monitorKey).filter(r=>typeof r.receivedAt==='number'&&r.receivedAt>=since),projected=(hubAtStart?.model.project()?.snapshots??rows) as PlanRow[];
+    return accountReadPlan.carry(id,ids.filter(a=>hubAtStart?.accounts.includes(a)),rows,projected,healthy,mirrorSchedule.cadence(id,STREAM_POLL_MS)) as Map<number,Record<string,unknown>>;
+   };
+   const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),authorizedFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null,carry);
    // Same cadence while a browser is connected; slower only when none is.
    delay=mirrorSchedule.cadence(id,result.minPollMs);
    const current=await brokerDb.findById(db,id);
@@ -535,12 +568,13 @@ async function ensureManagedUserHub(db:Db,encryptionKey:string,owner:string,id:s
     const outer=args[0] as Record<string,unknown>,row=outer.data&&typeof outer.data==='object'?outer.data as Record<string,unknown>:outer;
     if(Number.isSafeInteger(row.accountId)&&!accounts.includes(Number(row.accountId)))return;
    }
+   streamTouched(db,encryptionKey,owner,id,target,args);
    if(!model.event(target,args)){accountDemand.invalidate(scope);wantMirror(db,encryptionKey,owner,id,'stream-unsafe');}
   },true);
   if(!lease){accountHubRetry.set(id,Date.now()+60000);return;}
-  const entry={owner,version,monitorKey,lease,authorized:keep,ready:false,model,reject,terminal:undefined as (()=>import('../services/ProjectXServerHub').HubTerminal|null)|undefined};
+  const entry={owner,version,monitorKey,accounts,readyAt:null as number|null,lease,authorized:keep,ready:false,model,reject,terminal:undefined as (()=>import('../services/ProjectXServerHub').HubTerminal|null)|undefined};
   retainedUserHubs.set(id,entry);
-  void lease.ready.then(hub=>{entry.ready=true;entry.terminal=()=>hub.terminal?.()??null;if(retainedUserHubs.get(id)===entry)shadow.hubReady(Date.now());
+  void lease.ready.then(hub=>{entry.ready=true;entry.readyAt=Date.now();entry.terminal=()=>hub.terminal?.()??null;if(retainedUserHubs.get(id)===entry)shadow.hubReady(Date.now());
    if(retainedUserHubs.get(id)===entry&&!providedToken){accountDemand.invalidate(scope);wantMirror(db,encryptionKey,owner,id,'hub-ready');}sweepAccountHubs();
   }).catch(error=>{
    if(retainedUserHubs.get(id)!==entry)return;
@@ -615,6 +649,10 @@ live.post('/api/live/mirror',async c=>{
   return c.json({error:code==='provider_rate_limited'?'Topstep rate limit reached.':'Mirror refresh waiting.',code,retryAfterMs,...(endpoint?{endpoint}:{})},429);
  };
  const demandScope={owner,sourceId:id},device=body.managed===true?accountDevice(c):null,expiresAt=device?liveTradingExpiresAt(c):null;
+ // The device's selected account is read every time (AccountReadPlan); one
+ // that the latest read skipped is read now.
+ const focus=Array.isArray(body.focusAccountIds)?body.focusAccountIds.filter((v:unknown)=>Number.isSafeInteger(v)&&(v as number)>0).slice(0,8) as number[]:[];
+ if(body.managed===true)for(const a of focus)if(accountReadPlan.focus(id,a)&&keptInLatestRead(id,a))wantMirror(db,c.env.ENCRYPTION_KEY,owner,id,'account-active');
  const identity=typeof px.username==='string'&&px.username.trim()?marketConnectionKey(px.username):null;
  const retainAuthorized=()=>{const current=db.prepare("SELECT b.owner,p.username FROM broker_connections b JOIN projectx_connections p ON p.broker_connection_id=b.id WHERE b.id=? AND b.broker='projectx'").get(id) as {owner:string;username:string}|undefined;return !!identity&&current?.owner===owner&&typeof current.username==='string'&&marketConnectionKey(current.username)===identity&&liveRequestAuthorized(c)&&liveProviderEnabled(db,id)&&(liveTradingExpiresAt(c)??0)>Date.now();};
  let managed=false;

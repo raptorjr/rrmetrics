@@ -76,3 +76,8 @@ test('event keys',()=>{
  assert.equal(shadowEventKey('GatewayUserAccount',{id:1}),null);
  assert.equal(shadowEventKey('GatewayUserOrder',null),null);
 });
+test('a result kept from an earlier read is not compared with the stream',()=>{
+ const kept={...snap([order(5,T-60000)]),snapshots:[{accountId:1,orders:[order(5,T-60000)],positions:[],error:null,carried:true}]};
+ const r=compareStreamToRest(snap([]),snap([]),kept,T,never,T+300);
+ assert.equal(r.findings.length,0);assert.equal(r.orders,0);
+});
