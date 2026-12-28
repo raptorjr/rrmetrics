@@ -1,3 +1,8 @@
+## Planned SL/TP shown at once when a waiting entry fills (2026-12-28)
+
+- When a waiting entry filled, TopstepX's own SL and TP appeared at its Position Bracket distances, then jumped to the planned prices when RR moved them, under a second later.
+- The chart now shows the planned prices from the moment of the fill (owner decision 2026-12-28: a display that runs ahead of the orders for under a second is fine). Only for the fill that opened the position, with exactly TopstepX's one SL and one TP, and for at most 3 seconds: if RR has not moved them by then, the real orders show again.
+
 ## Waiting orders stay where they are dropped; faster SL/TP after their fill (2026-12-28)
 
 - Moving a waiting limit or stop entry, or its planned SL or TP, made the line jump back to the old price until TopstepX confirmed, then jump to the new one. It now stays where it was dropped, as other order moves already did.
