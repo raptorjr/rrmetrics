@@ -1,3 +1,10 @@
+## Order ticket messages no longer move the controls (2026-12-28)
+
+- No more text after a successful action ("Position closed…", Close all's "everything is closed"); the chart and Open positions already show the result. The help line about editing working orders is gone, and Close all's two-tap warning is only the button's own "Tap again to close all".
+- When both Buy and Sell are unavailable, the reason covers those buttons: waiting for TopstepX, another device's unfinished order, waiting for account data, loading preferences, paused for no fresh price.
+- Errors, a Close all problem and the trail, drawing and checklist warnings float above the Buy/Sell row in the shared ticket (Live and Virtual). Errors stay until × is tapped; warnings fade after 8 s.
+- The locked-submission recovery box stays inline, since it has the recovery buttons.
+
 ## Order ticket: fewer lines when trading is closed, no hidden orders (2026-12-28)
 
 - The "Practice entry paused · Topstep trading closed" line under the order ticket is gone; the status under the chart already says when trading resumes. Other paused reasons (waiting for account data, no fresh price) still show.
