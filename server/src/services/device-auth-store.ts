@@ -112,6 +112,20 @@ export class DeviceAuthStore {
       FROM device_auth_credentials WHERE owner = ? ORDER BY created_at, id`).all(owner) as Omit<StoredDevice, 'publicKey' | 'counter' | 'generation'>[];
   }
 
+  // Remembers which browsers have unlocked before, so the lock screen can offer
+  // the right action. It is only a hint: it never grants access. It is derived
+  // from the credential, so revoking the passkey also makes the browser unknown.
+  knownDeviceToken(owner: string, id: string): string | null {
+    const generation = this.getCredential(owner, id)?.generation;
+    return generation ? digest('known-device\0' + generation) : null;
+  }
+
+  isKnownDevice(owner: string, token: unknown, site: DeviceSite): boolean {
+    if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return false;
+    return this.listCredentials(owner).some(c => c.origin === site.origin && c.rpId === site.rpId &&
+      this.knownDeviceToken(owner, c.id) === token);
+  }
+
   // Compare-and-set against the counter actually used for verification.
   // Authenticators with unsupported signature counters may legitimately use 0.
   recordVerifiedLogin(owner: string, id: string, previous: number, next: number, now = Date.now()): boolean {

@@ -1,3 +1,11 @@
+## Lock screen: unlock or request access, not both (2026-12-28)
+
+- A browser that has unlocked RR Metrics before now only shows **Unlock with passkey**. A browser RR does not know only shows **Request access**. The rest is behind one link: "Trouble unlocking?" or "Other ways to get in", with the other choice and the administrator key.
+- "I already have a passkey" stays available on an unknown browser, because a passkey can arrive through a password manager and cleared cookies make a known browser look new. The server cannot see either.
+- If the browser refuses a new passkey because the device already has one, the screen says so and switches to unlocking.
+- When no passkey is left, only the administrator key is offered.
+- The server remembers a browser with an HttpOnly cookie derived from its passkey. It grants nothing, survives locking, is renewed at each unlock and stops counting when the passkey is revoked. Unlocked browsers are marked automatically. No schema change.
+
 ## Win Rate tile layout (2026-12-28)
 
 - On a low, wide Win Rate tile the percentage was drawn on top of the gauge and the win/loss counts were cut off; the narrow tile lost its coloured bar. Since the start screen change of 2026-12-24 the app stylesheet loads at the end of the page, so its general layout classes overrode the tile's own rules, which sat in a `<style>` inside the component. The rules now live in `globals.css`, like those of the Average Win/Loss tile. The numbers were never affected.
