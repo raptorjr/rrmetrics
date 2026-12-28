@@ -44,6 +44,11 @@ export class LevelAlertStore{
   if(!existing.includes('attached_drawing_id'))db.exec('ALTER TABLE rr_level_alerts ADD COLUMN attached_drawing_id TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS rr_level_alert_attachment ON rr_level_alerts(owner,provider,source_id,contract_id,attached_drawing_id) WHERE attached_drawing_id IS NOT NULL');
   if(!columns('rr_level_alert_events').includes('condition'))db.exec("ALTER TABLE rr_level_alert_events ADD COLUMN condition TEXT NOT NULL DEFAULT 'cross' CHECK(condition IN ('cross','touch'))");
+  // Close above/below: a directional rule checked at candle close on its
+  // timeframe. Existing rules keep 0 and behave exactly as before.
+  if(!columns('rr_level_alerts').includes('on_close'))db.exec('ALTER TABLE rr_level_alerts ADD COLUMN on_close INTEGER NOT NULL DEFAULT 0 CHECK(on_close IN (0,1))');
+  // The timeframe of the candle that closed, kept with the evidence.
+  if(!columns('rr_level_alert_events').includes('close_timeframe'))db.exec('ALTER TABLE rr_level_alert_events ADD COLUMN close_timeframe TEXT');
  }
  list(owner:string):AlertRow[]{return this.db.prepare('SELECT a.*,d.drawing_id,d.drawing_type,d.drawing_time FROM rr_level_alerts a LEFT JOIN rr_level_alert_drawings d ON d.alert_id=a.id WHERE a.owner=? ORDER BY a.created_at,a.id').all(owner) as AlertRow[];}
  // When and at what price each alert last triggered. Rearming keeps it.
