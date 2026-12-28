@@ -1,3 +1,7 @@
+## Close all's "done" message goes by itself (2026-12-28)
+
+- After Close all, "Account was already flat" or "Account verified flat" stayed until the page was reloaded. It now goes after 6 seconds. A problem, or a flat account with an unresolved RR order, stays until the next Close all.
+
 ## A simpler order panel: SL/TP in order entry (2026-12-28)
 
 - The "Dynamic OCO · Position Brackets" section is gone. RR always trades this way, so the trader does not need to know about it. Order entry has a folding SL/TP row instead: ticks, with the dollar value for the selected quantity, remembered per market. Its ? explains the chart gestures and the TopstepX setting.

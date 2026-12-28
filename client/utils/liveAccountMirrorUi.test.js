@@ -292,3 +292,8 @@ test('a stream change asks the server again after 150 ms, but never inside an er
  assert.match(source,/s\.dirty=true;if\(!s\.running\)schedule\(s,Math\.max\(Date\.now\(\),eventPollAt\(s\)\)\);/);
  assert.match(source,/\}catch\(e\)\{\n   s\.lastPollOk=false;/);
 });
+test('Close all: "everything is closed" goes by itself after 6 s, a problem stays',()=>{
+ const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
+ assert.match(p,/const CLOSE_ALL_DONE_MS=6000;/);
+ assert.match(p,/useEffect\(\(\)=>\{if\(closeAllResult\?\.status!=='flat'\|\|blocked\)return;const t=setTimeout\(\(\)=>setCloseAllResult\(r=>r===closeAllResult\?null:r\),CLOSE_ALL_DONE_MS\);return\(\)=>clearTimeout\(t\);\},\[closeAllResult,blocked\]\);/);
+});

@@ -11,6 +11,7 @@ const {createBracketTrading,bracketDraftKind,ticksFromField,hiddenDistance:brack
 const {restoredWaitingEntries,upsertPlan,withoutPlan,needsSettle,settleKey,plannedPrice,beyondEntry}=require('../../utils/practiceWaitingEntries');
 const {bracketSides:sidesOf,splitOpen,needsTidy}=require('../../utils/practiceBracketDisplay');
 const TIDY_WAIT_MS=1200;
+const CLOSE_ALL_DONE_MS=6000;
 // First Practice scope for Dynamic OCO on Position Brackets.
 const BRACKET_MAX=20;
 const {createPracticeDirectIo,createPracticeCloseAll}=require('../../utils/practiceCloseAll');
@@ -157,6 +158,8 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  },[]);
  const isReady=identity=>{const s=scope.current;return !!s&&deviceAuth?.has()&&s.accountId===identity.accountId&&s.contractId===identity.contractId&&practiceMarketReadiness(s.ready,s.series,s.instrument,s.contractId).ready;};
  const readiness=practiceMarketReadiness(ready,series,instrument,contractId),marketReady=readiness.ready,blocked=guard.blocked();
+ // "Everything is closed" goes by itself; a problem stays until the next Close all.
+ useEffect(()=>{if(closeAllResult?.status!=='flat'||blocked)return;const t=setTimeout(()=>setCloseAllResult(r=>r===closeAllResult?null:r),CLOSE_ALL_DONE_MS);return()=>clearTimeout(t);},[closeAllResult,blocked]);
  const recovery=guard.recovery(),canRecover=blocked&&validRecoveryRecord(recovery?.record,accountId,contractId);
  const recoverable=canRecover&&ready;
  const unresolved=blocked&&recovery?.record?{action:recovery.record.command?.route??null,acknowledged:recovery.record.acknowledged===true,protectedClose:recovery.record.command?.protectedClose===true,providerResult:safeMutationDiagnostic(recovery.record.providerResult)}:null;
