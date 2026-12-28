@@ -1,3 +1,7 @@
+## Order ticket covered while trading is closed (2026-12-28)
+
+- While the market or Topstep trading is closed, a semi-transparent overlay covers the whole order ticket with "Market closed", "Topstep trading closed", "Weekend closure" or the holiday name. It is not shown during the flattening window, or while a position or working order is open, so those stay manageable.
+
 ## Trading connection: the reason is shown, nothing jumps (2026-12-28)
 
 - The "Practice device execution · Retry connection" row above the order ticket is gone. While connecting, and after a failed connection, the message covers the Buy/Sell buttons, with Retry beside it. The read-only line is hidden while such a message shows.
