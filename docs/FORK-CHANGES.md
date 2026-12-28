@@ -1,3 +1,7 @@
+## Close all's "done" message goes by itself (2026-12-28)
+
+- After Close all, "Account was already flat" or "Account verified flat" stayed until the page was reloaded. It now goes after 6 seconds. A problem, or a flat account with an unresolved RR order, stays until the next Close all.
+
 ## A waiting order dropped across the price changes type (2026-12-28)
 
 - Dragging a waiting limit or stop entry across the current price was refused ("A buy limit goes below the current price"). It now becomes the other type at the dropped price and keeps waiting with its planned SL and TP: a buy limit dragged above the price is a buy stop there, a sell stop dragged above the price a sell limit. It never enters at once; a market order is one tap away for that.
