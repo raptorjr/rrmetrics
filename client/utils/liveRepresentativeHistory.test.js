@@ -97,3 +97,7 @@ test('empty representative intraday searches retain the continuation cursor with
  assert.deepEqual(calls,[before,before-3600]);
  assert.equal(history.compose('MGC','1h',minutes).at(0).close,3700);
 });
+test('exchange holidays missing from the archive are expected and not counted',async()=>{
+ const read=createRepresentativeDailyReader(async()=>({...archive,missingWeekdays:['2026-01-19','2026-02-16','2026-03-02']}),async()=>({bars:[],receivedAt:cutoff*1000}));
+ assert.equal((await read('MGC','1d',cutoff,'older')).missingDays,1);
+});

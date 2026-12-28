@@ -100,7 +100,7 @@ The monitor is also useful for ordinary trading and with the current Auto OCO ve
 
 ## Step 1 as built
 
-Code: `client/utils/practiceBracketTrading.js` (trading), `PracticeBracketTradingPanel.jsx` (ticket section), `PracticeEntryTicket.jsx` (routing).
+Code: `client/utils/practiceBracketTrading.js` (trading), `PracticeExitRow.jsx` (the SL/TP row in order entry), `PracticeEntryTicket.jsx` (routing).
 
 - Switch in the Practice order ticket, in every market, and only changeable when flat. Off by default. The switch and the SL and TP fields are saved per market.
 - At most 20 contracts. The SL and TP fields apply on opening; adding contracts never moves the existing lines.
@@ -145,6 +145,12 @@ RR's charts already list every contract TopstepX reports as active. What was lim
 - **Markets not on screen.** RR also tidies split lines there: it cancels its own leftovers after a close and trims lines that cover too much. This works on the same rules and needs RR open.
 
 Tested offline only: entry, none, set, split, merge, reduce and close in 15 products from E-mini S&P to yen and corn, long and short, and in a real browser for ES, CL, 6J and ZC. **Not yet known:** whether TopstepX accepts the "none" distance outside Micro Gold. If it refuses, the bracket stays at TopstepX's own distance and RR says so.
+
+## In the order panel (2026-12-28)
+
+Dynamic OCO is how RR trades; the trader does not see it as a mode (owner decision 2026-12-28). Order entry has a folding SL/TP row: ticks per market, with the dollar value for the selected quantity, remembered per market (`bracketEntry` in the order ticket preferences). Its ? explains the gestures and the TopstepX setting. The Auto OCO choice and the Bracket order button are gone; only developer tools still show the switch, for the Auto OCO tests. The Auto OCO code stays until Dynamic OCO is proven on Combine/XFA.
+
+TopstepX's setting cannot be read through the API, so RR looks at the bracket that comes with a fill. No SL or TP, or one nearer than the plan, gives one message with the setting to change (`SETUP` in `practiceBracketTrading.js`). TopstepX's Risk and Profit are for the whole position, so more contracts mean a nearer bracket.
 
 ## Waiting entries (2026-12-25, Practice)
 
