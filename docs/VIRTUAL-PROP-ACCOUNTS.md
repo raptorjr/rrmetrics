@@ -115,6 +115,6 @@ Each stage is a set of small PRs into `feature/virtual-prop-accounts`, tested on
 
 1. ~~MLL touch within a candle.~~ **Decided 2026-12-28:** use the candle's worst price for open positions, so a wick through the MLL fails the account, as Topstep's "touching it at any point" does.
 2. ~~Built-in template.~~ **Decided 2026-12-28:** ship the Topstep template and let a trader start with it directly; copying or creating an own rule set is for those who want to change something.
-3. ~~Consistency percentage.~~ **Resolved 2026-12-28:** Topstep's Consistency article gives 55% for the Combine, with the target raised to best day ÷ 0.55. Pages saying 50% are older.
+3. ~~Consistency percentage.~~ **Resolved 2026-12-28:** Topstep's Consistency article gives 55% for the Combine, with the target raised to best day ÷ 0.55. Some other Topstep pages still say 50%; the Consistency article is the specific source, so the template follows it.
 4. ~~Wallet.~~ **Decided 2026-12-28:** each journey has its own budget, chosen at the start ("I have $1,000 for this"). Fees are paid from it, payouts go into it, and when it cannot pay for another reset the journey ends. The owner's reason: a real budget makes it feel like real money. Normal practice accounts are not touched.
 5. **Payout requests.** Does the trader request payouts himself when eligible, or should RR take them automatically by a chosen rule?
