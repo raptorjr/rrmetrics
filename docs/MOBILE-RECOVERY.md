@@ -8,6 +8,10 @@ RESUME-01/04 established ordered server candles and leases. RESUME-02 tested cre
 
 RESUME-06 coordinates foreground signals and timer gaps per document. A new observation invalidates account projections and the fast barrier. Each resource keeps its scope, cancellation, retry policy and authority. Reads race a deadline covering headers and body. Connected relay frames renew a 35 s watchdog against the server's 10 s heartbeats. Transient disconnect retries slow to one per minute. Repeated market replacement still pauses. Explicit server limits survive resume. A transient layout failure holds startup to avoid overwriting a saved workspace with defaults. No generic write retry, new login, additional provider polling loop, or change to execution eligibility.
 
+## Continuous wake (2026-12-28)
+
+A wake is continuous only when the page provably ran throughout (no freeze, pagehide, persisted pageshow or offline; at most 12 s between proofs of life, which are market relay frames and a 1 s timer while hidden), a market relay frame arrived within 12 s, and every account session is a connected, sound and verified WebSocket stream. Then Live keeps its streams and projections. Every other wake keeps the RESUME-06 behaviour above.
+
 ## Evidence matrix
 
 | Scenario | Evidence and status | Remaining boundary |

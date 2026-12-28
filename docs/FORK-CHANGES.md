@@ -1,3 +1,9 @@
+## Trading stays ready after switching tabs (2026-12-28)
+
+- Every return to the RR tab, even after one second, closed the price and account connections and built them again. Until a new price and a verified account had arrived, trading paused with "Waiting for a fresh WebSocket quote or trade".
+- A desktop tab behind another tab keeps running, and so do its connections. RR now checks that on return: if the page provably ran the whole time, the market relay kept delivering (at most 12 seconds between frames, its heartbeat is 10) and the account stream is still connected, sound and verified, nothing is rebuilt and trading stays available.
+- Everything else recovers as before: a phone that stopped the page, a tab the browser froze, a page restored from the browser's cache, a network change, a sleeping computer, a quiet or broken price feed, or an account stream that is not fully verified. Freshness checks on prices and orders are unchanged.
+
 ## Plain message when the device's clock is wrong (2026-12-28)
 
 - When the device's clock was more than two seconds behind, trading paused with "Market timestamp unavailable or clock mismatch". The message now says about how far behind the clock is and to sync it in the device's date and time settings.
