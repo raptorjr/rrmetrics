@@ -5,6 +5,15 @@
 - Desktop shows the dot with a short word ("Data delayed", "Trading offline"); the phone shows the dot alone, and a tap opens the details. Hovering gives the details on both. The market's own closed state is not a problem.
 - Logic in `client/utils/liveHealth.js`, the status bar item in `client/utils/liveHealthItem.js`.
 
+## Inactivity alerts for funded accounts (2026-12-28)
+
+- Prop firms close funded accounts that go too long without a trade (Topstep: an XFA traded less than once every 30 days "may be closed"). RR now warns before that happens. Every account marked XFA is watched automatically; any other account, for instance a funded account at another firm, can be added in Alerts → + Add alert → Activity.
+- The clock is the newest trade RR has in the journal for the account, in calendar days. The rule is the user's own per account: "trade at least every N days" (default 30) and "warn M days before" (default 7). Nothing is Topstep-specific, so other firms' rules are just other numbers.
+- A phone notification comes once when the warning time starts and once more on the last day, between 09:00 and 21:00 in the user's display time zone (sooner if the deadline is under 12 hours away). A new trade starts the clock again. Alerts shows an Activity section; days left appear from three days before the first warning, and a warning line is shown while one is due.
+- TopstepX lists only active accounts. RR remembers that list from the reads it already makes (journal sync and connection status), so a lost or closed XFA goes quiet. No extra provider requests. For providers without such a list the warnings stop once the limit has passed.
+- If the journal is not synced, a warning can come although a trade was made; it cannot come late for that reason.
+- Database: one new table, `rr_account_inactivity` (per user and RR account key: on/off, limit, warning days, provider-active flag, last warning sent). Additive and safe to run twice; nothing existing changes. Design: [ACCOUNT-INACTIVITY-ALERTS.md](ACCOUNT-INACTIVITY-ALERTS.md).
+
 ## Close above and close below alerts (2026-12-28)
 
 - A price alert can now fire on a candle close: **Close above** fires when a candle opens at or below the level and closes above it; **Close below** is the mirror image. A candle that gaps open across the level does not count. The candle is the alert's own timeframe (1 minute to 1 day), with the same boundaries as the chart; the daily candle closes at the 16:00 Chicago close.

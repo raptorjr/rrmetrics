@@ -1,4 +1,5 @@
 import {hasCsvBinding,linkedMessage} from '../services/TopstepJournal';
+import { recordProviderActiveAccounts } from '../services/account-inactivity';
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import * as brokerDb from '../db/broker-connections';
@@ -144,6 +145,7 @@ projectx.get(
             }
 
             accounts = await api.getAccounts(token);
+            recordProviderActiveAccounts(serviceClient, user.id, bc.id, Object.keys(pxConn.account_settings ?? {}), accounts.map(a => a.id));
           } catch {
             // If fetching accounts fails, still return status
           }
@@ -378,6 +380,7 @@ projectx.post(
       // Persist the broker-provided name independently from the editable local display name.
       const settings = rememberAccounts((pxConn.account_settings ?? {}) as AccountSettings, accounts, !!(pxConn as any).setup_completed);
       await pxConnDb.updateByBrokerConnectionId(serviceClient, connectionId, { account_settings: settings });
+      recordProviderActiveAccounts(serviceClient, user.id, connectionId, Object.keys(settings), accounts.map(a => a.id));
       const accountNames = journalAccountNames(settings, accounts);
 
       const allTrades: import('../services/ProjectXAPI').Trade[] = [];

@@ -142,7 +142,7 @@ Read the row for the area you are changing. "Notes" means a section in [AI-GUIDE
 | Dynamic OCO and orders | [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md) (current design); evidence by ID in [DYNAMIC-OCO-ACCEPTANCE.md](DYNAMIC-OCO-ACCEPTANCE.md) |
 | Virtual Trading and replay | [MULTI-MARKET-EXECUTION.md](MULTI-MARKET-EXECUTION.md); Notes: "Manual Backtesting", "Immutable practice masking", "Low-friction product defaults" |
 | Phone layout, recovery and resume | "Phone menus and naming" below, [MOBILE-RECOVERY.md](MOBILE-RECOVERY.md), [LIVE-RESUME-CONTINUITY.md](LIVE-RESUME-CONTINUITY.md); Notes: headings with "mobile" or "phone" |
-| Alerts and Level Scanner | Notes: headings with "scanner", "alert" or "notification"; [POSITION-ORDER-MONITOR.md](POSITION-ORDER-MONITOR.md) |
+| Alerts and Level Scanner | Notes: headings with "scanner", "alert" or "notification"; [POSITION-ORDER-MONITOR.md](POSITION-ORDER-MONITOR.md), [ACCOUNT-INACTIVITY-ALERTS.md](ACCOUNT-INACTIVITY-ALERTS.md) |
 | Automatic import | [TOPSTEP-SYNC.md](TOPSTEP-SYNC.md); Notes: headings with "import" |
 | CSV import | [csv-import.md](csv-import.md) by section |
 | Dashboard, Analytics and filters | Notes: "Responsive dashboard tile placement", "Trading Trend tile", "Shared floating filter bar" |
