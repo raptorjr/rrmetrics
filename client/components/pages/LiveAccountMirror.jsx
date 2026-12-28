@@ -71,7 +71,8 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
   if(!visible||!selectedKey||!currentSession)return;
   const controller=new AbortController();let timer,failures=0,delay=30000;
   const valid=()=>!controller.signal.aborted&&sessions.current.get(connectionId)===currentSession;
-  setJournalState({key:selectedKey,session:currentSession,data:null,status:'loading'});
+  // Keep the figures already shown for this account while they refresh.
+  setJournalState(old=>old?.key===selectedKey&&old.session===currentSession&&old.data?old:{key:selectedKey,session:currentSession,data:null,status:'loading'});
   const load=async()=>{
    try{
     const data=await liveRequest('journal-statistics',null,{connectionId,accountId:Number(selected)},controller.signal);

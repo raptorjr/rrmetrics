@@ -166,7 +166,7 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
  // 30 s matches prepareEligible: the chart already hides positions while the
  // account is outdated, so P/L must not keep moving on a position that may be
  // closed (seen 2026-12-23 after a verified close).
- const markSeries=displayReady&&visible&&chartEnabled&&!locked?chartData.series:null;
+ const markSeries=displayReady&&chartEnabled&&!locked?chartData.series:null;
  // Shared snapshots refresh read-only P/L, not risk or trading gates.
  const displayRisk=stale&&displayReady?liveAdvisoryMetrics(account,rows[0]?.history,markTime,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000)):risk;
  const accountSummary=liveAccountSummary(account,view,displayReady,displayRisk,markSeries,markTime);
@@ -231,7 +231,10 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
  const deviceAuth=useMemo(()=>createPracticeBrowserAuth(connectionId,{trackTraffic:true}),[connectionId,locked,chartEnabled]);
  React.useLayoutEffect(()=>()=>deviceAuth.clear(),[deviceAuth]);
  const practiceKey=JSON.stringify([connectionId,selectedKey,activeMarket?.key]);
- const practiceEnabled=!!(visible&&chartEnabled&&!locked&&account&&practiceProviderName(account.name)&&chartReady&&gridReady&&activeMarket);
+ // Not tied to the Live view being shown: a hidden view, like a tab behind
+ // another tab, keeps the ticket, its session and its checks, so trading is
+ // ready the moment Live is shown again. workspaceVisible still stops tests.
+ const practiceEnabled=!!(chartEnabled&&!locked&&account&&practiceProviderName(account.name)&&chartReady&&gridReady&&activeMarket);
  const onPracticeAvailability=React.useCallback(available=>setPracticeAccess(old=>available?practiceKey:old===practiceKey?null:old),[practiceKey]);
  const prepareEligible=practiceEnabled&&account.practiceEligible===true&&account.canTrade===true&&accountAge>=0&&accountAge<=30000&&rows[0]?.available===true&&rows[0]?.current?.orderCoverage==='complete'&&activeMarket.contract?.activeContract===true;
  const practiceEditable=practiceEnabled&&practiceAccess===practiceKey;

@@ -1,3 +1,9 @@
+## Live is ready at once after another RR view (2026-12-28)
+
+- Leaving Live for another view removed the trading panel and showed a read-only copy. Coming back built the panel again, so it jumped and Buy/Sell stayed disabled for a moment.
+- The panel now stays in place while Live is hidden, just as it does when the whole tab is behind another tab, so it is ready the moment Live is shown. Automated Practice tests still stop when Live is hidden.
+- Open P/L and equity stay filled in, and the journal statistics keep their figures while they refresh instead of showing loading.
+
 ## Settings gear in the toolbar's corner (2026-12-28)
 
 - The chart toolbar's Settings is a gear alone, without the word, at the far right of the toolbar, where RR's other gears are. Its name stays for screen readers and as the tooltip. It still never folds under "more".
