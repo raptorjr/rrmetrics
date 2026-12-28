@@ -76,19 +76,17 @@ test('existing protective exits get named move/edit/cancel controls, with a mark
  f.set({price:100,orders:[stop]});assert.ok(!f.menu().some(x=>/add take-profit|create bracket/i.test(x.label)));
 });
 
-test('native trail menu opens a review at the clicked level and does not treat distance as a static price',()=>{
+test('the menu offers no new trailing entry, but an existing trailing order can still be edited and cancelled',()=>{
  const f=fixture({openTrail:(...args)=>f.calls.push(['trail',...args])});
- f.menu(101).find(x=>x.label==='Buy trailing stop…').onSelect();assert.deepEqual(f.calls,[['trail','buy',101]]);
- const stale=f.menu(99);f.set({price:98});stale.find(x=>x.label==='Sell trailing stop…').onSelect();assert.equal(f.calls.at(-1)[0],'reject');
+ assert.ok(!f.menu(101).some(x=>/trailing stop…/.test(x.label)));assert.ok(!f.menu(99).some(x=>/trailing stop…/.test(x.label)));
  const row={...order,providerType:5,rawPrice:null,trailDistance:.75};
  f.set({orders:[row],canEditTrail:()=>true});
  const items=f.menu();assert.ok(items.some(x=>x.label.startsWith('Edit Buy 2 trailing stop')));assert.ok(items.some(x=>x.label.startsWith('Cancel Buy 2 trailing stop')));assert.ok(!items.some(x=>x.label.startsWith('Change contracts')||x.label.startsWith('Move ')));
 });
 
-test('optional chart Auto OCO entry opens a draft, refuses stale scope, and does not amend an entry with attached children',()=>{
+test('the menu offers no Auto OCO bracket entry, and does not amend an entry with attached children',()=>{
  const f=fixture({openBracket:p=>f.calls.push(['bracket',p])});
- f.menu(99).find(x=>x.label==='Bracket order…').onSelect();assert.deepEqual(f.calls,[['bracket',99]]);
- const menu=f.menu(99);f.set({orders:[order]});menu.find(x=>x.label==='Bracket order…').onSelect();assert.equal(f.calls.at(-1)[0],'reject');
+ assert.ok(!f.menu(99).some(x=>x.label==='Bracket order…'));
  f.set({orders:[order,{...order,providerId:92,id:'7:92',providerType:4,providerStatus:8,parentOrderId:91}]});
  assert.ok(!f.menu().some(x=>x.label.startsWith('Edit Buy 2 limit')));assert.ok(f.menu().some(x=>x.label.startsWith('Cancel Buy 2 limit')));
 });
@@ -118,4 +116,12 @@ test('grouped native chart menu exposes only supported market and whole close ac
  items[2].submenu.find(i=>i.label==='Market Sell 2').onSelect();assert.equal(calls[1][1].quantity,2);
  state={...state,orders:orders.slice(1)};items[0].onSelect();assert.equal(calls.at(-1)[0],'reject');
  assert.ok(!menu().some(i=>i.label==='Close position'));
+});
+test('Trail is offered for an open position and turns off from the same menu',()=>{
+ const position={id:'p',providerId:5,direction:'long',quantity:2,entryPrice:100};
+ const f=fixture({position,canTrail:true,trailing:false,toggleTrail:()=>f.calls.push(['trail'])});
+ f.menu(99).find(x=>x.label==='Trail the stop-loss').onSelect();assert.deepEqual(f.calls,[['trail']]);
+ f.set({trailing:true,canTrail:false});assert.ok(f.menu(99).some(x=>x.label==='Stop trailing the stop-loss'));
+ f.set({trailing:false,canTrail:false});assert.ok(!f.menu(99).some(x=>/Trail/.test(x.label)));
+ f.set({position:null,canTrail:true});assert.ok(!f.menu(99).some(x=>/Trail/.test(x.label)));
 });

@@ -35,6 +35,11 @@ const {waitForPracticeBinding}=require('../../utils/practiceBinding');
 const {manualTradingPhases}=require('../../utils/manualTradingPhases');
 const {protectedControlCandidate,protectedMarketAction,protectedCloseAvailable,protectedReviewKey}=require('../../utils/practiceProtectedControls');
 const {snapReplayPrice}=require('../../utils/backtestingReplay');
+const {createTrail}=require('../../utils/trailingStop');
+// Trail on TopstepX: move the SL lines after 2 ticks, at most every 4 seconds.
+// Each move is a read, one change per line and reads until it shows, so this
+// keeps a trailing position well inside TopstepX's request limit.
+const TRAIL_STEP_TICKS=2,TRAIL_GAP_MS=4000;
 const {formatMarketPrice}=require('../../utils/marketPriceFormat');
 const {comparePracticeStream}=require('../../utils/practiceStreamComparison');
 const {verifyAcknowledgedInBackground,nativeTargetMirrorWake,nativeTargetReceiptWake,createVerificationWake,verificationFailure}=require('../../utils/practiceQuietVerification');
@@ -374,9 +379,37 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   return true;
  };
  const breakeven=()=>{if(bracketSides&&canManage&&be){const ticks=position.entryPrice/spec.tickSize,level=Number(((position.direction==='long'?Math.ceil(ticks-1e-8):Math.floor(ticks+1e-8))*spec.tickSize).toPrecision(14));if(position.direction==='long'?level<price:level>price)void runBracket(engine=>engine.setLine({kind:'stop',price:level,all:true}));else setError('Breakeven is not possible at the current price.');return;}if(canManage&&be)void previewAction({kind:'breakeven',orderId:stop[0].providerId,positionId:position.providerId,marketPrice:price});};
+ // Trail: RR moves every visible SL line the same number of ticks while the
+ // market moves the position's way. Only while RR is open here; otherwise the
+ // lines stay where they are. Turns itself off when the position closes or
+ // there is no SL left.
+ const trailRef=useRef(null),[trailing,setTrailing]=useState(false);
+ const canTrail=!!(bracketSides&&bracketSides.stop.lines.length&&canManage&&price>0);
+ const stopTrail=()=>{trailRef.current=null;setTrailing(false);};
+ const toggleTrail=()=>{
+  if(trailRef.current){stopTrail();return;}
+  if(!canTrail||!position)return;
+  const t=createTrail({direction:position.direction,tickSize:spec.tickSize,stepTicks:TRAIL_STEP_TICKS,gapMs:TRAIL_GAP_MS});
+  if(!t.start(price))return;
+  trailRef.current={t,positionId:position.providerId,direction:position.direction};setTrailing(true);setError('');
+ };
+ useEffect(()=>{
+  const tr=trailRef.current;if(!tr)return;
+  if(!position||position.providerId!==tr.positionId||position.direction!==tr.direction||!bracketSides?.stop.lines.length){stopTrail();return;}
+  const n=tr.t.due(price,Date.now());if(!n||!canManage||running.current)return;
+  const seen=bracketSeen();
+  void runBracket(async engine=>{
+   const r=await engine.trailStops({ticks:n,seen});
+   if(r.status==='done')tr.t.done(n,Date.now());
+   // The market came back since: try again on the next move, quietly.
+   if(r.code==='too-close')return {status:'done',message:''};
+   if(r.status!=='done'&&trailRef.current===tr)stopTrail();
+   return r;
+  },canManage,true,null,true);
+ });
  useLayoutEffect(()=>{
   if(!actionRef)return;
-  chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,openTrail,openBracket,canEditTrail,canClose:closeAllowed,canBreakeven:be,isHidden:bracketHidden,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close:key=>close(key,'chart-menu-close'),breakeven,reject:setError};
+  chartMenuState.current={...draftState,accountId,contractId,resizeEligible,ready:canManage,quantity,presets:quantityPresets,openTrail,openBracket,canEditTrail,canClose:closeAllowed,canBreakeven:be,canTrail,trailing,toggleTrail,isHidden:bracketHidden,submit:draft=>preview(draft.direction,draft),modify,resize,cancel,close:key=>close(key,'chart-menu-close'),breakeven,reject:setError};
   const actions={contractId,accountId,modify,cancel,bracketLine,waiting,close:key=>close(key,'chart-position-x'),openQuantityEditor,nativeMove:intent=>{if(!canManage||blocked||settling||!position)return false;if(!Number.isSafeInteger(intent.moveQuantity)||intent.moveQuantity<1||intent.moveQuantity>intent.quantity||intent.moveQuantity>3)return false;const next=snapReplayPrice(intent.price,spec);if(!Number.isFinite(next)||next<=0)return false;const action={...intent,positionId:position.providerId,price:next,marketPrice:price};const exit=coordinatedCrossMarketRequest({contractId,position,orders,spec,price},action);if(exit){if(exit.request){void coordinatedClose(exit.request,'chart-cross-market');return true;}setError(CROSS_MARKET_REJECTIONS[exit.error]);return false;}void previewAction({...action,kind:'nativeUnitMove'});return true;},chartMenuItems:(context,options)=>practiceChartMenu(context,()=>chartMenuState.current,options)};
   actionRef.current=actions;
   return()=>{chartMenuState.current=null;if(actionRef.current===actions)actionRef.current=null;};
@@ -440,9 +473,10 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
  }
  // Dynamic OCO on Position Brackets. One action at a time under the shared
  // device lock; the engine reads, sends once and reads the result.
- async function runBracket(task,allowed=canManage,quiet=false,other=null){
-  if(!allowed||running.current||settlingRef.current||guard.blocked()){if(!quiet)tradingTrace.record('bracket-result',{bracketStatus:'not-started'});return;}
-  running.current=true;setBusy(true);setBracketBusy(true);if(!quiet){setError('');setResult('');onBracketNotice?.(null);}
+ // still: no busy state on screen, for Trail's repeated small moves.
+ async function runBracket(task,allowed=canManage,quiet=false,other=null,still=false){
+  if(!allowed||running.current||settlingRef.current||guard.blocked()){if(!quiet)tradingTrace.record('bracket-result',{bracketStatus:'not-started'});return null;}
+  running.current=true;if(!still){setBusy(true);setBracketBusy(true);}if(!quiet){setError('');setResult('');onBracketNotice?.(null);}
   // Problems are shown on the chart too: that is where the finger is.
   const problem=text=>{const message=text&&other?friendlyContract(other.contractId)+': '+text:text;setError(message);if(message)onBracketNotice?.({text:message});};
   try{
@@ -453,9 +487,11 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
     mark:()=>{if(other)return null;const s=scope.current;return s&&s.contractId===contractId&&practiceMarketReadiness(true,s.series,s.instrument,contractId).ready?s.series.price:null;}});
    const outcome=await guard.runNew(async()=>{await tools.verify();return task(engine);});
    tradingTrace.record('bracket-result',{bracketStatus:outcome.status,bracketCode:outcome.code});
-   if(scope.current){if(quiet&&!outcome.message)return;if(outcome.status==='done')setResult(outcome.message);else problem(outcome.message);}
+   if(scope.current){if(quiet&&!outcome.message)return outcome;if(outcome.status==='done')setResult(outcome.message);else problem(outcome.message);}
+   return outcome;
   }catch{tradingTrace.record('bracket-result',{bracketStatus:'failed'});if(scope.current&&!quiet)problem('Nothing confirmed. RR could not start or finish this action. Check TopstepX before trying again.');}
-  finally{running.current=false;if(scope.current){setBusy(false);setBracketBusy(false);refresh?.();}}
+  finally{running.current=false;if(scope.current){if(!still){setBusy(false);setBracketBusy(false);}refresh?.();}}
+  return null;
  }
  // After a fill, a reload or on another device the separate orders of a split
  // can cover too much. RR puts that right once per book state, and tries again
@@ -788,8 +824,8 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   {/* Close all: every position and order in the account, from a fresh
       TopstepX read, even when RR is unsure. Discreet, top right of order
       entry (owner decision 2026-12-28); two taps. */}
-  <TradingOrderPanel headerAction={<button type="button" className={'shrink-0 text-[11px] '+(closeAllArmed?'text-warning font-semibold':'text-text-secondary hover:text-text-primary')+' disabled:opacity-40'} disabled={!deviceAuth||!secure||closingAll} onClick={()=>void closeEverything()}>{closingAll?'Closing all…':closeAllArmed?'Tap again to close all':'Close all'}</button>} headerNote={(closeAllArmed||closeAllResult)&&<div className="space-y-1 text-xs">{closeAllArmed&&<p className="text-warning">Closes every position and cancels every order in {accountLabel}, in all markets.</p>}{closeAllResult&&<p role="status" className={closeAllResult.status==='flat'?'text-text-secondary':'text-warning'}>{closeAllResult.message}{closeAllResult.status==='flat'&&blocked?' RR still has an unresolved order: use the recovery buttons below to unlock trading.':''}</p>}</div>} exitRow={bracketMode?<PracticeExitRow stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} tickValue={spec.tickValue} quantity={quantity} disabled={!ticketPrefsReady} split={splitLines} busy={bracketBusy}/>:null} reduceOnly={bracketMode} maxQuantity={draftState.maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={ownedTarget||blocked?null:error} additionalDraftError={draft=>nativeTicketDraftError(draftState,draft)}/>
-  {connected&&!position&&!orders.length&&<div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={!!unavailable||!!edit} onClick={()=>openTrail()}>Trailing stop…</button>{!bracketMode&&<button type="button" className={button} disabled={!!unavailable||!!edit} onClick={()=>openBracket()}>Bracket order…</button>}</div>}
+  <TradingOrderPanel headerAction={<button type="button" className={'shrink-0 text-[11px] '+(closeAllArmed?'text-warning font-semibold':'text-text-secondary hover:text-text-primary')+' disabled:opacity-40'} disabled={!deviceAuth||!secure||closingAll} onClick={()=>void closeEverything()}>{closingAll?'Closing all…':closeAllArmed?'Tap again to close all':'Close all'}</button>} headerNote={(closeAllArmed||closeAllResult)&&<div className="space-y-1 text-xs">{closeAllArmed&&<p className="text-warning">Closes every position and cancels every order in {accountLabel}, in all markets.</p>}{closeAllResult&&<p role="status" className={closeAllResult.status==='flat'?'text-text-secondary':'text-warning'}>{closeAllResult.message}{closeAllResult.status==='flat'&&blocked?' RR still has an unresolved order: use the recovery buttons below to unlock trading.':''}</p>}</div>} exitRow={bracketMode?<PracticeExitRow stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} tickValue={spec.tickValue} quantity={quantity} disabled={!ticketPrefsReady} split={splitLines} busy={bracketBusy}/>:null} reduceOnly={bracketMode} maxQuantity={draftState.maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} onTrail={bracketMode?toggleTrail:undefined} trailing={trailing} trailAvailable={canTrail} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={ownedTarget||blocked?null:error} additionalDraftError={draft=>nativeTicketDraftError(draftState,draft)}/>
+  {/* The Trailing stop… and Bracket order… buttons were removed (owner, 2026-12-28): SL and TP are set at the order and Trail follows a position. */}
   {bracketDraft&&<AppModal title="Native Auto OCO bracket order" onCancel={()=>setBracketDraft(null)}><form className="space-y-3 text-sm" onSubmit={event=>{
    event.preventDefault();if(!bracketReady)return;
    const draft=bracketEntry,brackets=bracketConfig;

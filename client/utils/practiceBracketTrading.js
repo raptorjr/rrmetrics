@@ -485,6 +485,23 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   }
   return arrangeLines(view,{[kind]:move.want});
  }
- return Object.freeze({enter,reduce,setLine,tidy,placeWaiting,moveWaiting,cancelWaiting,exitLine,settle});
+ // Trail: every visible SL line moves `ticks` towards the market, so the gaps
+ // between split lines stay. Contracts without an SL keep none. A line that
+ // would reach the market is not moved; nothing is sent then.
+ async function trailStops({ticks,seen}){
+  if(!Number.isSafeInteger(ticks)||ticks<1||ticks>MAX_TICKS)return outcome('blocked','Invalid trail step. Nothing was sent.');
+  let view;try{view=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
+  if(!view.position)return outcome('changed','The position is closed. Nothing was sent.');
+  if(seen&&!same(view,seen))return CHANGED;
+  const now=side(view,'stop');
+  if(!now.lines.length)return outcome('blocked','There is no SL to trail.',{code:'no-stop'});
+  const dir=view.position.side==='long'?1:-1,m=mark();
+  if(!positive(m))return outcome('blocked','No fresh market price. Nothing was sent.');
+  const want=new Map();
+  for(const l of now.lines)want.set(l.ticks+dir*ticks,(want.get(l.ticks+dir*ticks)??0)+l.quantity);
+  if([...want.keys()].some(t=>crossed(view,'stop',at(t*tickSize),m)))return outcome('blocked','The SL would reach the current price. Nothing was sent.',{code:'too-close'});
+  return arrangeLines(view,{stop:want});
+ }
+ return Object.freeze({enter,reduce,setLine,trailStops,tidy,placeWaiting,moveWaiting,cancelWaiting,exitLine,settle});
 }
 module.exports={FAR_TICKS,MAX_TICKS,farTicks,validBracketEntryPreference,ticksFromField,bracketView,hiddenDistance,bracketDraftKind,createBracketTrading};

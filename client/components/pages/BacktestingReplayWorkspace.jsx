@@ -34,6 +34,7 @@ const {
   calculateTradeStats,
   snapReplayPrice, validateReplayLevels, validateReplayEntry, validateReplayOrderDraft, updateReplayLevels, canMoveToBreakeven, replayOrderMenu,
 } = require('../../utils/backtestingReplay');
+const { createTrail, stillBehind } = require('../../utils/trailingStop');
 
 const getCssColor = (name, fallback) => {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -778,6 +779,33 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     applyPositionLevels(active.id, { stopPrice: replayBreakevenPrice(active, spec) });
   };
 
+  // Trail, as in Live: the stop follows the candle closes the position's way,
+  // keeping its distance, and only ever moves towards the market.
+  const trailRef = useRef(null);
+  const [trailing, setTrailing] = useState(false);
+  const trailAvailable = !!(position && Number.isFinite(position.stopPrice) && chartReady);
+  const toggleTrail = () => {
+    if (trailRef.current) { trailRef.current = null; setTrailing(false); return; }
+    const active = positionRef.current, candle = latestCandle();
+    if (!active || !Number.isFinite(active.stopPrice) || !candle) return;
+    const t = createTrail({ direction: active.direction, tickSize: spec.tickSize });
+    if (!t.start(candle.close)) return;
+    trailRef.current = { t, positionId: active.id }; setTrailing(true);
+  };
+  useEffect(() => {
+    const tr = trailRef.current; if (!tr) return;
+    const active = positionRef.current, candle = latestCandle();
+    if (!active || active.id !== tr.positionId || !Number.isFinite(active.stopPrice)) { trailRef.current = null; setTrailing(false); return; }
+    if (!candle || exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) return;
+    const n = tr.t.due(candle.close); if (!n) return;
+    const stopPrice = tr.t.shift(active.stopPrice, n);
+    if (!stillBehind(active.direction, stopPrice, candle.close)) return;
+    const result = updateReplayLevels(active, { stopPrice }, candle.close, spec);
+    if (result.error) return;
+    tr.t.done(n);
+    positionRef.current = result.position; setPosition(result.position);
+  });
+
   const modifyPendingOrder = ({ orderId, newPrice }) => {
     traceAction('legacy.orderMoveAttempt',{orderId,newPrice});
     if (exitRef.current || conflictRef.current || seekingRef.current || !chartReady || chartClockBlocked()) {traceAction('legacy.orderMoveRejected',{reason:'Workspace not ready'});return;}
@@ -1129,7 +1157,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         </div>
 
         <div className="min-h-0 overflow-y-auto flex flex-col gap-2 bg-bg-surface">
-          <TradingOrderPanel presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} {...{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven}} blocked={direction=>reviewBusy || atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked))}/>
+          <TradingOrderPanel presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} {...{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven}} onTrail={toggleTrail} trailing={trailing} trailAvailable={trailAvailable} blocked={direction=>reviewBusy || atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked))}/>
 
           <ReplayStrategyPanel versionChange={session.strategyVersionChanged?{from:session.strategyPreviousVersion,to:session.selectedStrategy?.version}:null} position={position} managementObservations={managementObservations} onManagementAnswer={observeManagement} canObserve={strategyReady&&!!position} selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
           <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
