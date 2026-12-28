@@ -1,3 +1,8 @@
+## A waiting order dropped across the price changes type (2026-12-28)
+
+- Dragging a waiting limit or stop entry across the current price was refused ("A buy limit goes below the current price"). It now becomes the other type at the dropped price and keeps waiting with its planned SL and TP: a buy limit dragged above the price is a buy stop there, a sell stop dragged above the price a sell limit. It never enters at once; a market order is one tap away for that.
+- TopstepX cannot change an order's type, so RR cancels the order and then places the new one. If TopstepX refuses the new one, RR says that nothing is waiting now.
+
 ## Live chart status dot shows only problems (2026-12-28)
 
 - The chart's always-green "Live" dot and word are gone. In their place RR shows its own dot on the status bar, and only while something is wrong for at least 5 seconds, so a normal reconnect, a chart opening or the phone coming back doesn't flash it.
