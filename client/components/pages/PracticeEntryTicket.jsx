@@ -307,9 +307,10 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
   :!connected&&!busy&&!blocked&&!ready?{text:'Waiting for synchronized account data.'}
   :connected&&!marketReady&&!ownedTarget&&readiness.code!=='market-closed'?{text:'Paused · '+readiness.reason}
   :null;
- // While trading is closed the whole ticket is covered, unless something is
- // open: a position or working order must stay manageable (owner, 2026-12-28).
- const ticketCover=(connected||!busy&&!connectError)&&!position&&!orders.length&&!ownedTarget?closedTicketText(readiness):null;
+ // While trading is closed the whole ticket is covered. Topstep flattens
+ // everything before the close, so nothing can be left to manage (owner,
+ // 2026-12-29). Not during the flattening window (closedTicketText).
+ const ticketCover=(connected||!busy&&!connectError)&&!ownedTarget?closedTicketText(readiness):null;
  const ticketToast=closeAllResult&&closeAllResult.status!=='flat'&&closeAllResult.message?{key:'close-all',text:closeAllResult.message,tone:'error',onDismiss:()=>setCloseAllResult(null)}
   :trailWarning?{key:'trail:'+trailWarning,text:trailWarning,tone:'warning',onDismiss:()=>setTrailWarning('')}
   :drawingWarning?{key:'drawing:'+drawingWarning,text:drawingWarning,tone:'warning',onDismiss:()=>setDrawingWarning('')}

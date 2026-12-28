@@ -320,10 +320,13 @@ test('ticket: a failed connection says why on top of Buy/Sell, with Retry; no co
  assert.match(panel,/readOnly&&!notice&&<p/);
 });
 
-test('ticket: covered while trading is closed, never with a position or working orders open',()=>{
+test('ticket: the whole ticket is covered while trading is closed, with a visible background',()=>{
  const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
- assert.match(p,/const ticketCover=\(connected\|\|!busy&&!connectError\)&&!position&&!orders\.length&&!ownedTarget\?closedTicketText\(readiness\):null;/);
+ assert.match(p,/const ticketCover=\(connected\|\|!busy&&!connectError\)&&!ownedTarget\?closedTicketText\(readiness\):null;/);
  assert.match(p,/ cover=\{ticketCover\} notice=\{ticketNotice\}/);
  const panel=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/shared/TradingOrderPanel.jsx'),'utf8');
- assert.match(panel,/\{cover&&!suspension&&<div role="status" data-rr-ticket-cover className="absolute inset-0 z-20/);
+ assert.match(panel,/\{cover&&!suspension&&<div role="status" data-rr-ticket-cover className="absolute inset-0 z-20[^"]*" style=\{\{background:'rgb\(var\(--bg-surface\) \/ 0\.8\)'\}\}><p className="text-xl font-semibold/);
+ // --bg-surface is an "r g b" triplet: color-mix() with it is invalid CSS.
+ assert.doesNotMatch(panel,/color-mix\(in srgb, var\(--bg-surface\)/);
+ assert.match(panel,/data-rr-ticket-notice [^>]*style=\{\{background:'rgb\(var\(--bg-surface\) \/ 0\.92\)'\}\}/);
 });

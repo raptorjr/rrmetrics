@@ -1,3 +1,8 @@
+## Ticket overlays readable; closed cover over the whole ticket (2026-12-29)
+
+- The overlays on the order ticket had no background at all: `--bg-surface` holds an "r g b" triplet, so `color-mix()` with it was invalid CSS. They now use `rgb(var(--bg-surface) / …)`. This fixes the closed cover, the notice over Buy/Sell (now 92 % opaque and a little larger), the Virtual suspension overlay and the waiting-for-execution overlay.
+- The closed cover is large text over the whole ticket, and it shows even with a position or order (Topstep flattens everything before the close). Still not during the flattening window.
+
 ## Trail in the normal Virtual Trading workspace (2026-12-28)
 
 - The Trail button and the chart menu's "Trail the stop-loss" / "Stop trailing the stop-loss" now also work in the shared V3 Virtual Trading workspace, where new sessions open. Before, Trail was only in the older single-market workspace. Split SL levels move together and keep their gaps; the TP stays; a step that would reach the market waits for the next candle.
