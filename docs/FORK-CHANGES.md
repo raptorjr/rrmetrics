@@ -1,3 +1,7 @@
+## Win Rate tile layout (2026-12-28)
+
+- On a low, wide Win Rate tile the percentage was drawn on top of the gauge and the win/loss counts were cut off; the narrow tile lost its coloured bar. Since the start screen change of 2026-12-24 the app stylesheet loads at the end of the page, so its general layout classes overrode the tile's own rules, which sat in a `<style>` inside the component. The rules now live in `globals.css`, like those of the Average Win/Loss tile. The numbers were never affected.
+
 ## Phone chart: Auto in the corner, settings that save themselves (2026-12-28)
 
 Phone:
