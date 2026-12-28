@@ -1,3 +1,10 @@
+## Desktop chart Settings in groups (2026-12-28)
+
+- The desktop chart toolbar's Settings has the phone's groups on the left: Chart, Trades on chart, Order labels, Order confirmations and Advanced (the historical data cache). The menu keeps its size and opens on the group used last. Live and Virtual share it.
+- No Save or Cancel: each change is saved as it is made, by the same code as on the phone. A failed save is shown and the change put back; an invalid number of trades goes back to the last valid one. Reset defaults now asks first, because it takes effect at once.
+- TradeCanvas's own settings open from Chart, More chart settings, with a back arrow and no OK or Cancel. Their separate toolbar button is gone, so there is one settings button. The chart's right-click menu still opens them as before.
+- No setting is removed, and the saved preferences are unchanged.
+
 ## Lock screen: unlock or request access, not both (2026-12-28)
 
 - A browser that has unlocked RR Metrics before now only shows **Unlock with passkey**. A browser RR does not know only shows **Request access**. The rest is behind one link: "Trouble unlocking?" or "Other ways to get in", with the other choice and the administrator key.

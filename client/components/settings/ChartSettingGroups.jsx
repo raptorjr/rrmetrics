@@ -8,22 +8,13 @@ const {LABEL_UNITS,formatTradingAmounts}=require('../../utils/replayTradingDispl
 // phone's Chart options show the same groups, so a setting exists only once.
 const heading='font-semibold text-sm';
 const Title=({text,info,hidden})=>hidden?null:<div className="flex items-center gap-2"><h3 className={heading}>{text}</h3><InfoTooltip text={info}/></div>;
-const THEMES=[['app','Follow application'],['light','Light'],['dark','Dark']];
-function ChartThemeFields({value,onChange}){
- const id=useId();
- return <div>
-  <div className="flex items-center gap-2"><label className="text-sm font-semibold" htmlFor={id}>Chart theme</label><InfoTooltip text="Applies immediately and is remembered in this browser."/></div>
-  <select id={id} className="mt-2 w-full rounded-lg border border-border bg-bg-input px-3 py-2 text-sm" value={value} onChange={e=>onChange(e.target.value)}>
-   {THEMES.map(([key,label])=><option key={key} value={key}>{label}</option>)}
-  </select>
- </div>;
-}
+const THEMES=[['app','Follow RR'],['light','Light'],['dark','Dark']];
 function OrderLabelFields({units,onChange,tagSide,onTagSideChange,spec,ready,untitled=false}){
  const id=useId(),entry=spec.basePrice;
  const preview=ticks=>formatTradingAmounts({side:'buy',entryPrice:entry,currentPrice:entry+ticks*spec.tickSize,openQuantity:1},spec,units);
  return <div className="space-y-4">
   <div>
-   <Title hidden={untitled} text="Order and position labels" info="Choose one or more units. Currency includes all contracts. Points, ticks and percentage describe price movement. Pending entries show distance from the current market, not profit or loss. Preview changes immediately, then save for all devices."/>
+   <Title hidden={untitled} text="Order and position labels" info="Choose one or more units. Currency includes all contracts. Points, ticks and percentage describe price movement. Pending entries show distance from the current market, not profit or loss. Saved for all your devices."/>
    <div className={untitled?'':'mt-3'}><div className="flex items-center gap-2"><span id={id} className="text-sm">Label position</span><InfoTooltip text="Move position, stop-loss, take-profit and pending order labels away from the newest candles."/></div><div role="group" aria-labelledby={id} className="mt-1 grid grid-cols-2 gap-1 rounded-lg bg-bg-input p-1">{['left','right'].map(side=><button key={side} type="button" disabled={!ready} aria-pressed={tagSide===side} onClick={()=>onTagSideChange(side)} className={'rounded-md py-2 text-sm font-medium disabled:opacity-40 '+(tagSide===side?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{side==='left'?'Left':'Right'}</button>)}</div></div>
    <div className="mt-3 space-y-2 rr-setting-choices">
     {LABEL_UNITS.map(unit=><label key={unit.id} className="flex items-center gap-3 text-sm cursor-pointer">
@@ -75,4 +66,4 @@ function CandleChangeFields({value,onChange,ready}){
   <p className="text-xs text-text-secondary">The change from the previous candle's close, after open, high, low and close. Markets with long prices, such as Micro Nasdaq, may need a second row for it.</p>
  </div>;
 }
-module.exports={THEMES,ChartThemeFields,OrderLabelFields,TradeHistoryFields,ConfirmationFields,CandleChangeFields};
+module.exports={THEMES,OrderLabelFields,TradeHistoryFields,ConfirmationFields,CandleChangeFields};
