@@ -7,7 +7,8 @@ import {configuredDeviceSite,DEVICE_COOKIE,readDeviceSession} from '../middlewar
 import {matchesDeviceOrigin} from '../services/device-passkeys';
 import {readLiveAccessDigest} from '../services/live-access';
 import {levelAlertRuntime} from '../services/level-alert-runtime';
-import {validAlertTimeframe} from '../services/level-alert-store';
+import {validAlertTimeframe,alertKinds,type AlertKind} from '../services/level-alert-store';
+import {closeFrame} from '../services/level-alert-candles';
 import type {DeviceSite} from '../services/device-auth-store';
 const text=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length>0&&v.length<=max&&v.trim()===v&&!/[\x00-\x1f\x7f]/.test(v);
 export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDeviceSite,liveEnabled=()=>!!readLiveAccessDigest(),runtimeFor=levelAlertRuntime){
@@ -87,20 +88,23 @@ export function createLevelAlertRoutes(siteFor:()=>DeviceSite|null=configuredDev
     // Accept exactly one field. The saved market, condition and armed
     // state cannot be modified through a row edit.
     const keys=Object.keys(body);
-    const patch=keys.length===2&&validAlertTimeframe(body.timeframe)?{timeframe:body.timeframe}:keys.length===2&&typeof body.level==='number'&&Number.isFinite(body.level)?{level:body.level}:null;
+    const patch=keys.length===2&&validAlertTimeframe(body.timeframe)?{timeframe:body.timeframe}:keys.length===2&&typeof body.level==='number'&&Number.isFinite(body.level)?{level:body.level}:keys.length===2&&alertKinds.includes(body.kind)?{kind:body.kind as AlertKind}:null;
     if(!patch||!runtime.alerts.updateRow(owner,a.id,patch))return c.json({error:'This notification field cannot be changed.'},400);
     return status();
    }
    // New touch-only notifications attach to the ordinary shared drawing;
    // the drawing stays exactly as saved and is never rekeyed or converted.
    if(action==='create-touch'||action==='edit-touch'){
-    const {sourceId,contractId,name,level,timeframe,attachment}=body;
+    const {sourceId,contractId,name,level,timeframe,attachment}=body,kind:AlertKind=body.kind===undefined?'touch':body.kind;
+    // Close above/below needs a candle with fixed boundaries.
+    if(!alertKinds.includes(kind)||kind!=='touch'&&(action!=='create-touch'||attachment!==undefined))return c.json({error:'Unknown alert type.'},400);
+    if(kind!=='touch'&&!closeFrame(timeframe))return c.json({error:'Close alerts need a timeframe from 1 minute to 1 day.'},400);
     if(!text(sourceId,128)||!text(contractId,128)||!text(name,80)||typeof level!=='number'||!Number.isFinite(level)||!validAlertTimeframe(timeframe)||!runtime.validContract(owner,sourceId,contractId))return c.json({error:'Select a known market, timeframe and valid level.'},400);
     const prior=action==='edit-touch'?runtime.alerts.list(owner).find(a=>a.id===body.id):null;
     if(action==='edit-touch'&&(!prior||prior.condition!=='touch'||attachment!==undefined))return c.json({error:'Notification not found.'},404);
     const distinct=new Set(runtime.alerts.list(owner).filter(a=>a.id!==prior?.id&&a.source_id===sourceId&&a.status==='armed').map(a=>a.contract_id));distinct.add(contractId);
     if(distinct.size>12)return c.json({error:'Market subscription limit reached.'},409);
-    const definition={name,market:{provider:'projectx',sourceId,contractId},direction:'above' as const,condition:'touch' as const,timeframe,level};
+    const definition=kind==='touch'?{name,market:{provider:'projectx',sourceId,contractId},direction:'above' as const,condition:'touch' as const,timeframe,level}:{name,market:{provider:'projectx',sourceId,contractId},direction:kind==='close-above'?'above' as const:'below' as const,condition:'cross' as const,onClose:true,timeframe,level};
     if(attachment!==undefined){
      if(action!=='create-touch'||!attachment||!text(attachment.id,128)||attachment.id.startsWith('rr-level-')||!Number.isSafeInteger(attachment.revision)||attachment.revision<0)return c.json({error:'Invalid saved drawing attachment.'},400);
      const result=db.transaction(()=>{
