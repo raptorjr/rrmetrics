@@ -155,7 +155,8 @@ test('replay host disables native live status, range presets and calendar action
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
   const {workspaceChartFeatures}=require('./workspaceChartFeatures');
   const features=workspaceChartFeatures(false),live=workspaceChartFeatures(true),providerLive=workspaceChartFeatures(true,false,true);
-  for(const key of ['statusBar.market','statusBar.connection'])assert.equal(providerLive[key],true,key);
+  assert.equal(providerLive['statusBar.market'],true);
+  assert.equal(providerLive['statusBar.connection'],false);
   for(const key of ['statusBar.range','statusBar.rangeTimeframe','statusBar.goToDate','statusBar.market','statusBar.connection','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate','goToDate']){
     assert.equal(features[key],false,key);
   }
@@ -168,7 +169,7 @@ test('replay host disables native live status, range presets and calendar action
   assert.ok(source.includes('{!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo'));
 });
 
-test('shared status bar hides native live indicators only when no provider host status is present',()=>{
+test('shared status bar hides the native market indicator only without provider host status, and the native connection dot always',()=>{
   const fs=require('node:fs');
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
   const replayRule=source.match(/\$\{!liveMode\?\x60([\s\S]*?)\x60:''\}/)?.[1];
@@ -179,11 +180,12 @@ test('shared status bar hides native live indicators only when no provider host 
   const conditional=source.match(/\$\{!\(liveMode&&hostStatus\)\?\x60([\s\S]*?)\x60:''\}/);
   assert.ok(conditional,'shared bar override must not apply to provider Live');
   const commonRule=conditional[1];
-  for(const part of ['market','connection']){
-    const selector=':is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.'+part+'"]';
-    assert.ok(commonRule.includes(selector));
-    assert.ok(!source.replace(conditional[0],'').includes(selector),'no unconditional override for '+part);
-  }
+  const selector=part=>':is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.'+part+'"]';
+  assert.ok(commonRule.includes(selector('market')));
+  assert.ok(!source.replace(conditional[0],'').includes(selector('market')),'no unconditional override for market');
+  // The native connection dot is hidden everywhere: Live shows RR's own dot only when something is wrong.
+  assert.ok(!commonRule.includes(selector('connection')));
+  assert.ok(source.replace(conditional[0],'').includes(selector('connection')),'native connection dot hidden unconditionally');
   assert.ok(!replayRule.includes('statusBar.scale'));
   assert.ok(!commonRule.includes('statusBar.scale'));
 });

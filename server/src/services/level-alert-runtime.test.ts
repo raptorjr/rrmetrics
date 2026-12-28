@@ -84,6 +84,19 @@ test('authenticated scanner API defaults off, validates exact markets, and deliv
  const retained=readSharedLiveDrawings(db,owner,'one','A')!.drawings;
  assert.equal(retained.length,1);assert.equal(retained[0].anchors[0].price,110);
  assert.equal(runtime.alerts.list(owner).some(a=>a.id===oldLinked.id),false);
+ // Close above/below through the same create and row-edit actions.
+ const close={sourceId:'one',contractId:'A',name:'Close gold',level:115,timeframe:'5m'};
+ assert.equal((await post('create-touch',{...close,kind:'close-above',timeframe:'30s'})).status,400);
+ assert.equal((await post('create-touch',{...close,kind:'sideways'})).status,400);
+ assert.equal((await post('create-touch',{...touch,kind:'close-above'})).status,400,'drawing attachments start as touch');
+ assert.equal((await post('create-touch',{...close,kind:'close-below'})).status,200);
+ const closing=runtime.alerts.list(owner).find(a=>a.name==='Close gold')!;
+ assert.deepEqual([closing.condition,closing.direction,closing.on_close,closing.timeframe,closing.status],['cross','below',1,'5m','armed']);
+ assert.equal((await post('update-row',{id:closing.id,kind:'touch'})).status,200);
+ assert.equal(runtime.alerts.list(owner).find(a=>a.id===closing.id)?.condition,'touch');
+ assert.equal((await post('update-row',{id:closing.id,kind:'close-above'})).status,200);
+ assert.equal((await post('update-row',{id:closing.id,timeframe:'1w'})).status,400);
+ assert.equal((await post('update-row',{id:closing.id,timeframe:'1d'})).status,200);
  live=false;assert.equal((await post('arm',{id})).status,403);assert.equal((await post('disable',{sourceId:'one'})).status,200);
  }finally{runtime.close();db.close();}
 });

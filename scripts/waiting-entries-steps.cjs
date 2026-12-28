@@ -29,6 +29,14 @@ module.exports=async({page,T,orders,shot,assert})=>{
  assert.equal(await waiting(),1);
  // 6. The X cancels it with its plan.
  const x=await button('cancelOrder',{orderId:':order:'});await page.touchscreen.tap(x.x,x.y);await wait(()=>window.T.orders.length===0&&window.T.prefs.waitingEntries.length===0,'cancelled');assert.deepEqual(await orders(),[]);
+ // 6b. A buy limit dragged above the price waits there as a buy stop, with its plan.
+ await place('limit',3639,'BUY');await wait(()=>window.T.prefs.waitingEntries[0]?.orderId,'buy limit to drag');
+ await page.evaluate(()=>{for(const e of document.querySelectorAll('*'))e.scrollTop=0;});await page.waitForTimeout(500);
+ {const mid=await page.evaluate(()=>{const r=[...document.querySelectorAll('[data-live-workspace] canvas')].map(e=>e.getBoundingClientRect()).find(r=>r.width>250&&r.height>150);return r.x+r.width*.45;});
+  await drag({x:mid,y:await yOf(3639)},await yOf(3646));}
+ await wait(()=>window.T.orders.length===1&&window.T.orders[0].type===4&&window.T.orders[0].stopPrice>=3645.5&&window.T.prefs.waitingEntries.length===1&&window.T.prefs.waitingEntries[0].type==='stop'&&window.T.prefs.waitingEntries[0].orderId===window.T.orders[0].id,'buy stop where the limit was dropped');
+ await page.waitForTimeout(500);await shot('limit-became-stop');
+ {const x=await button('cancelOrder',{orderId:':order:'});await page.touchscreen.tap(x.x,x.y);await wait(()=>window.T.orders.length===0&&window.T.prefs.waitingEntries.length===0,'cancelled again');}
  // 7. In a position a limit against it is a TP line; one with it waits, and the
  //    X on the position takes that one along.
  await page.getByLabel('Order type').selectOption('market');await page.getByRole('button',{name:/^BUY 2/}).click();await wait(()=>window.T.position?.size===2&&window.T.orders.length===2&&window.T.orders[0].stopPrice===3635,'market entry');

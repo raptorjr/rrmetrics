@@ -2,6 +2,34 @@
 
 - After Close all, "Account was already flat" or "Account verified flat" stayed until the page was reloaded. It now goes after 6 seconds. A problem, or a flat account with an unresolved RR order, stays until the next Close all.
 
+## A waiting order dropped across the price changes type (2026-12-28)
+
+- Dragging a waiting limit or stop entry across the current price was refused ("A buy limit goes below the current price"). It now becomes the other type at the dropped price and keeps waiting with its planned SL and TP: a buy limit dragged above the price is a buy stop there, a sell stop dragged above the price a sell limit. It never enters at once; a market order is one tap away for that.
+- TopstepX cannot change an order's type, so RR cancels the order and then places the new one. If TopstepX refuses the new one, RR says that nothing is waiting now.
+
+## Live chart status dot shows only problems (2026-12-28)
+
+- The chart's always-green "Live" dot and word are gone. In their place RR shows its own dot on the status bar, and only while something is wrong for at least 5 seconds, so a normal reconnect, a chart opening or the phone coming back doesn't flash it.
+- Amber: the chart's market data is late, stale, reconnecting or disconnected while the market is open. Red: the TopstepX account stream is offline, reconnecting or refreshing, so RR can't confirm orders and positions straight away. Red wins when both are wrong.
+- Desktop shows the dot with a short word ("Data delayed", "Trading offline"); the phone shows the dot alone, and a tap opens the details. Hovering gives the details on both. The market's own closed state is not a problem.
+- Logic in `client/utils/liveHealth.js`, the status bar item in `client/utils/liveHealthItem.js`.
+
+## Inactivity alerts for funded accounts (2026-12-28)
+
+- Prop firms close funded accounts that go too long without a trade (Topstep: an XFA traded less than once every 30 days "may be closed"). RR now warns before that happens. Every account marked XFA is watched automatically; any other account, for instance a funded account at another firm, can be added in Alerts → + Add alert → Activity.
+- The clock is the newest trade RR has in the journal for the account, in calendar days. The rule is the user's own per account: "trade at least every N days" (default 30) and "warn M days before" (default 7). Nothing is Topstep-specific, so other firms' rules are just other numbers.
+- A phone notification comes once when the warning time starts and once more on the last day, between 09:00 and 21:00 in the user's display time zone (sooner if the deadline is under 12 hours away). A new trade starts the clock again. Alerts shows an Activity section; days left appear from three days before the first warning, and a warning line is shown while one is due.
+- TopstepX lists only active accounts. RR remembers that list from the reads it already makes (journal sync and connection status), so a lost or closed XFA goes quiet. No extra provider requests. For providers without such a list the warnings stop once the limit has passed.
+- If the journal is not synced, a warning can come although a trade was made; it cannot come late for that reason.
+- Database: one new table, `rr_account_inactivity` (per user and RR account key: on/off, limit, warning days, provider-active flag, last warning sent). Additive and safe to run twice; nothing existing changes. Design: [ACCOUNT-INACTIVITY-ALERTS.md](ACCOUNT-INACTIVITY-ALERTS.md).
+
+## Close above and close below alerts (2026-12-28)
+
+- A price alert can now fire on a candle close: **Close above** fires when a candle opens at or below the level and closes above it; **Close below** is the mirror image. A candle that gaps open across the level does not count. The candle is the alert's own timeframe (1 minute to 1 day), with the same boundaries as the chart; the daily candle closes at the 16:00 Chicago close.
+- Choose it with "When" when adding a price alert, or switch an existing Touch alert in its row. The timeframe picker of a close alert only offers timeframes with a fixed candle. Changing the timeframe or the type starts the alert afresh and keeps it armed.
+- The server decides from the live trades when it saw the whole candle. Otherwise, for example when the alert was created mid-candle or the stream had a gap, it reads that one candle from TopstepX a few seconds after the close. The phone message reads "Closed above 3650 on 5m · Close 3651.2".
+- Database: one new column on alerts (`on_close`, default 0) and one on alert events (`close_timeframe`). Additive and safe to run twice; existing alerts are unchanged.
+
 ## A simpler order panel: SL/TP in order entry (2026-12-28)
 
 - The "Dynamic OCO · Position Brackets" section is gone. RR always trades this way, so the trader does not need to know about it. Order entry has a folding SL/TP row instead: ticks, with the dollar value for the selected quantity, remembered per market. Its ? explains the chart gestures and the TopstepX setting.

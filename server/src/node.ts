@@ -17,6 +17,7 @@ import {projectXGeneralBudget} from './services/ProjectXRequestBudget';
 import { createScheduledProjectXSyncRequest } from './services/scheduled-projectx-request';
 import {levelAlertRuntime} from './services/level-alert-runtime';
 import {positionMonitor} from './services/position-monitor';
+import {InactivityAlerts} from './services/account-inactivity';
 import {readImportWake,decideImportWake,confirmImportWake,deferImportWake} from './services/ProjectXImportWake';
 import {backgroundProjectXImports} from './services/ProjectXBackgroundImport';
 import {establishStreamBaseline,hasUnverifiedStreamLegs} from './services/ProjectXStreamImport';
@@ -50,6 +51,7 @@ const main = async () => {
   const pollCalendar=async()=>{if(calendarPolling)return;calendarPolling=true;try{await pollEconomicCalendar(getDb());}catch{console.error('[Economic calendar] Refresh check failed.');}finally{calendarPolling=false;}};
   void pollCalendar();setInterval(()=>void pollCalendar(),60000).unref();
   levelAlertRuntime(getDb(),env.ENCRYPTION_KEY).start();
+  new InactivityAlerts(getDb(),env.ENCRYPTION_KEY).start();
   const monitor=positionMonitor(getDb(),env.ENCRYPTION_KEY);monitor.connect(positionMonitorSource(getDb(),env.ENCRYPTION_KEY));monitor.start();
   const importStreams=backgroundProjectXImports(getDb(),env.ENCRYPTION_KEY);
   const pollImportStreams=()=>void importStreams.poll().catch(()=>console.error('[ProjectX import] Background stream check failed.'));

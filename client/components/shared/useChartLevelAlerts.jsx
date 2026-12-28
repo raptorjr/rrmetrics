@@ -5,6 +5,7 @@ const {AppModal}=require('./AppModal');
 const ChartNotificationList=require('./ChartNotificationList');
 const AlertSettings=require('../settings/AlertSettings');
 const usePositionMonitor=require('./usePositionMonitor');
+const useAccountInactivity=require('./useAccountInactivity');
 const {widgetTimeframeFavorites}=require('../../utils/mobileChartControls');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
 const {chartStatusReadCurrent}=require('../../utils/chartReadRecovery');
@@ -21,8 +22,8 @@ async function send(action,body,signal){
 const btn='rounded-md border border-border bg-bg-input px-3 py-2 text-sm disabled:opacity-40';
 // Mounted only while the popup is open, so nothing extra is read otherwise.
 function AlertsDialog(props){
- const account=usePositionMonitor();
- return <ChartNotificationList {...props} account={account} settings={<AlertSettings monitor={account}/>}/>;
+ const account=usePositionMonitor(),activity=useAccountInactivity();
+ return <ChartNotificationList {...props} account={account} activity={activity} settings={<AlertSettings monitor={account}/>}/>;
 }
 function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,canRead,revision,active,onConverted,sharedReady,sharedDefinition,showControls=false}){
  const [data,setData]=useState(null),[actionError,setError]=useState(''),[readError,setReadError]=useState(''),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[selectionRevision,redraw]=useState(0);
