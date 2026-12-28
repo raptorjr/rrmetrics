@@ -71,7 +71,8 @@ test('replay Trading settings uses a native toolbar button exempt from responsiv
   const { addReplayTradingSettingsButton } = require('./replayTradingToolbar');
   const classes = new Set(['tcw-btn', 'tcw-host-btn', 'tcw-toolbar-overflow']);
   const attrs = new Map([['data-tcw-folded', '']]);
-  const element = { classList: { remove: value => classes.delete(value) },
+  const toolbar = { children: [], appendChild(child) { this.children.push(child); } };
+  const element = { classList: { remove: value => classes.delete(value) }, closest: selector => selector === '.tcw-toolbar' ? toolbar : null,
     removeAttribute: key => attrs.delete(key), setAttribute: (key, value) => attrs.set(key, value) };
   const doc = { createElementNS: (ns, name) => ({ name, attributes: {}, children: [], setAttribute(key, value) { this.attributes[key] = value; }, append(...children) { this.children.push(...children); } }) };
   let spec, opened = 0;
@@ -80,7 +81,8 @@ test('replay Trading settings uses a native toolbar button exempt from responsiv
   assert.equal(addReplayTradingSettingsButton(widget, () => opened++, doc), handle);
   assert.equal(spec.id, 'rr-trading-settings');
   assert.equal(spec.side, 'right');
-  assert.equal(spec.text, 'Settings');
+  assert.equal(spec.text, undefined, 'the gear needs no word');
+  assert.deepEqual(toolbar.children, [element], 'the gear moves to the far right of the toolbar');
   assert.equal(spec.icon.name, 'svg');
   assert.deepEqual(spec.icon.children.map(child => child.name), ['path', 'circle']);
   assert.equal(spec.label, 'Settings');
