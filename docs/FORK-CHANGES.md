@@ -1,3 +1,10 @@
+## Live chart status dot shows only problems (2026-12-28)
+
+- The chart's always-green "Live" dot and word are gone. In their place RR shows its own dot on the status bar, and only while something is wrong for at least 5 seconds, so a normal reconnect, a chart opening or the phone coming back doesn't flash it.
+- Amber: the chart's market data is late, stale, reconnecting or disconnected while the market is open. Red: the TopstepX account stream is offline, reconnecting or refreshing, so RR can't confirm orders and positions straight away. Red wins when both are wrong.
+- Desktop shows the dot with a short word ("Data delayed", "Trading offline"); the phone shows the dot alone, and a tap opens the details. Hovering gives the details on both. The market's own closed state is not a problem.
+- Logic in `client/utils/liveHealth.js`, the status bar item in `client/utils/liveHealthItem.js`.
+
 ## Close above and close below alerts (2026-12-28)
 
 - A price alert can now fire on a candle close: **Close above** fires when a candle opens at or below the level and closes above it; **Close below** is the mirror image. A candle that gaps open across the level does not count. The candle is the alert's own timeframe (1 minute to 1 day), with the same boundaries as the chart; the daily candle closes at the 16:00 Chicago close.
