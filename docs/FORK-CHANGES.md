@@ -1,3 +1,10 @@
+## Trail button: the SL follows the market (2026-12-28)
+
+- A **Trail** button next to BE (Live on TopstepX and Virtual Trading) and a "Trail the stop-loss" chart menu item. While on, every SL line moves with the market's best price, keeping its distance and the gaps between split lines; it never moves back. Turn it off with the same button; it turns off by itself when the position closes.
+- It works while RR is open on that device. Otherwise the stops stay where they were. TopstepX's own trailing stop is not used, because it is left working after the position closes (Practice test 15).
+- The Trailing stop… and Bracket order… buttons, and the chart menu's trailing and bracket entries, are gone.
+- Design: [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md), "Trail".
+
 ## Practice test 15: trailing stop with a Position Bracket (2026-12-28)
 
 - New discovery test under Developer tools → Independent order tests, selected by default. With 1 contract and the automatic Position Bracket it asks TopstepX to turn the native stop into a trailing stop; if that does not happen it places a separate trailing stop, checks that it follows the market, and whether TopstepX cancels it with the position. Answers decide how trailing stops work without Auto OCO. Details: [ORDER-LIFECYCLE-ACCEPTANCE.md](ORDER-LIFECYCLE-ACCEPTANCE.md), test 15.
