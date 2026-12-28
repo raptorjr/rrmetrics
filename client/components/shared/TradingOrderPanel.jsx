@@ -30,7 +30,7 @@ function TradingOrderPanel({notice=null,toast=null,orderType,orderPrice,spec,pen
  return (<div className="relative bg-bg-surface border border-border rounded-lg p-3 space-y-3">
             <div className="flex items-baseline justify-between gap-2"><h3 className="text-text-primary font-semibold text-sm">Order entry{marketLabel&&<span className="ml-2 text-accent">{marketLabel}</span>}</h3>{headerAction}</div>
             {headerNote}
-            {previewOnly?<p className="text-[10px] text-text-secondary">Practice preview · no orders transmitted.</p>:readOnly&&<p className="text-[10px] text-text-secondary">Read-only · place and manage orders in TopstepX.</p>}
+            {previewOnly?<p className="text-[10px] text-text-secondary">Practice preview · no orders transmitted.</p>:readOnly&&!notice&&<p className="text-[10px] text-text-secondary">Read-only · place and manage orders in TopstepX.</p>}
             <fieldset disabled={readOnly} className="min-w-0 space-y-3 disabled:opacity-60">
             <div className={orderType === 'market' ? 'grid grid-cols-1' : 'grid grid-cols-2 gap-2'}>
               <div><label className="block text-text-secondary text-[11px] font-semibold uppercase tracking-wider mb-1">Order type</label><select aria-label="Order type" value={orderType} disabled={!!pendingOrder} onChange={event => changeOrderType(event.target.value)} className="w-full bg-bg-input border border-border rounded-lg px-2 py-2 text-sm text-text-primary"><option value="market">Market</option><option value="limit">Limit</option><option value="stop_market">Stop Market</option></select></div>

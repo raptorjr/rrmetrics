@@ -1,3 +1,8 @@
+## Trading connection: the reason is shown, nothing jumps (2026-12-28)
+
+- The "Practice device execution · Retry connection" row above the order ticket is gone. While connecting, and after a failed connection, the message covers the Buy/Sell buttons, with Retry beside it. The read-only line is hidden while such a message shows.
+- A failed connection now says why (for example "TopstepX says this account cannot trade right now", "TopstepX sign-in failed", "The unlock was cancelled") instead of a general text, and the reason goes into the trading trace. The account check itself is unchanged.
+
 ## Order ticket messages no longer move the controls (2026-12-28)
 
 - No more text after a successful action ("Position closed…", Close all's "everything is closed"); the chart and Open positions already show the result. The help line about editing working orders is gone, and Close all's two-tap warning is only the button's own "Tap again to close all".

@@ -310,3 +310,12 @@ test('ticket: messages float or cover the Buy/Sell row instead of pushing contro
  assert.match(panel,/toastItem\.tone==='warning'&&toastItem\.onDismiss/);
  assert.doesNotMatch(panel,/\{error && <p role="alert"/);
 });
+
+test('ticket: a failed connection says why on top of Buy/Sell, with Retry; no connection row above the ticket',()=>{
+ const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
+ assert.match(p,/const reason=connectFailureReason\(e\);tradingTrace\.record\('connect-failed',\{reason\}\);setConnectError\(reason\);/);
+ assert.match(p,/:!connected&&connectError\?\{text:'Could not connect · '\+connectError,action:<button/);
+ assert.doesNotMatch(p,/Practice device execution|>Retry connection</);
+ const panel=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/shared/TradingOrderPanel.jsx'),'utf8');
+ assert.match(panel,/readOnly&&!notice&&<p/);
+});
