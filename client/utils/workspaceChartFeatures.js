@@ -22,7 +22,8 @@ function workspaceChartFeatures(liveMode=false,hideDates=false,hostStatus=false)
 // It still widens for longer prices, tags and the crosshair's price.
 const PHONE_PRICE_AXIS_MIN=48;
 function hostTradingOptions(overlayContainer,timeFormatter,intervals,mobile=false){
- return {overlayContainer,trading:false,chartOptions:{timeFormatter,...(mobile?{minPriceAxisWidth:PHONE_PRICE_AXIS_MIN}:{}),features:{trading:true,tradingContextMenu:false,volume:false,pinnedTooltip:!mobile,touchDrawingHold:mobile,defaultTimeframeFavorites:intervals.defaults,timeframes:intervals.menu}}};
+ // Auto sits in the chart's own corner on the phone, in full screen too.
+ return {overlayContainer,trading:false,...(mobile?{autoScaleCorner:true}:{}),chartOptions:{timeFormatter,...(mobile?{minPriceAxisWidth:PHONE_PRICE_AXIS_MIN}:{}),features:{trading:true,tradingContextMenu:false,volume:false,pinnedTooltip:!mobile,touchDrawingHold:mobile,defaultTimeframeFavorites:intervals.defaults,timeframes:intervals.menu}}};
 }
 function workspaceAllowsExecution(liveMode,paperMode){return !liveMode||!!paperMode;}
 // The phone's chart row already names the market and timeframe, so the candle's

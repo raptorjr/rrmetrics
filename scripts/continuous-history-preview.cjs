@@ -774,8 +774,13 @@ async function verifyPreview() {
     await page.waitForFunction(({id,before})=>{const el=document.querySelector(`[data-instance="${id}"] .tcw-ind-legend-values`);return el?.textContent.trim()&&el.textContent!==before;},{id:atrId,before:beforeAtr});
     assert.equal(await atrValues.textContent(),await page.evaluate(id=>{const chart=window.mobilePersistenceWidget().getChart();return chart.formatPrice(chart.getIndicatorOutput(id,{drawn:true}).series.at(-1).value);},atrId));
     await page.evaluate(id=>window.mobilePersistenceWidget().getChart().removeIndicator(id),atrId);
-    const autoScale=mobileWorkspace.locator('.tcw-statusbar button[data-scale="auto"]');
+    const autoScale=mobileWorkspace.locator('.tcw-auto-corner');
     await autoScale.waitFor({state:'visible'});
+    assert.equal(await mobileWorkspace.locator('.tcw-statusbar button[data-scale="auto"]').isVisible(),false);
+    {
+      const corner=await autoScale.evaluate(el=>{const b=el.getBoundingClientRect(),c=el.parentElement.getBoundingClientRect();return {right:c.right-b.right,bottom:c.bottom-b.bottom,width:b.width,axis:window.mobilePersistenceWidget().getChart().viewport.getState().priceAxisWidth};});
+      assert.deepEqual([Math.round(corner.right),Math.round(corner.bottom),Math.round(corner.width)],[0,0,corner.axis],'Auto fills the corner under the price column');
+    }
     const beforeAuto=await page.evaluate(()=>window.mobilePersistenceWidget().getChart().isAutoScale());
     await autoScale.click();
     await page.waitForFunction(before=>window.mobilePersistenceWidget().getChart().isAutoScale()!==before,beforeAuto);

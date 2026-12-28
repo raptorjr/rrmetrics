@@ -40,7 +40,8 @@ const {practiceTimeLabel,practiceBarTransform,replayChartTimeFormatter}=require(
 const { createReplayPageLoader } = require('../../utils/replayPageLoader');
 const { replayChartIntervals, timeframeSeconds } = require('../../utils/historicalReplay');
 const {getAppliedTheme}=require('../../../shared/appThemes');
-const {applyChartMarketPrecision,marketDecimals}=require('../../utils/marketPriceFormat');
+const {applyChartMarketPrecision,marketDecimals,marketTick}=require('../../utils/marketPriceFormat');
+const {createSettingsAutoSave}=require('../../utils/settingsAutoSave');
 const { toReplayChartPosition, snapReplayPrice, replayPositionColors } = require('../../utils/backtestingReplay');
 const {chartBracketOrders,moveBracketOrder}=require('../../utils/replayDynamicBrackets');
 const { loadReplayChartPreferences, saveReplayChartPreferences, defaultMemory, formatTradingAmounts, formatPendingDistance } = require('../../utils/replayTradingDisplay');
@@ -107,14 +108,30 @@ const ReplayTradeCanvasGrid = ({
   const [settingsStatus, setSettingsStatus] = useState('loading');
   const [settingsError, setSettingsError] = useState('');
   const loadGeneration = useRef(0);
+  // The phone's pages save each change by themselves; the desktop dialog has its own Save.
+  // A number that is not valid yet is left out: the last valid one stays.
+  const phoneSettingsRef=useRef(null);
+  phoneSettingsRef.current={units:labelUnits,tagSide,practiceConfirmations,phoneCandleChange,
+    executionHistory:validExecutionCount(executionHistory.count)?executionHistory:{...executionHistory,count:savedExecutionHistoryRef.current.count}};
+  const savedPhoneSettings=()=>({units:savedUnitsRef.current,tagSide:savedTagSideRef.current,practiceConfirmations:savedConfirmationsRef.current,phoneCandleChange:savedCandleChangeRef.current,executionHistory:savedExecutionHistoryRef.current});
+  const cancelSettingsRef=useRef(null),autoSaveRef=useRef(null);
+  autoSaveRef.current??=createSettingsAutoSave({
+    read:()=>phoneSettingsRef.current,
+    save:async v=>{await saveReplayChartPreferences(v.units,savedMemoryRef.current,authFetch,v.tagSide,savedNavigationRef.current,v.executionHistory,confirmationCallback.current?v.practiceConfirmations:undefined,savedCrosshairSync.current,v.phoneCandleChange);return v;},
+    onSaved:v=>{savedUnitsRef.current=v.units;savedTagSideRef.current=v.tagSide;savedExecutionHistoryRef.current=v.executionHistory;savedConfirmationsRef.current=v.practiceConfirmations;savedCandleChangeRef.current=v.phoneCandleChange;confirmationCallback.current?.(v.practiceConfirmations);if(mountedRef.current)setSettingsError('');},
+    onFailed:()=>{autoSaveRef.current.settled(savedPhoneSettings());if(mountedRef.current){cancelSettingsRef.current();setSettingsError('Could not save. The last change was put back.');}},
+  });
+  const autoSave=autoSaveRef.current;
   const mountedRef = useRef(false);
   const refreshSettings = async () => {
     const generation = ++loadGeneration.current;
+    await autoSave.idle();
+    if (!mountedRef.current || generation !== loadGeneration.current) return;
     setSettingsStatus('loading'); setSettingsError('');confirmationCallback.current?.(null);
     try {
       const {units,memory,tagSide:side,showNavigation:navigation,executionHistory:history,practiceConfirmations:confirmations,crosshairSync:crosshair,phoneCandleChange:candleChange}=await loadReplayChartPreferences(authFetch);
       if (!mountedRef.current || generation !== loadGeneration.current) return;
-      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);savedCandleChangeRef.current=candleChange;setPhoneCandleChange(candleChange);savedCrosshairSync.current=crosshair;setCrosshairSync(crosshair);setAppliedCrosshairSync(crosshair);confirmationCallback.current?.(confirmations);setSettingsStatus('ready');
+      savedUnitsRef.current=units;setLabelUnits(units);savedMemoryRef.current=memory;setMemoryDraft(memory);setAppliedMemory(memory);savedTagSideRef.current=side;setTagSide(side);savedNavigationRef.current=navigation;setShowNavigation(navigation);savedExecutionHistoryRef.current=history;setExecutionHistory(history);savedConfirmationsRef.current=confirmations;setPracticeConfirmations(confirmations);savedCandleChangeRef.current=candleChange;setPhoneCandleChange(candleChange);savedCrosshairSync.current=crosshair;setCrosshairSync(crosshair);setAppliedCrosshairSync(crosshair);confirmationCallback.current?.(confirmations);autoSave.settled(savedPhoneSettings());setSettingsStatus('ready');
     } catch {
       if (!mountedRef.current || generation !== loadGeneration.current) return;
       setSettingsStatus('load-error'); setSettingsError('Could not load saved settings. Retry to edit.');
@@ -136,6 +153,8 @@ const ReplayTradeCanvasGrid = ({
     setLabelUnits(savedUnitsRef.current);setMemoryDraft(savedMemoryRef.current);setTagSide(savedTagSideRef.current);setShowNavigation(savedNavigationRef.current);setExecutionHistory(savedExecutionHistoryRef.current);
     setPracticeConfirmations(savedConfirmationsRef.current);setCrosshairSync(savedCrosshairSync.current);setPhoneCandleChange(savedCandleChangeRef.current);setSettingsError('');
   };
+  cancelSettingsRef.current=cancelSettings;
+  useEffect(()=>{if(mobile&&settingsStatus==='ready')void autoSave.changed();},[mobile,settingsStatus,labelUnits,tagSide,executionHistory,practiceConfirmations,phoneCandleChange]);
   const saveSettings = async () => {
     if (settingsStatus !== 'ready'||!validExecutionCount(executionHistory.count)) return false;
     setSettingsStatus('saving'); setSettingsError('');
@@ -171,6 +190,7 @@ const ReplayTradeCanvasGrid = ({
   const [localOptionsOpen,setLocalOptionsOpen]=useState(false),[,refreshOptions]=useState(0);
   const optionsOpen=mobile&&(chartOptions?chartOptions.open:localOptionsOpen);
   const closeOptions=()=>{setLocalOptionsOpen(false);chartOptions?.onClose();};
+  const reopenOptions=()=>{if(chartOptions)chartOptions.onOpen();else setLocalOptionsOpen(true);};
   useEffect(()=>{if(optionsOpen)void refreshSettings();},[optionsOpen]);
   const mobileHostNotifications=mobile&&liveMode&&!!chartAlertSourceId&&!!chartOptions;
   useEffect(()=>{gridRef.current?.setCrosshairSyncMode?.(appliedCrosshairSync);},[appliedCrosshairSync]);
@@ -827,6 +847,7 @@ const ReplayTradeCanvasGrid = ({
       const market=marketFor(widget.getSymbol()),series=seriesFor(widget.getSymbol());
       const chartPrecision=marketDecimals(market?.instrument??widget.getSymbol(),series?.contract??market?.contract??(widget.getSymbol()===executionSymbol?spec:null));
       applyChartMarketPrecision(chart,chartPrecision);
+      chart.setCrosshairPriceStep(marketTick(market?.instrument??widget.getSymbol(),series?.contract??market?.contract??(widget.getSymbol()===executionSymbol?spec:null)));
       // Keep initialized chart trading handlers intact across Live/Paper
       // transitions. Clearing host state is independent of feature setup.
       if(liveMode&&!paperMode){
@@ -939,6 +960,9 @@ const ReplayTradeCanvasGrid = ({
   // Everything here goes through the same controls as the desktop toolbar, so
   // the choice is saved and undone the same way.
   const nativeToolbar=selector=>hostRef.current?.querySelector('.tcw-grid-active-toolbar '+selector);
+  // The order label preview needs a price; Live's markets carry none of their own.
+  const previewWidget=gridRef.current?.getWidgets()[activeChart],previewPrice=previewWidget?.getChart().getData().at(-1)?.close;
+  const previewSpec=Number.isFinite(spec?.basePrice)?spec:{...spec,basePrice:previewPrice};
   const chartMenu=optionsOpen&&mobileWidget?(()=>{
     const chart=mobileWidget.getChart(),undo=chart.getUndoRedoState(),again=()=>refreshOptions(v=>v+1);
     // Each chart keeps its closed type menu in the workspace's overlay layer.
@@ -947,10 +971,10 @@ const ReplayTradeCanvasGrid = ({
     return {chartTypes,chartType:()=>chartTypes().find(t=>t.active)??null,
       canUndo:undo.canUndo,canRedo:undo.canRedo,undo:()=>{nativeToolbar('[data-role="undo"]')?.click();again();},redo:()=>{nativeToolbar('[data-role="redo"]')?.click();again();},
       theme:chartTheme,chooseTheme,
-      openNativeSettings:()=>{const trigger=nativeToolbar('button[data-tcw-part~="toolbar.settings"]');if(!trigger||trigger.disabled)return false;trigger.click();return true;},
-      settings:{status:settingsStatus,error:settingsError,retry:refreshSettings,save:saveSettings,cancel:cancelSettings,
-        dirty:()=>JSON.stringify([labelUnits,tagSide,executionHistory,practiceConfirmations,phoneCandleChange])!==JSON.stringify([savedUnitsRef.current,savedTagSideRef.current,savedExecutionHistoryRef.current,savedConfirmationsRef.current,savedCandleChangeRef.current]),
-        units:labelUnits,setUnits:setLabelUnits,tagSide,setTagSide,spec,executionHistory,setExecutionHistory,candleChange:phoneCandleChange,setCandleChange:setPhoneCandleChange,
+      openNativeSettings:()=>{if(!mobileWidget.isFeatureOn('settings'))return false;mobileWidget.openSettings({live:true,onBack:reopenOptions});return true;},
+      settings:{status:settingsStatus,error:settingsError,retry:refreshSettings,
+        keepValid:()=>{if(!validExecutionCount(executionHistory.count))setExecutionHistory(h=>({...h,count:savedExecutionHistoryRef.current.count}));},
+        units:labelUnits,setUnits:setLabelUnits,tagSide,setTagSide,spec:previewSpec,executionHistory,setExecutionHistory,candleChange:phoneCandleChange,setCandleChange:setPhoneCandleChange,
         confirmations:onPracticeConfirmations?practiceConfirmations:null,setConfirmations:setPracticeConfirmations,
         followStatistics:liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null}};
   })():null;
@@ -1052,7 +1076,7 @@ const ReplayTradeCanvasGrid = ({
       {sharedIndicatorError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{sharedIndicatorError}<button className="ml-2 underline" onClick={()=>void sharedIndicatorsRef.current?.retry()}>Retry</button></div>}
       {!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
       {chartMenu&&<ChartOptionsMenu chart={chartMenu} onClose={closeOptions} developerTools={!!chartOptions?.developerTools} technical={chartOptions?.technical} showReport={!!chartOptions}/>}
-      {!mobile&&<ReplayTradingSettings crosshairSync={crosshairSync} onCrosshairSyncChange={setCrosshairSync} crosshairPriceAvailable={typeof gridRef.current?.setCrosshairSyncMode==='function'} practiceConfirmations={onPracticeConfirmations?practiceConfirmations:null} onPracticeConfirmationsChange={setPracticeConfirmations} followStatistics={liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null} dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={spec}
+      {!mobile&&<ReplayTradingSettings crosshairSync={crosshairSync} onCrosshairSyncChange={setCrosshairSync} crosshairPriceAvailable={typeof gridRef.current?.setCrosshairSyncMode==='function'} practiceConfirmations={onPracticeConfirmations?practiceConfirmations:null} onPracticeConfirmationsChange={setPracticeConfirmations} followStatistics={liveMode&&!paperMode&&!demoProviderMode&&providerExecutionScope!==null} dialogRef={settingsRef} units={labelUnits} onChange={setLabelUnits} tagSide={tagSide} onTagSideChange={setTagSide} showNavigation={showNavigation} onNavigationChange={setShowNavigation} spec={previewSpec}
         executionHistory={executionHistory} onExecutionHistoryChange={setExecutionHistory} chartTheme={chartTheme} onChartThemeChange={chooseTheme} memory={memoryDraft} onMemoryChange={setMemoryDraft} pagedMode={pagedMode} status={settingsStatus} error={settingsError} onRetry={refreshSettings} onSave={saveSettings} onDiscard={cancelSettings} />}
     </>
   );

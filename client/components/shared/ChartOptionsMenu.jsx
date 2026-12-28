@@ -5,7 +5,6 @@ const {TradingDiagnosticsControls}=require('../pages/TradingDiagnosticsPage');
 const {THEMES,OrderLabelFields,TradeHistoryFields,ConfirmationFields,CandleChangeFields}=require('../settings/ChartSettingGroups');
 const {AlertSettingsPage}=require('../settings/AlertSettings');
 const {LABEL_UNITS}=require('../../utils/replayTradingDisplay');
-const {validExecutionCount}=require('../../utils/replayExecutionHistory');
 // The phone's gear. `chart` is null while no chart is on screen; the report
 // row works anyway, since that may be the very fault worth reporting.
 const TITLES={menu:'Chart options',type:'Chart type',trades:'Trades on chart',labels:'Order labels',candle:'Candle change',confirmations:'Order confirmations',alerts:'Alert settings',report:'Report a problem',technical:'Technical details'};
@@ -17,23 +16,17 @@ function Row({label,value,onClick,disabled}){
  return <button type="button" className="rr-chart-option" disabled={disabled} onClick={onClick}><span>{label}</span><span className="rr-chart-option-value">{value}</span><Arrow/></button>;
 }
 function ChartOptionsMenu({chart,onClose,developerTools=false,technical=null,showReport=true,desktop=false,alerts=false}){
- const home=desktop&&!developerTools?'report':'menu',[page,setPage]=useState(home),[error,setError]=useState(''),[saving,setSaving]=useState(false);
+ const home=desktop&&!developerTools?'report':'menu',[page,setPage]=useState(home),[error,setError]=useState('');
  const settings=chart?.settings,ready=settings?.status==='ready';
  const editing=['trades','labels','confirmations','candle'].includes(page);
- // Leaving a page saves it, so there is no Save or Done button.
- const leave=async next=>{
-  if(saving)return;
-  if(editing&&ready&&settings.dirty()){
-   if(!validExecutionCount(settings.executionHistory.count))return;
-   setSaving(true);const saved=await settings.save();setSaving(false);if(!saved)return;
-  }
-  setError('');next();
- };
- const back=()=>void leave(()=>setPage('menu')),close=()=>void leave(onClose);
+ // Each change is saved as it is made. A number left half typed goes back to the last valid one.
+ const leave=next=>{if(editing&&ready)settings.keepValid();setError('');next();};
+ const back=()=>leave(()=>setPage('menu')),close=()=>leave(onClose);
  // TradeCanvas's own dialog needs ours out of the way first.
  const native=()=>{if(chart.openNativeSettings())onClose();else setError('Chart settings are unavailable right now.');};
  const type=chart?.chartType();
- return <AppModal title={desktop&&page==='menu'?'Live settings':TITLES[page]} onCancel={close} onBack={page===home?undefined:back} closeButton busy={saving} dismissOnBackdrop>
+ const settingsError=settings?.error?<p role="alert" className="text-sm text-warning">{settings.error}{settings.status==='load-error'&&<button type="button" className="ml-2 underline" onClick={settings.retry}>Retry</button>}</p>:null;
+ return <AppModal title={desktop&&page==='menu'?'Live settings':TITLES[page]} onCancel={close} onBack={page===home?undefined:back} closeButton dismissOnBackdrop>
   {page==='menu'&&<div className="space-y-3" data-chart-options>
    {chart?<>
     <div className="rr-chart-options">
@@ -54,6 +47,7 @@ function ChartOptionsMenu({chart,onClose,developerTools=false,technical=null,sho
    </>:!desktop&&<p className="text-sm text-text-secondary">The chart settings appear here when a chart is open.</p>}
    {!chart&&alerts&&<div className="rr-chart-options"><Row label="Alert settings" onClick={()=>setPage('alerts')}/></div>}
    {error&&<p role="alert" className="text-sm text-warning">{error}</p>}
+   {settingsError}
    {(showReport||developerTools)&&<div className={'rr-chart-options'+(desktop?'':' border-t border-border pt-3')}>
     {showReport&&<Row label="Report a problem" onClick={()=>setPage('report')}/>}
     {developerTools&&technical&&<Row label="Technical details" onClick={()=>setPage('technical')}/>}
@@ -67,8 +61,7 @@ function ChartOptionsMenu({chart,onClose,developerTools=false,technical=null,sho
    {page==='confirmations'&&settings.confirmations&&<ConfirmationFields untitled value={settings.confirmations} onChange={settings.setConfirmations} ready={ready} note="Ticked actions ask first. Without the tick, the order is sent at once."/>}
    {page==='candle'&&<CandleChangeFields value={settings.candleChange} onChange={settings.setCandleChange} ready={ready}/>}
    {settings.status==='loading'&&<p role="status" className="text-xs text-text-secondary">Loading saved settings…</p>}
-   {settings.error&&<p role="alert" className="text-sm text-warning">{settings.error}{settings.status==='load-error'?<button type="button" className="ml-2 underline" onClick={settings.retry}>Retry</button>:<button type="button" className="ml-2 underline" onClick={()=>{settings.cancel();setPage('menu');}}>Leave without saving</button>}</p>}
-   {saving&&<p role="status" className="text-xs text-text-secondary">Saving…</p>}
+   {settingsError}
   </div>}
   {page==='alerts'&&<AlertSettingsPage/>}
   {page==='report'&&<TradingDiagnosticsControls/>}

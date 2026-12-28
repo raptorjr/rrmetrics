@@ -1,3 +1,22 @@
+## Phone chart: Auto in the corner, settings that save themselves (2026-12-28)
+
+Phone:
+
+- **Auto** is in the chart's bottom-right corner, under the price column, also in full screen and in Virtual. It is lit while the price scale follows the candles. It is gone from the status row.
+- The price column is 8 points narrower. It makes room for the candle countdown when that is wider than the prices, as on the daily chart.
+- **More chart settings** opens with a back arrow to Chart options and no OK or Cancel. Each change is kept as it is made; Undo takes back everything changed in one visit.
+- Trades on chart, Order labels, Order confirmations and Candle change are saved with each change instead of when the page is left. If saving fails, the change is put back and the page says so. An invalid number of trades goes back to the last valid one.
+
+Phone and desktop:
+
+- The price at the finger or crosshair is always one the market trades at (0.25 for Micro Nasdaq, 0.1 for Micro Gold). The line itself follows the pointer exactly.
+- A price alert between two tradable prices triggers at the nearest one. The line and its stored level do not move. The step is the one TopstepX gave for the contract; without it the level is used as drawn.
+- The faint market name behind the candles follows a market switch.
+- "Follow statistics" is now "Same period as Statistics".
+- The order label preview shows amounts in Live too, from the chart's last price.
+
+No schema change. Uses TradeCanvas `d6af0de` (raptorjr/tradecanvas#47).
+
 ## Daily chart in the first hour of a trading day (2026-12-28)
 
 - TopstepX dates the current daily candle at midnight UTC of its trading date, but the session opens the evening before. Until midnight UTC (one hour in winter, two in summer) that candle was ahead of the clock and rejected, so the daily chart in Live stood still on the previous day, with "History unavailable" and no countdown. The one candle dated at the coming midnight UTC is now accepted for current daily snapshots; every other future candle is still rejected, and completed history is unchanged.

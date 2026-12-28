@@ -15,6 +15,9 @@ const sameMarket=(m:AlertMarket,n:AlertMarket)=>m.provider===n.provider&&m.sourc
 const validDrawing=(d:DrawingLink)=>!!d&&/^rr-level-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(d.id)&&['horizontalLine','horizontalRay'].includes(d.type)&&Number.isFinite(d.time)&&d.time>=0;
 export const validAlertTimeframe=(v:unknown):v is string=>typeof v==='string'&&/^(?:[1-9][0-9]{0,3})(?:s|m|h|d|w|M)$/.test(v);
 const valid=(d:Definition)=>!!d&&marketValid(d.market)&&validText(d.name,80)&&['above','below'].includes(d.direction)&&Number.isFinite(d.level)&&(d.drawing===undefined||validDrawing(d.drawing))&&(d.condition===undefined||d.condition==='cross'||d.condition==='touch')&&(d.timeframe===undefined||validAlertTimeframe(d.timeframe))&&(d.condition!=='touch'||validAlertTimeframe(d.timeframe))&&(d.attachedDrawingId===undefined||d.condition==='touch'&&!d.drawing&&validText(d.attachedDrawingId,128)&&!d.attachedDrawingId.startsWith('rr-level-'));
+// A line can be drawn between two prices the market trades at. The alert then
+// goes by the nearest one; the drawing and its stored level stay as they are.
+export const tradableLevel=(level:number,tick:number|null|undefined)=>typeof tick==='number'&&Number.isFinite(tick)&&tick>0?Number((Math.round(level/tick)*tick).toFixed(10)):level;
 const rule=(r:AlertRow):LevelRule=>({market:{provider:r.provider,sourceId:r.source_id,contractId:r.contract_id},direction:r.direction,level:r.level,condition:r.condition});
 
 export class LevelAlertStore{
@@ -137,6 +140,11 @@ export class LevelAlertStore{
  breakContinuity(owner:string,market?:AlertMarket):void{
   for(const [id,b] of this.baselines)if(b.owner===owner&&(!market||sameMarket(b.market,market)))this.baselines.delete(id);
  }
+ private tickSize(m:AlertMarket):number|null{
+  if(m.provider!=='projectx')return null;
+  try{return this.db.prepare('SELECT tick_size FROM projectx_market_contracts WHERE broker_connection_id=? AND contract_id=?').pluck().get(m.sourceId,m.contractId) as number|undefined??null;}
+  catch{return null;}
+ }
  // The caller provides an ordered validated batch from one exact market.
  // No per-tick writes: persist only a crossing and its one-shot state atomically.
  // If a DB write fails, discard affected baselines rather than bridge a gap.
@@ -150,13 +158,15 @@ export class LevelAlertStore{
   try{
    this.db.transaction(()=>{
     const rows=this.db.prepare("SELECT * FROM rr_level_alerts WHERE owner=? AND provider=? AND source_id=? AND contract_id=? AND status='armed'").all(owner,market.provider,market.sourceId,market.contractId) as AlertRow[];
+    const tick=rows.length?this.tickSize(market):null;
     const active=new Set(rows.map(r=>r.id));
     for(const [id,b] of this.baselines)if(b.owner===owner&&sameMarket(b.market,market)&&!active.has(id))this.baselines.delete(id);
     for(const r of rows){
      const previous=this.baselines.get(r.id);
      let state=previous?.generation===r.generation?previous.state:armLevel();
+     const watched={...rule(r),level:tradableLevel(r.level,tick)};
      for(const t of trades){
-      const result=evaluateLevel(rule(r),state,t);state=result.state;
+      const result=evaluateLevel(watched,state,t);state=result.state;
       if(!result.crossed)continue;
       const event:AlertEvent={id:randomUUID(),alert_id:r.id,generation:r.generation,name:r.name,provider:r.provider,source_id:r.source_id,contract_id:r.contract_id,direction:r.direction,level:r.level,price:t.price,trade_ms:t.ms,recorded_at:now,condition:r.condition};
       const changed=this.db.prepare("UPDATE rr_level_alerts SET status='triggered' WHERE id=? AND owner=? AND generation=? AND status='armed'").run(r.id,owner,r.generation).changes;
