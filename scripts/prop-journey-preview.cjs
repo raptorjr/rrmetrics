@@ -36,6 +36,7 @@ async function run(){
     if(p==='/api/prop/journeys'&&request.method()==='GET')return route.fulfill({json:{journeys:state.journeys}});
     if(p==='/api/prop/journeys'){state.journeys=[journey({name:body.name})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s1',name:body.name+' · Combine 1'}}});}
     if(p.endsWith('/reset')){state.journeys=[journey({canReset:false,budgetLeft:902,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'failed'},{accountId:'a2',stage:'combine',attempt:2,status:'active'}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s2',name:'Topstep 50K · Combine 2'}}});}
+    if(p.endsWith('/xfa')){state.journeys=[journey({xfaPending:false,canStartXfa:false,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'passed'},{accountId:'x1',stage:'xfa',attempt:1,status:'active',payoutPath:body.payoutPath}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'x1',name:'Topstep 50K · XFA 1'}}});}
     if(p.endsWith('/deposit')){state.journeys=[{...state.journeys[0],budgetLeft:state.journeys[0].budgetLeft+body.amount}];return route.fulfill({json:{journey:state.journeys[0]}});}
     return route.fulfill({status:404,json:{error:'Not found'}});
    });
@@ -93,6 +94,23 @@ async function run(){
    await list.getByText('Budget $1,002').waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/deposit',{amount:100}]);
    await shot('3-after-reset');
+   // XFA card: history of four winning days; today -300 closed. Standard needs five.
+   const xfa=page.locator('[data-xfa]');
+   for(const text of ['XFA 1','$2,000','$0','0 of 5','4 of 5','$150+'])await xfa.getByText(text,{exact:false}).first().waitFor();
+   assert.equal(await xfa.getByRole('button',{name:'Request payout'}).count(),0,'not ready yet');
+   // A passed Combine: start the XFA with the Consistency path.
+   state.journeys=[journey({xfaPending:true,canStartXfa:true,options:{dailyLossLimit:false},rules:{...ruleSets[0].rules,xfa:{payoutMinimum:125,profitSplit:90,payoutPercent:50,standard:{winningDays:5,minDayProfit:150},consistency:{tradingDays:3,bestDayPercent:40}}},
+    size:{...ruleSets[0].rules.sizes[0],xfa:{scaling:[{from:0,minis:2}],payoutCaps:{standard:2000,standardWithDll:4000,consistency:3000,consistencyWithDll:6000}}},accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'passed'}]})];
+   await page.reload();await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
+   await list.getByRole('button',{name:'Start XFA · $149'}).click();
+   const start=page.getByRole('dialog');
+   await start.getByText('Up to $3,000 per payout').waitFor();
+   await start.getByRole('radio',{name:/^Consistency/}).click();
+   await shot('4-start-xfa');
+   await start.getByRole('button',{name:'Activate · $149'}).click();
+   await page.locator('[data-created]').getByText('XFA 1').waitFor();
+   assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/xfa',{payoutPath:'consistency'}]);
+   await list.getByText('Consistency payouts').waitFor();
    assert.deepEqual(errors,[]);
    console.log('PASS '+name);await context.close();
   }

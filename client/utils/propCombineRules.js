@@ -111,6 +111,76 @@ function combineStatus(prop,history,trades,books,time){
   entriesAllowed:entriesAllowed(rules,time-1),
  };
 }
+// Express Funded Account. Internally it trades on the size's starting
+// balance like the Combine, so the MLL math is the same; the trader sees the
+// XFA balance (realized minus that base minus payouts), which starts at $0.
+// The MLL trails to the base ($0) and moves there for good after a payout.
+// The Scaling Plan limit comes from the balance at the end of the last
+// finished day. prop.payouts: [{clock,amount}] gross amounts paid out.
+function xfaStatus(prop,history,trades,books,time){
+ const {rules,size,options}=prop,x=rules.xfa;
+ const startC=cents(size.startingBalance),mllC=cents(size.maxLossLimit);
+ const closed=[...history,...trades];
+ const today=replayTradingDay(time-1);
+ const dayEnded=d=>d<today||(d===today&&mustFlatten(rules,time-1));
+ const payouts=(prop.payouts??[]).filter(p=>p.clock<=time).sort((a,b)=>a.clock-b.clock);
+ const payoutDay=p=>replayTradingDay(p.clock-1);
+ const dayTotals=new Map(),dayPayouts=new Map();
+ for(const t of closed){const d=tradeDay(t);dayTotals.set(d,(dayTotals.get(d)??0)+cents(t.pnl));}
+ for(const p of payouts){const d=payoutDay(p);dayPayouts.set(d,(dayPayouts.get(d)??0)+cents(p.amount));}
+ const days=[...new Set([...dayTotals.keys(),...dayPayouts.keys()])].sort();
+ let levelC=startC-mllC,runningC=startC,endedC=startC;
+ for(const d of days){
+  runningC+=(dayTotals.get(d)??0)-(dayPayouts.get(d)??0);
+  if(!dayEnded(d))continue;
+  endedC=runningC;
+  if(rules.mllType==='trailing_eod')levelC=Math.min(startC,Math.max(levelC,runningC-mllC));
+ }
+ if(payouts.length)levelC=startC;
+ const paidC=payouts.reduce((n,p)=>n+cents(p.amount),0);
+ const realizedC=startC+closed.reduce((n,t)=>n+cents(t.pnl),0)-paidC;
+ const openC=cents(openPnl(books,false)),worstC=cents(openPnl(books,true));
+ const todayRealizedC=dayTotals.get(today)??0,todayC=todayRealizedC+openC,todayWorstC=todayRealizedC+worstC;
+ const dllC=options?.dailyLossLimit&&size.dailyLossLimit!=null?cents(size.dailyLossLimit):null;
+ // Scaling Plan tier from the last finished day's balance.
+ const tiers=[...size.xfa.scaling].sort((a,b)=>a.from-b.from);
+ const tier=tiers.filter(t=>cents(t.from)<=Math.max(0,endedC-startC)).at(-1)??tiers[0];
+ // Payout window: finished trading days after the last payout's day.
+ const last=payouts.at(-1),after=d=>!last||d>payoutDay(last);
+ const windowDays=[...dayTotals.keys()].filter(d=>after(d)&&dayEnded(d));
+ const netSinceC=windowDays.reduce((n,d)=>n+dayTotals.get(d),0);
+ const path=prop.payoutPath==='consistency'?'consistency':'standard';
+ let progress,ready;
+ if(path==='standard'){
+  const winning=windowDays.filter(d=>dayTotals.get(d)>=cents(x.standard.minDayProfit)).length;
+  progress={winningDays:winning,needed:x.standard.winningDays,minDayProfit:x.standard.minDayProfit};
+  ready=winning>=x.standard.winningDays;
+ }else{
+  const best=Math.max(0,...windowDays.map(d=>dayTotals.get(d)));
+  const percent=netSinceC>0?best*100/netSinceC:null;
+  progress={tradingDays:windowDays.length,needed:x.consistency.tradingDays,bestDayPercent:percent==null?null:Math.round(percent*10)/10,maxPercent:x.consistency.bestDayPercent};
+  ready=windowDays.length>=x.consistency.tradingDays&&percent!=null&&percent<=x.consistency.bestDayPercent;
+ }
+ const balanceC=realizedC-startC;
+ const capC=cents(size.xfa.payoutCaps[path+(dllC!=null?'WithDll':'')]);
+ const maxC=Math.max(0,Math.min(capC,Math.floor(balanceC*x.payoutPercent/100)));
+ const flat=!books.some(b=>b.position);
+ const payoutReason=!ready?null:payouts.length&&netSinceC<=0?'No profit since the last payout.':maxC<cents(x.payoutMinimum)?'The most you can take is below the $'+x.payoutMinimum+' minimum.':!flat?'Close open positions to request a payout.':null;
+ return {
+  stage:'xfa',startingBalance:0,balance:dollars(balanceC),equity:dollars(balanceC+openC),worstEquity:dollars(balanceC+worstC),
+  mllLevel:dollars(levelC-startC),mllDistance:dollars(realizedC+openC-levelC),breached:realizedC+worstC<=levelC,
+  today,todayPnl:dollars(todayC),
+  dailyLossLimit:dllC==null?null:dollars(dllC),dailyLossReached:dllC!=null&&todayWorstC<=-dllC,
+  passed:false,maxContracts:tier.minis,microsPerMini:rules.microsPerMini,
+  contractsUsed:dollars(cents(contractUse(rules,books)/rules.microsPerMini)),
+  entriesAllowed:entriesAllowed(rules,time-1),
+  payout:{path,progress,ready,eligible:ready&&!payoutReason,reason:payoutReason,max:dollars(maxC),minimum:x.payoutMinimum,split:x.profitSplit,paid:dollars(paidC),count:payouts.length},
+ };
+}
+// Status for whichever stage the prop account is in.
+function propRulesStatus(prop,history,trades,books,time){
+ return prop.stage==='xfa'?xfaStatus(prop,history,trades,books,time):combineStatus(prop,history,trades,books,time);
+}
 // Consistency: no single day may exceed the given share of the Profit
 // Target; a bigger best day raises the target to best day / share.
 function effectiveTargetCents(rules,size,bestDayCents){
@@ -119,12 +189,16 @@ function effectiveTargetCents(rules,size,bestDayCents){
  return Math.max(base,Math.ceil(bestDayCents*100/rules.consistencyPercent));
 }
 // The first closed trade after which the realized balance was at or below
-// the MLL level in force, or -1. Used by the server: a Combine whose saved
-// trades show such a breach must carry its failure.
+// the MLL level in force, or -1. Used by the server: a Combine or XFA whose
+// saved trades show such a breach must carry its failure. XFA payouts lower
+// the balance when paid and move the MLL to the starting balance for good.
 function firstRealizedBreach(prop,closed){
  const {rules,size}=prop,startC=cents(size.startingBalance),mllC=cents(size.maxLossLimit);
- let levelC=startC-mllC,balanceC=startC,day=null;
+ const payouts=[...(prop.payouts??[])].sort((a,b)=>a.clock-b.clock);
+ let levelC=startC-mllC,balanceC=startC,day=null,paid=0;
  for(const [i,t] of closed.entries()){
+  const at=Number.isSafeInteger(t.revealedAt)?t.revealedAt:t.exitTime;
+  while(paid<payouts.length&&payouts[paid].clock<=at){balanceC-=cents(payouts[paid].amount);levelC=startC;paid++;}
   const d=tradeDay(t);
   if(day!=null&&d!==day&&rules.mllType==='trailing_eod')levelC=Math.min(startC,Math.max(levelC,balanceC-mllC));
   day=d;balanceC+=cents(t.pnl);
@@ -135,10 +209,12 @@ function firstRealizedBreach(prop,closed){
 // Why a new or larger position is refused now, or null when allowed.
 function entryBlock(prop,status,books,instrument,quantity){
  if(status.passed)return 'This Combine is passed. Start the XFA from the journey.';
+ if(status.closed)return 'This XFA is closed.';
  if(status.dailyLossReached)return 'Daily Loss Limit reached. Trading resumes next trading day.';
  if(!status.entriesAllowed)return 'No new positions after '+prop.rules.lastEntryTime+' Central until the market reopens.';
  const units=contractUse(prop.rules,books)+contractUnits(prop.rules,instrument,quantity);
- if(units>prop.size.maxMinis*prop.rules.microsPerMini)return 'Max '+prop.size.maxMinis+' contracts ('+prop.size.maxMinis*prop.rules.microsPerMini+' micros) for this account.';
+ const max=status.maxContracts??prop.size.maxMinis;
+ if(units>max*prop.rules.microsPerMini)return 'Max '+max+' contracts ('+max*prop.rules.microsPerMini+' micros) for this account'+(prop.stage==='xfa'?' today, from the Scaling Plan.':'.');
  return null;
 }
-module.exports={firstRealizedBreach,MLL_EXIT,DLL_EXIT,CLOSE_EXIT,PROP_EXITS,chicagoMinutes,entriesAllowed,mustFlatten,contractUnits,contractUse,combineStatus,effectiveTargetCents,entryBlock,tradeDay};
+module.exports={propRulesStatus,xfaStatus,firstRealizedBreach,MLL_EXIT,DLL_EXIT,CLOSE_EXIT,PROP_EXITS,chicagoMinutes,entriesAllowed,mustFlatten,contractUnits,contractUse,combineStatus,effectiveTargetCents,entryBlock,tradeDay};

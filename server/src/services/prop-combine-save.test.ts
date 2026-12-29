@@ -4,8 +4,8 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getReplaySession, saveMultiMarketReplaySession, createReplaySession } from '../db/replay-sessions';
-import { createPropJourney, writePropRuleSet, listPropRuleSets, getPropJourney, resetPropCombine, depositPropBudget } from '../db/prop-accounts';
+import { getReplaySession, saveMultiMarketReplaySession, createReplaySession, requestPropPayout } from '../db/replay-sessions';
+import { createPropJourney, writePropRuleSet, listPropRuleSets, getPropJourney, resetPropCombine, depositPropBudget, startPropXfa, newPropCombine } from '../db/prop-accounts';
 import { writeOhlcvBarsToParquet } from './market-data-parquet';
 import { selectPagedReplayDatasets, pagedReplayFingerprint } from './replay-source-validation';
 const { createMergedReplayCursor } = require('../../../client/utils/mergedReplayCursor');
@@ -154,5 +154,62 @@ test('each new virtual month of a Combine is paid from the budget; an empty budg
     journey = (depositPropBudget(db as any, 'owner', journeyId, { amount: 100 }) as any).journey;
     assert.equal(journey.budgetLeft, 102); assert.equal(journey.feesPaid, 98);
     assert.ok(next(s2.id, 1), 'month 3 after the deposit');
+  } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Open the latest account of a journey in the engine, like the workspace does.
+async function openSession(db: Database.Database, bars: any[], sessionId: string) {
+  const session = getReplaySession(db as any, 'owner', sessionId)!;
+  const a = Date.parse(session.startTime), b = Date.parse(session.endTime);
+  const inRange = bars.filter(c => c.time * 1000 >= a && c.time * 1000 <= b);
+  const sources = [{ key: 'MNQ::', instrument: 'MNQ', intervalSeconds: 60, loader: { fingerprint: pagedReplayFingerprint(a, b, selectPagedReplayDatasets(db as any, 'owner', 'MNQ', '1m', null, a, b)), totalBars: inRange.length, firstTime: inRange[0].time, lastTime: inRange.at(-1)!.time, readPageAt: async (i: number) => ({ firstIndex: i, bars: [inRange[i]] }) } }];
+  const merged = createMergedReplayCursor(sources), ctx = { profile: null, events: [] as any[], session };
+  const r = await advanceLifecycleFrame(merged, createMultiMarketReplay(sources, { multipleOrders: true }), merged.initial(), ctx);
+  return { session, merged, ctx, r };
+}
+async function winDay(merged: any, r: any, ctx: any, session: any) {
+  r = await step(merged, r, ctx, (x: any) => x.state.clock >= atMove(session, 1));
+  r = { ...r, state: (await submitLifecycleOrder(merged, r.state, r.cursor, 'MNQ::', { type: 'market', direction: 'long', quantity: 10 }, ctx)).state };
+  r = await step(merged, r, ctx, (x: any) => x.state.clock >= atMove(session, 2));
+  r = { ...r, state: closeMarketReplayPosition(r.state, 'MNQ::', marketBook(r.state, 'MNQ::').position.id).state };
+  return step(merged, r, ctx, (x: any) => x.state.clock > atMove(session, 4) + 3 * 3600);
+}
+
+test('a passed Combine activates an XFA at $0; a payout pays the trader share into the budget and moves the MLL to $0', async () => {
+  const { db, dir, bars } = await setup(() => MOVE);
+  try {
+    const template = listPropRuleSets(db as any, 'owner')[0];
+    const quick = { ...template.rules, consistencyPercent: null, minTradingDays: 1, xfa: { ...template.rules.xfa!, standard: { winningDays: 1, minDayProfit: 150 } } };
+    const own = writePropRuleSet(db as any, 'owner', null, { name: 'Quick', rules: quick }) as any;
+    const combine = await openCombine(db, bars, { id: own.ruleSet.id, version: 1 });
+    assert.equal((startPropXfa(db as any, 'owner', combine.journeyId, { payoutPath: 'standard' }) as any).status, 409, 'not passed yet');
+    let r = await winDay(combine.merged, combine.r, combine.ctx, combine.session);
+    assert.deepEqual(await saveMultiMarketReplaySession(db as any, 'owner', combine.session.id, payload(r.state, r.cursor, 0), dir), { revision: 1 });
+    assert.equal((startPropXfa(db as any, 'owner', combine.journeyId, { payoutPath: 'weekly' }) as any).status, 400);
+    const started = startPropXfa(db as any, 'owner', combine.journeyId, { payoutPath: 'standard' }) as any;
+    assert.equal(started.session.startingBalance, 50000);
+    assert.equal(started.session.prop.stage, 'xfa'); assert.equal(started.session.prop.payoutPath, 'standard'); assert.deepEqual(started.session.prop.payouts, []);
+    assert.deepEqual(started.journey.accounts.map((a: any) => [a.stage, a.attempt, a.status]), [['combine', 1, 'passed'], ['xfa', 1, 'active']]);
+    assert.equal(started.journey.accounts[1].parentAccountId, combine.session.accountId);
+    assert.deepEqual(started.journey.ledger.map((l: any) => [l.kind, l.amount]), [['subscription', -49], ['activation', -149]]);
+    assert.equal((startPropXfa(db as any, 'owner', combine.journeyId, { payoutPath: 'standard' }) as any).status, 409, 'only once');
+    assert.equal((newPropCombine(db as any, 'owner', combine.journeyId) as any).status, 409, 'the XFA is still active');
+    // The XFA starts on the Scaling Plan's lowest tier: 2 minis = 20 micros.
+    const x = await openSession(db, bars, started.session.id);
+    let xr = await step(x.merged, x.r, x.ctx, (v: any) => v.state.clock >= atMove(x.session, 1));
+    assert.match((await submitLifecycleOrder(x.merged, xr.state, xr.cursor, 'MNQ::', { type: 'market', direction: 'long', quantity: 21 }, x.ctx)).error, /Max 2 contracts/);
+    xr = await winDay(x.merged, x.r, x.ctx, x.session);
+    assert.deepEqual(await saveMultiMarketReplaySession(db as any, 'owner', x.session.id, payload(xr.state, xr.cursor, 0), dir), { revision: 1 });
+    const pay = (amount: number, revision = 1) => requestPropPayout(db as any, 'owner', x.session.id, { amount, revision }) as any;
+    assert.equal(pay(1000, 0).status, 409, 'save first');
+    assert.match(pay(1600).error, /between \$125 and \$1500/);
+    assert.equal(pay(100).status, 400);
+    const paid = pay(1000);
+    assert.deepEqual(paid.prop.payouts, [{ clock: xr.state.clock, amount: 1000 }]);
+    const journey = getPropJourney(db as any, 'owner', combine.journeyId)!;
+    assert.deepEqual(journey.ledger.at(-1)!.amount, 900); assert.equal(journey.payoutsReceived, 900); assert.equal(journey.net, 900 - 49 - 149);
+    assert.equal(pay(500).status, 409, 'the winning-day count restarted');
+    const after = getReplaySession(db as any, 'owner', x.session.id)!;
+    assert.deepEqual((after.prop as any).payouts, paid.prop.payouts);
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

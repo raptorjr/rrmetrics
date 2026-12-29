@@ -1,3 +1,13 @@
+## Prop journeys, stage 2: Express Funded Account (2026-12-29)
+
+- After a passed Combine the journey offers **Start XFA** (activation fee from the budget) with a choice of payout path, Standard or Consistency, fixed for that XFA.
+- The XFA trades on the size's starting balance internally, so the MLL math is shared with the Combine; the card shows the XFA balance, which starts at $0. The MLL trails to $0 and moves to $0 for good after a payout.
+- **Scaling Plan:** today's contract limit comes from the last finished day's balance (Topstep's 50K / 100K / 150K tiers in the built-in rules). The daily close, optional Daily Loss Limit and worst-price MLL check work as in the Combine.
+- **Payouts:** the XFA card shows progress (winning days of $150+, or trading days and best-day share) and, when eligible, **Request payout**: up to 50% of the balance within the cap per request (doubled with the Daily Loss Limit), at least $125, while flat. The trader's 90% goes into the journey budget as a payout. The server checks eligibility from the saved state.
+- After a lost XFA the journey offers **New Combine** at the monthly price.
+- New tables, additive: `prop_xfa_accounts` (payout path) and `prop_payouts`. Rule sets may carry an `xfa` block and per-size `xfa` Scaling Plan and payout caps.
+- API: `POST /api/prop/journeys/:id/xfa`, `/new-combine`, `POST /api/prop/sessions/:id/payout`.
+
 ## Prop journeys: Topstep defaults from the comparison page (2026-12-29)
 
 - The built-in Topstep rule sets now take all prices from Topstep's "Compare all Trading Combines" page on 2026-12-29: Standard $49 / $99 / $199 a month and reset, $149 activation; No activation fee $85 / $129 / $199 a month and reset, free activation. No size needs a price typed in any more.

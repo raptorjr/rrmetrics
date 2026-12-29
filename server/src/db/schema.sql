@@ -1141,3 +1141,16 @@ CREATE TABLE IF NOT EXISTS prop_ledger (
  amount_cents INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS prop_ledger_journey ON prop_ledger(journey_id,id);
+
+-- Express Funded Accounts of prop journeys: the payout path chosen at
+-- activation and each payout (gross amount at the replay clock it was taken).
+CREATE TABLE IF NOT EXISTS prop_xfa_accounts (
+ account_id TEXT PRIMARY KEY REFERENCES prop_accounts(account_id) ON DELETE CASCADE,
+ payout_path TEXT NOT NULL CHECK(payout_path IN ('standard','consistency'))
+);
+CREATE TABLE IF NOT EXISTS prop_payouts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ account_id TEXT NOT NULL REFERENCES prop_accounts(account_id) ON DELETE CASCADE,
+ clock INTEGER NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents>0), created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS prop_payouts_account ON prop_payouts(account_id,clock);
