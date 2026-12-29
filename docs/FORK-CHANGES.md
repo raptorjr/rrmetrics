@@ -1,3 +1,7 @@
+## Phone Live and Demo stay in place outside full screen too (2026-12-29)
+
+- On an iPhone the whole page could slide up in the normal phone view, hiding the header and leaving an empty gap below. Only full screen was protected (2026-12-25). The workspace is now pinned and the page locked whenever phone Live or Demo is shown; the ticket and history still scroll inside it. Other pages scroll as before, also while Live stays open in the background.
+
 ## Each timeframe keeps its own price scale (2026-12-29)
 
 - The price scale now belongs to the timeframe too. If you dragged the price axis on 1h, that range no longer follows you to 5m; going back to 1h brings it back, and a timeframe left fitted comes back fitted.

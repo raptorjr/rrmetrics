@@ -292,6 +292,9 @@ async function main() {
     assert.ok(await phone.getByLabel('Order type',{exact:true}).isDisabled());
     const overflow=await phone.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);
     assert.equal(overflow,false);
+    // Nothing behind the pinned phone workspace may be left to slide.
+    const pageSlide=await phone.evaluate(()=>({page:document.documentElement.scrollHeight-innerHeight,main:document.querySelector('main').getBoundingClientRect().height,lock:getComputedStyle(document.documentElement).overflowY}));
+    assert.ok(pageSlide.page<=0&&pageSlide.main<100&&pageSlide.lock==='hidden',JSON.stringify(pageSlide));
     await phone.setViewportSize({width:852,height:393});
     assert.equal(await phone.locator('[data-mobile-trading]').count(),1,'Rotation must not remount into desktop');
     const oneRow=await compactHeader.evaluate(el=>{const a=el.querySelector('[data-live-header-selector]').getBoundingClientRect(),s=el.querySelector('[data-live-header-summary]').getBoundingClientRect(),g=el.querySelector('[data-live-header-settings]').getBoundingClientRect();return Math.abs((a.top+a.bottom)-(s.top+s.bottom))<3&&a.right<=s.left&&s.right<=g.left;});assert.ok(oneRow,'Landscape account summary stays on header row');
