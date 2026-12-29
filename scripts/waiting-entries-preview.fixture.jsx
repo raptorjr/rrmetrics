@@ -52,6 +52,6 @@ function App(){
   if(action==='market-catalogue')return {contracts:[{id:contractId,name:'MGC',description:'Micro Gold',tickSize:.1,tickValue:1,activeContract:true}]};
   if(action==='market-bars'){if(body.history)return {contractId,timeframe:body.history.timeframe,before:body.history.before,receivedAt:Date.now(),bars:[],searchedFrom:0,nextBefore:null};return {contractId,receivedAt:Date.now(),requestedEndAt:Date.now(),bars:Array.from({length:120},(_,i)=>bar(end-(119-i)*60,i,120))};}
   throw Error('no '+action);},[]);
- return <ConfirmationProvider><div style={{height:'100dvh',display:'flex',flexDirection:'column'}}><LiveMirrorWorkspace onTradingAccounts={()=>{T.opened=true;}} mobile={window.innerWidth<768} visible chartEnabled locked={false} connectionId="c1" requestMarket={request} accountGroups={[]} selected="7" selectedKey="c1:7" snapshot={s} refresh={changed} onAdvisory={noop} left={null} right={null}/></div></ConfirmationProvider>;
+ return <ConfirmationProvider><div style={{height:'100dvh',display:'flex',flexDirection:'column'}}><LiveMirrorWorkspace onTradingAccounts={()=>{T.opened=true;}} mobile={window.innerWidth<768} visible chartEnabled locked={false} connectionId="c1" requestMarket={request} accountGroups={XFA?[{id:'c1',label:'TopstepX',accounts:s.accounts.map(a=>({...a,selectionKey:'c1:'+a.id}))}]:[]} selected="7" selectedKey="c1:7" snapshot={s} refresh={changed} onAdvisory={noop} left={null} right={null}/></div></ConfirmationProvider>;
 }
 createRoot(document.getElementById('root')).render(<App/>);

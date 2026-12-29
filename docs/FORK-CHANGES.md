@@ -1,6 +1,6 @@
 ## Contract limits follow the account in Combine and XFA (2026-12-29)
 
-- In Connections → **Trading in Combine and XFA** you choose the account size once. RR then uses Topstep's limit: fixed for a Combine, the Scaling Plan step from the balance at the last close for an XFA. The ticket shows **Max today**. Today's profit counts from the next trading day.
+- In Connections → **Trading in Combine and XFA** you choose the account size once. RR then uses Topstep's limit: fixed for a Combine, the Scaling Plan step from the balance at the last close for an XFA. The window shows **Max today**, and the ticket does not go above it. The account list shows type and size after the name. Today's profit counts from the next trading day.
 - An own, lower limit is optional. For other account sizes or changed rules, choose Other and enter one.
 - Database: `live_trading_accounts` gets `account_size`, and the own limit becomes optional. The table is rebuilt once and saved choices are copied.
 

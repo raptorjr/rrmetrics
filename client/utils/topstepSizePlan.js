@@ -46,4 +46,14 @@ function sizeLimit({type,size,own=null,start}){
 const amount=n=>String(Math.round(n*10)/10);
 /** "2 minis / 20 micros", or only micros below one mini. */
 const sizeText=minis=>minis<1?amount(minis*10)+(Math.round(minis*10)===1?' micro':' micros'):amount(minis)+(minis===1?' mini / ':' minis / ')+amount(minis*10)+' micros';
-module.exports={SIZES,PLAN,validSize,suggestSize,xfaMinis,dayStart,settleDayStart,sizeLimit,sizeText};
+// An account in the account list: "Main (XFA $50k)". What the name already
+// says is not repeated: "$50k Express (XFA)".
+function accountLabel(a){
+ const name=a.displayName??a.name,type={xfa:'XFA',evaluation:'Combine'}[a.tradingType];
+ if(!type)return name;
+ const size=validSize(a.accountSize)?a.accountSize:suggestSize(a.name),parts=[];
+ if(!name.toLowerCase().includes(type.toLowerCase()))parts.push(type);
+ if(size&&suggestSize(name)!==size)parts.push('$'+size);
+ return parts.length?name+' ('+parts.join(' ')+')':name;
+}
+module.exports={accountLabel,SIZES,PLAN,validSize,suggestSize,xfaMinis,dayStart,settleDayStart,sizeLimit,sizeText};
