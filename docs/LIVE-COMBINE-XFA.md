@@ -40,8 +40,10 @@ Steps 1–4 are tested offline with the fake provider: wrong type, Live Funded, 
 
 ## How it works
 
-- **Switch.** Connections → Trading in Combine and XFA, or the link in the ticket of a read-only account. One switch and one largest size per account, table `live_trading_accounts`, `server/src/services/live-trading-accounts.ts`, `POST /api/live/trading-accounts`. The server only stores the choice and then reads all orders of that account. It cannot be turned off while the account has a position or order: RR would no longer look after it.
+- **Switch.** Connections → Trading in Combine and XFA, or the link in the ticket of a read-only account. One switch, the account size and an optional own limit per account, table `live_trading_accounts` (owner approval 2026-12-29, after it was first merged without asking), `server/src/services/live-trading-accounts.ts`, `POST /api/live/trading-accounts`. The server only stores the choice and then reads all orders of that account. It cannot be turned off while the account has a position or order: RR would no longer look after it.
 - **Permission.** `client/utils/tradingAccounts.js`. The order engine reads the account list from TopstepX itself and trades only a Practice name, or an account the server reported as turned on under exactly that name, and only if it is simulated, tradable and visible.
+- **Today's limit.** `client/utils/topstepSizePlan.js`. Balance at the last close = the balance now minus today's realized result with fees, from the 24-hour execution read; a day starts at 18:00 New York. It stays the same all day: a changed value counts only when two reads agree, because balance and trades arrive separately. While it is not known the lowest step applies. A payout during the day lowers it.
+- **One table with Virtual Trading.** The steps must equal the Topstep rule set of the simulated accounts. When that branch is merged, Live should read the trader's own rule set, so a change by Topstep is entered once. Until then a changed plan can be bridged with Other and an own limit.
 - **Before every entry** (`createEntryCheck`): largest size over all markets, from a fresh read of the account; then opposite positions and waiting entries in every other account that is not Practice, from the live account data. TopstepX is asked when that data is missing or old, and once more before an entry is refused. If that read fails, nothing is sent. Closing, reducing and moving SL or TP are never checked.
 - **An order against a position, no larger than it, counts as an exit** unless RR placed it as an entry.
 - **Ticket.** Own contracts, SL, TP and order type per account and market (`liveAccounts` in the ticket preferences), starting at 1 contract without SL or TP. The account name stands in the ticket and in the phone's full-screen chart.
@@ -62,7 +64,7 @@ The owner does this; agents never place live orders. First the whole sequence on
 
 Decided:
 
-- **Size limit (owner, 2026-12-29): entered by hand.** One number per account, in minis. RR counts open contracts and waiting entries in all markets and does not send an entry above it. Closing is never stopped. RR does not calculate Topstep's Scaling Plan; the trader raises the number himself.
+- **Size limit (owner, 2026-12-29, replaces the hand-entered number of the same day):** RR works it out. The trader chooses the account size once (50K, 100K, 150K). A Combine has its fixed limit; an XFA follows the Scaling Plan from its balance at the last close. An own, lower limit is optional; for "Other" sizes it is the only limit. RR counts open contracts and waiting entries in all markets and does not send an entry above it. Closing is never stopped.
 
 - **Opposite positions (owner, 2026-12-29):** RR does not send an entry that would be opposite to a position or waiting entry in another Combine or XFA in the same market; a mini and its micro are the same market, and a product without a micro is the same market as itself. Closing and reducing are never stopped. Practice accounts do not count, as Topstep leaves them out of its detection. No block or warning for different markets such as NQ and ES: Topstep's rule says "correlated" and one version of its page names NQ and ES, another only MES/ES and MNQ/NQ. Whether its detection acts on NQ against ES is not known. The ? beside the message can mention it.
 
@@ -73,11 +75,13 @@ Decided earlier: the trader is responsible for what is done in TopstepX beside R
 ## Not known yet
 
 - Whether a Combine reports the same as the XFAs did in step 1. If not, it stays read-only.
-- Whether TopstepX refuses an entry above the Scaling Plan or accepts it.
+- Topstep's troubleshooting page lists "Exceeded Maximum Position Size" as a reason for a rejected order. It does not say whether that includes the Scaling Plan step of an XFA; only third-party sites do. RR's own limit does not depend on it.
+- Whether TopstepX reports an XFA's balance from $0. The settings window shows the balance at the last close, so the owner can compare it.
 - Whether Position Brackets behave the same as on Practice.
 
 ## Sources (read 2026-12-29)
 
 - [TopstepX API Access](https://help.topstep.com/en/articles/11187768-topstepx-api-access)
 - [What is the Scaling Plan?](https://help.topstep.com/en/articles/8284223-what-is-the-scaling-plan)
+- [General Platform Troubleshooting](https://help.topstep.com/en/articles/8284136-general-platform-troubleshooting)
 - [Understanding Hedging](https://help.topstep.com/en/articles/13747047-understanding-hedging)

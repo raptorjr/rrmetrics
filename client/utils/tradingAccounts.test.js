@@ -16,7 +16,8 @@ test('an account is traded only when the server says so, and only under the same
  for(const bad of [{tradingEnabled:false,maxMinis:2},{tradingEnabled:'yes',maxMinis:2},{tradingEnabled:true,maxMinis:null},{tradingEnabled:true}]){setTradingAccounts('c',[{...xfa,...bad}]);assert.equal(practiceEligibility([xfa],2),false);}
  setTradingAccounts('c',[{...xfa,tradingEnabled:true,maxMinis:2}]);assert.equal(practiceEligibility([xfa],2),true);
  for(const change of [{name:'EXPRESS-V2-9'},{simulated:false},{simulated:undefined},{canTrade:false},{isVisible:false},{id:3}])assert.equal(practiceEligibility([{...xfa,...change}],change.id??2),false,JSON.stringify(change));
- setTradingAccounts('other',[]);assert.equal(mayTrade(xfa),true);setTradingAccounts('c',[]);assert.equal(mayTrade(xfa),false);
+ setTradingAccounts('c',[{...xfa,tradingEnabled:true,maxMinis:null,accountSize:'50k'}]);assert.equal(mayTrade(xfa),true);setTradingAccounts('c',[{...xfa,tradingEnabled:true,maxMinis:null,accountSize:'60k'}]);assert.equal(mayTrade(xfa),false);
+ setTradingAccounts('c',[{...xfa,tradingEnabled:true,maxMinis:2}]);setTradingAccounts('other',[]);assert.equal(mayTrade(xfa),true);setTradingAccounts('c',[]);assert.equal(mayTrade(xfa),false);
  assert.equal(mayTrade({id:1,name:'PRAC-V2-1'}),true);assert.equal(mayTrade({}),false);
 });
 test('sizes in minis: micros, Micro Silver and Micro Bitcoin',()=>{
@@ -33,17 +34,17 @@ test('exits do not count as size; waiting entries do, in every market',()=>{
 const setup=({others=[],fresh,limit=2,age=0}={})=>{
  const reads=[],now=1e6;
  const snapshot={accountReceivedAt:now-age,accounts:[{id:2,name:'EXPRESS-V2-1'},{id:9,name:'PRAC-V2-1'},...others.map(o=>({id:o.id,name:o.name??'50KTC-'+o.id,displayName:o.label}))],snapshots:[{accountId:9,positions:[{contractId:MGC,side:'Short',size:1}],orders:[]},...others.filter(o=>o.row).map(o=>({accountId:o.id,...o.row}))]};
- return {reads,check:createEntryCheck({accountId:2,contractId:MGC,getMaxMinis:()=>limit,getSnapshot:()=>snapshot,readBook:async id=>{reads.push(id);const b=fresh?.[id];if(!b)throw Error('read');return b;},now:()=>now})};
+ return {reads,check:createEntryCheck({accountId:2,contractId:MGC,getLimit:()=>limit===null?null:{minis:limit,source:'own',known:true},getSnapshot:()=>snapshot,readBook:async id=>{reads.push(id);const b=fresh?.[id];if(!b)throw Error('read');return b;},now:()=>now})};
 };
 const flat={positions:[],orders:[]};
 test('the size limit counts the new order with everything else, and is exact at the limit',async()=>{
  const {check}=setup();
  assert.equal(await check({book:flat,direction:'long',quantity:20}),null);
- assert.match(await check({book:flat,direction:'long',quantity:21}),/2\.1 minis.*limit is 2\. Nothing was sent/);
+ assert.match(await check({book:flat,direction:'long',quantity:21}),/2\.1 minis.*own limit is 2\. Nothing was sent/);
  assert.match(await check({book:{positions:[position(GC,1,1)],orders:[order(1,MNQ,0,6)]},direction:'long',quantity:5}),/2\.1 minis/);
  // Under the limit both ways: a waiting buy and sell in one market cancel out.
  assert.equal(await check({book:{positions:[],orders:[order(1,MGC,1,20)]},direction:'long',quantity:20}),null);
- assert.match(await setup({limit:null}).check({book:flat,direction:'long',quantity:1}),/largest size/);
+ assert.match(await setup({limit:null}).check({book:flat,direction:'long',quantity:1}),/Choose the account size first/);
 });
 test('opposite positions and waiting orders in the same market are stopped, other markets and Practice are not',async()=>{
  const short={positions:[position(GC,2,1)],orders:[]},row={positions:[{contractId:GC,side:'Short',size:1}],orders:[]};

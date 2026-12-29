@@ -1,6 +1,7 @@
 // Which accounts RR may trade, and what an entry may not do in a Combine or
 // XFA. Rules only, no I/O. Design: docs/LIVE-COMBINE-XFA.md.
 const {marketSymbol}=require('./marketSymbols');
+const {validSize}=require('./topstepSizePlan');
 const id=v=>Number.isSafeInteger(v)&&v>0;
 // Topstep documents the PRACTICE label, not an account-type field in
 // Account/search. The user verified PRAC-V2 is the original provider name
@@ -12,7 +13,7 @@ const practiceProviderName=name=>typeof name==='string'&&(name==='PRACTICE'||/^P
 const allowed=new Map();
 function setTradingAccounts(connectionId,accounts){
  for(const [key,a] of allowed)if(a.connectionId===connectionId)allowed.delete(key);
- for(const a of accounts??[])if(id(a?.id)&&typeof a.name==='string'&&a.tradingEnabled===true&&tenthsOf(a.maxMinis)!==null)allowed.set(a.id,{connectionId,name:a.name});
+ for(const a of accounts??[])if(id(a?.id)&&typeof a.name==='string'&&a.tradingEnabled===true&&(tenthsOf(a.maxMinis)!==null||validSize(a.accountSize)))allowed.set(a.id,{connectionId,name:a.name});
 }
 // row: the account as TopstepX itself returned it just now.
 const mayTrade=row=>practiceProviderName(row?.name)||allowed.get(row?.id)?.name===row?.name&&typeof row?.name==='string';
@@ -55,11 +56,12 @@ function largestTenths({positions,entries}){
  return [...sides].reduce((n,[contractId,s])=>n+Math.max(...s)*tenthsPer(contractId),0);
 }
 /** Null when the entry fits, otherwise what to tell the trader. */
-function sizeProblem({book,contractId,long,quantity,maxMinis}){
- const limit=tenthsOf(maxMinis);
- if(limit===null)return 'Set the largest size for this account first. Nothing was sent.';
+// limit: sizeLimit's answer for this account.
+function sizeProblem({book,contractId,long,quantity,limit:allowed}){
+ const limit=tenthsOf(allowed?.minis);
+ if(limit===null)return 'Choose the account size first: Connections > Trading in Combine and XFA. Nothing was sent.';
  const total=largestTenths({positions:book.positions,entries:[...book.entries,{contractId,buy:long,size:quantity}]});
- return total<=limit?null:'That would be '+minis(total)+' minis in this account, waiting orders included. Your limit is '+minis(limit)+'. Nothing was sent.';
+ return total<=limit?null:'That would be '+minis(total)+' minis in this account, waiting orders included. '+(allowed.source==='own'?'Your own limit is ':allowed.source==='combine'?'This Combine allows ':allowed.known?'The Scaling Plan allows ':'RR does not know the last closing balance yet, so it uses the lowest step: ')+minis(limit)+(allowed.source==='plan'&&allowed.known?' today':'')+'. Nothing was sent.';
 }
 /** others: [{label,book}], every other account that is not Practice. */
 function oppositeProblem({others,contractId,long}){
@@ -83,10 +85,10 @@ function otherAccounts({snapshot,accountId,entryIds,now,maxAgeMs=45000}){
 // Asked just before an entry is sent, with TopstepX's own book of this
 // account. Other accounts come from RR's live account data; TopstepX itself is
 // asked when that is missing, and once more before an entry is refused.
-function createEntryCheck({accountId,contractId,getMaxMinis,getSnapshot,getEntryIds=()=>new Set(),readBook,now=Date.now}){
+function createEntryCheck({accountId,contractId,getLimit,getSnapshot,getEntryIds=()=>new Set(),readBook,now=Date.now}){
  return async({book,direction,quantity})=>{
   const long=direction==='long',entryIds=getEntryIds();
-  const size=sizeProblem({book:accountBook(book,entryIds),contractId,long,quantity,maxMinis:getMaxMinis()});
+  const size=sizeProblem({book:accountBook(book,entryIds),contractId,long,quantity,limit:getLimit()});
   if(size)return size;
   const snapshot=getSnapshot();
   if(!snapshot?.accounts?.some(a=>a.id===accountId))return UNREAD;
