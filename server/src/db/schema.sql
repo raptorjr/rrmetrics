@@ -1099,3 +1099,45 @@ CREATE TABLE IF NOT EXISTS live_stream_shadow_findings (
  provider_at INTEGER, age_ms INTEGER, delay_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS live_stream_shadow_findings_recent ON live_stream_shadow_findings(user_id,connection_id,detected_at);
+
+-- Simulated prop firm accounts in Virtual Trading (docs/VIRTUAL-PROP-ACCOUNTS.md).
+-- Rule sets follow the risk profile pattern: append-only versions. Each
+-- Combine/XFA is an ordinary practice replay account; these tables only add
+-- the journey grouping and its money ledger. Additive and safe to rerun.
+CREATE TABLE IF NOT EXISTS prop_rule_sets (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ current_version INTEGER NOT NULL CHECK(current_version>0), archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS prop_rule_set_versions (
+ rule_set_id TEXT NOT NULL REFERENCES prop_rule_sets(id) ON DELETE CASCADE,
+ version INTEGER NOT NULL, name TEXT NOT NULL, rules_json TEXT NOT NULL, created_at TEXT NOT NULL,
+ PRIMARY KEY(rule_set_id,version)
+);
+CREATE TABLE IF NOT EXISTS prop_journeys (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+ name TEXT NOT NULL, rule_set_id TEXT NOT NULL, rule_set_version INTEGER NOT NULL,
+ -- Pinned copy of the rule set version used for every attempt in the journey.
+ rules_json TEXT NOT NULL, size_key TEXT NOT NULL,
+ budget_cents INTEGER NOT NULL CHECK(budget_cents>=0), fees_json TEXT NOT NULL,
+ -- Choices made at purchase, such as the optional Daily Loss Limit.
+ options_json TEXT NOT NULL DEFAULT '{}',
+ created_at TEXT NOT NULL, ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS prop_journeys_owner ON prop_journeys(user_id);
+CREATE TABLE IF NOT EXISTS prop_accounts (
+ account_id TEXT PRIMARY KEY REFERENCES replay_accounts(id) ON DELETE CASCADE,
+ journey_id TEXT NOT NULL REFERENCES prop_journeys(id) ON DELETE CASCADE,
+ stage TEXT NOT NULL CHECK(stage IN ('combine','xfa')), attempt INTEGER NOT NULL CHECK(attempt>0),
+ parent_account_id TEXT,
+ status TEXT NOT NULL CHECK(status IN ('active','passed','failed','closed')),
+ started_at TEXT NOT NULL, ended_at TEXT,
+ UNIQUE(journey_id,stage,attempt)
+);
+CREATE TABLE IF NOT EXISTS prop_ledger (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ journey_id TEXT NOT NULL REFERENCES prop_journeys(id) ON DELETE CASCADE,
+ account_id TEXT REFERENCES replay_accounts(id) ON DELETE SET NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('subscription','reset','activation','reactivation','payout','deposit')),
+ amount_cents INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS prop_ledger_journey ON prop_ledger(journey_id,id);

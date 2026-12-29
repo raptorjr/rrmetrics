@@ -1,3 +1,12 @@
+## Prop journeys, part 1: rule sets and journeys on the server (2026-12-29)
+
+- First step of simulated Combine and XFA accounts in Virtual Trading (design: [VIRTUAL-PROP-ACCOUNTS.md](VIRTUAL-PROP-ACCOUNTS.md)). Server only; nothing in the app changes yet.
+- New tables, additive: `prop_rule_sets`, `prop_rule_set_versions`, `prop_journeys`, `prop_accounts`, `prop_ledger`.
+- Two built-in rule sets, "Topstep Combine, Standard path" and "No Activation Fee path", as published on 2026-12-28: 50K / 100K / 150K, Profit Target, trailing end-of-day MLL, 55% consistency, 2 minimum days, max minis, optional Daily Loss Limit, 15:08 last entry and 15:10 close (Central time). 50K prices come from Topstep's page; prices it does not show stay empty and the journey asks for them.
+- Own rule sets: create, edit (new immutable version) and archive, as with personal risk profiles. Only a rule set's current version starts a new journey; a journey keeps its own copy, so later edits never change it.
+- Creating a journey checks that its budget covers the first Combine, charges it to the journey ledger and opens Combine 1 as an ordinary practice account with the size's starting balance. If no practice data fits, nothing is saved.
+- API: `/api/prop/rule-sets` (GET, POST, PUT /:id, DELETE /:id) and `/api/prop/journeys` (GET, GET /:id, POST).
+
 ## A simpler order panel: SL/TP in order entry (2026-12-28)
 
 - The "Dynamic OCO · Position Brackets" section is gone. RR always trades this way, so the trader does not need to know about it. Order entry has a folding SL/TP row instead: ticks, with the dollar value for the selected quantity, remembered per market. Its ? explains the chart gestures and the TopstepX setting.

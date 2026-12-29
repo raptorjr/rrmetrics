@@ -1,6 +1,6 @@
 # Simulated prop firm accounts in Virtual Trading — design
 
-Status: **proposal, 2026-12-28; all open questions answered 2026-12-29, waiting for the owner's approval.** Nothing is built. This is roadmap item 4 in [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Development happens on `feature/virtual-prop-accounts`, which the owner runs on an isolated test instance. Only when he has accepted the feature does it go into `development` in one PR.
+Status: **approved by the owner 2026-12-29.** Stage 1 is being built on `feature/virtual-prop-accounts`. Built so far: rule sets, journeys and the ledger on the server (see "Implementation status" at the end). This is roadmap item 4 in [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Development happens on `feature/virtual-prop-accounts`, which the owner runs on an isolated test instance. Only when he has accepted the feature does it go into `development` in one PR.
 
 ## Goal
 
@@ -33,7 +33,7 @@ Firm rules change often. On 2026-12-28 Topstep's own help pages disagreed with e
 
 - A **rule set** is a versioned, editable record, like personal risk profiles: edits create a new immutable version.
 - RR ships one **built-in template, "Topstep as checked 2026-12-28"**, with the numbers below and a link to Topstep's rule pages. A trader who just wants to start picks it and goes. To change anything, he copies it into his own rule set, or creates one from scratch. The template itself cannot be edited.
-- Fees are always the trader's own numbers. The template leaves them empty.
+- Fees are the trader's own numbers in the end: the journey dialog shows them, prefilled with the prices Topstep's own pages show (50K: Standard $49 a month, reset $49, activation $149; No Activation Fee $95, reset $95, no activation fee). Prices Topstep does not show stay empty and the dialog asks for them. The journey stores the fees it was started with.
 - A Combine or XFA **pins the exact rule set version** when it starts. Editing the rule set later never changes an attempt in progress.
 - Within an attempt the firm rules **cannot be overridden**, unlike personal risk lockouts. That is the point of the exercise. The trader may still take any risky trade the rules allow.
 
@@ -125,3 +125,7 @@ Each stage is a set of small PRs into `feature/virtual-prop-accounts`, tested on
 3. ~~Consistency percentage.~~ **Resolved 2026-12-28:** Topstep's Consistency article gives 55% for the Combine, with the target raised to best day ÷ 0.55. Some other Topstep pages still say 50%; the Consistency article is the specific source, so the template follows it.
 4. ~~Wallet.~~ **Decided 2026-12-28:** each journey has its own budget, chosen at the start ("I have $1,000 for this"). Fees are paid from it, payouts go into it, and when it cannot pay for another reset the journey ends. The owner's reason: a real budget makes it feel like real money. Normal practice accounts are not touched.
 5. ~~Payout requests.~~ **Decided 2026-12-29:** the trader requests payouts himself, as at the firm. The rules card shows when an XFA is eligible and how much can be taken; RR never takes a payout on its own.
+
+## Implementation status
+
+- **2026-12-29, part 1 (server):** tables, the two built-in Topstep rule sets, own rule sets with versions, journeys with budget, fees, the optional Daily Loss Limit choice and the ledger, and creation of Combine 1 as a practice account. API under `/api/prop/`. Not yet: rule checks in the replay engine, resets, monthly charges, XFA, and anything in the app.

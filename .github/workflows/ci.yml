@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, development, feature/csv-import-chatgpt]
+    branches: [main, development, feature/csv-import-chatgpt, feature/virtual-prop-accounts]
   pull_request:
-    branches: [main, development, feature/csv-import-chatgpt]
+    branches: [main, development, feature/csv-import-chatgpt, feature/virtual-prop-accounts]
 
 permissions:
   contents: read
