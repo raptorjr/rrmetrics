@@ -1,4 +1,5 @@
 const tradingTrace=require('../../utils/tradingDiagnostics');
+const {retryDelay,scheduleRead}=require('../../utils/recovery');
 const {AppModal}=require('../shared/AppModal');
 const ChartNotice=require('./ChartNotice');
 const ChartStatusInfo=require('../shared/ChartStatusInfo');
@@ -132,17 +133,17 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
   // The error notice still discloses a failed refresh; never use another account's data.
   setChartExecutionResult(old=>chartEnabled&&old?.key===selectedKey?old:null);setChartExecutionFailure(null);
   if(!visible||!chartEnabled||!selectedKey||!requestChartExecutions)return;
-  const controller=new AbortController();let timer,failures=0,delay=60000;
+  const controller=new AbortController();let timer,failures=0,delay=60000,failure=null;
   const load=async()=>{
    try{
     const data=await requestChartExecutions({accountId:Number(selected)},controller.signal);
-    failures=0;delay=60000;
+    failures=0;delay=60000;failure=null;
     if(!controller.signal.aborted){setChartExecutionResult({key:selectedKey,data});setChartExecutionFailure(null);}
-   }catch(e){delay=require('../../utils/recovery').retryDelay(failures++,e)??60000;if(!controller.signal.aborted)setChartExecutionFailure(selectedKey);}
-   finally{if(!controller.signal.aborted)timer=setTimeout(load,delay);}
+   }catch(e){failure=e;delay=retryDelay(failures++,e)??60000;if(!controller.signal.aborted)setChartExecutionFailure(selectedKey);}
+   finally{if(!controller.signal.aborted)timer=scheduleRead(load,delay,failure);}
   };
   void load();
-  return()=>{controller.abort();clearTimeout(timer);};
+  return()=>{controller.abort();timer?.();};
  },[visible,chartEnabled,selectedKey,selected,requestChartExecutions,resumeRevision]);
  const providerExecutionHistory=useMemo(()=>projectLiveExecutionHistory(mergeLiveExecutionHistory(importedChartExecutions,chartEnabled?rows[0]?.history:null,account?.id),chartEnabled?account?.id:null,chartData.markets),[importedChartExecutions,chartEnabled,rows[0]?.history,account?.id,chartData.markets]);
  const {trades:liveTrades}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
@@ -200,17 +201,17 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
  const periodLabel=scope=>scope[0].toUpperCase()+scope.slice(1);
  useEffect(()=>{
   if(!visible||!chartEnabled||!selectedKey||!requestJournalHistory)return;
-  const controller=new AbortController();let timer,failures=0,delay=30000;
+  const controller=new AbortController();let timer,failures=0,delay=30000,failure=null;
   const load=async()=>{
    try{
     const data=await requestJournalHistory({accountId:Number(selected),scope:historyScope,page:historyPage,otherPage:historyOtherPage},controller.signal);
-    failures=0;delay=30000;
+    failures=0;delay=30000;failure=null;
     if(!controller.signal.aborted){setHistoryResult({key:historyKey,accountKey:selectedKey,data});setHistoryFailure(null);}
-   }catch(e){delay=require('../../utils/recovery').retryDelay(failures++,e)??30000;if(!controller.signal.aborted)setHistoryFailure(historyKey);}
-   finally{if(!controller.signal.aborted)timer=setTimeout(load,delay);}
+   }catch(e){failure=e;delay=retryDelay(failures++,e)??30000;if(!controller.signal.aborted)setHistoryFailure(historyKey);}
+   finally{if(!controller.signal.aborted)timer=scheduleRead(load,delay,failure);}
   };
   void load();
-  return()=>{controller.abort();clearTimeout(timer);};
+  return()=>{controller.abort();timer?.();};
  },[visible,chartEnabled,selectedKey,selected,historyScope,historyPage,historyOtherPage,historyKey,requestJournalHistory,historyRefresh,resumeRevision]);
  useEffect(()=>{if(!chartEnabled){setHistoryResult(null);setHistoryFailure(null);}},[chartEnabled]);
  useEffect(()=>{setHistoryResult(old=>old?.accountKey===selectedKey?old:null);setHistoryFailure(null);},[selectedKey]);

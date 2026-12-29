@@ -37,22 +37,24 @@ function useChartLevelAlerts({sourceId,visible,gridRef,ready,marketFor,remember,
  useEffect(()=>{
   if(!sourceId||!visible)return;
   live.current=true;const controller=new AbortController();
-  let retryAt=0,failures=0;
+  let retryAt=0,failures=0,networkRetry=false;
   const refresh=async()=>{
    if(Date.now()<retryAt||pending.current||reading.current||failed.current)return;
    reading.current=controller;const readRevision=mutationRevision.current;
    const current=()=>chartStatusReadCurrent({aborted:controller.signal.aborted,live:live.current,readRevision,revision:mutationRevision.current,pending:pending.current,failed:failed.current});
-   try{const value=await request('status',{},controller.signal);if(current()){failures=0;publish(value);setReadError('');}}
+   try{const value=await request('status',{},controller.signal);if(current()){failures=0;networkRetry=false;publish(value);setReadError('');}}
    catch(e){if(current()){
-    const delay=require('../../utils/recovery').retryDelay(failures++,e);
-    retryAt=delay===null?Infinity:Date.now()+delay;
+    const {retryDelay,networkFailure}=require('../../utils/recovery'),delay=retryDelay(failures++,e);
+    retryAt=delay===null?Infinity:Date.now()+delay;networkRetry=delay!==null&&networkFailure(e);
     setReadError(delay===null?'Price alert status unavailable · check access.':'Price alert status unavailable · retrying automatically.');
    }}
    finally{if(reading.current===controller)reading.current=null;}
   };
   refresh();const timer=setInterval(refresh,3000);
+  // Back on the server after a network loss: read now, not at the retry time.
+  const stopReachable=require('../../utils/recovery').onServerReachable(()=>{if(networkRetry){networkRetry=false;retryAt=0;void refresh();}});
   const stopGesture=guardDrawingGesture(window,pointer,()=>redraw(v=>v+1));
-  return()=>{live.current=false;controller.abort();reading.current=null;clearInterval(timer);stopGesture();};
+  return()=>{live.current=false;controller.abort();reading.current=null;clearInterval(timer);stopReachable();stopGesture();};
  },[sourceId,visible]);
  const mutate=(action,body,after)=>{
   mutationRevision.current++;pending.current++;setBusy(true);setError('');

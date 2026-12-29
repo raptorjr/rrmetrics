@@ -12,6 +12,14 @@ RESUME-06 coordinates foreground signals and timer gaps per document. A new obse
 
 A wake is continuous only when the page provably ran throughout (no freeze, pagehide, persisted pageshow or offline; at most 12 s between proofs of life, which are market relay frames and a 1 s timer while hidden), a market relay frame arrived within 12 s, and every account session is a connected, sound and verified WebSocket stream. Then Live keeps its streams and projections. Every other wake keeps the RESUME-06 behaviour above.
 
+## Fast return after a wake (2026-12-29)
+
+Observed on the phone: after a longer sleep, every read failed at once and the account showed a new order only after 15–20 s, while the server already had it. Cause: each resource kept its own backoff (2, 5, 15, 30 s) and nothing told it the network was back.
+
+- A read failure with no HTTP answer (fetch `TypeError` such as "Load failed", `RR_TIMEOUT`, `RR_NETWORK`) retries after 1 s during the first 30 s after a non-continuous wake.
+- Such a failure marks the server unreachable. The next HTTP answer (any status, through `authFetch` or Live requests), bounded read or market relay frame clears the mark and runs every waiting network retry at once (`scheduleRead`, `waitForRetry`, `onServerReachable`). Managed account reads, the connection check, drawings and price alert status subscribe to it.
+- HTTP errors, invalid responses, 429 and retry-after keep their delays and are never released early. A release happens once per loss, so successful steady polls never shorten another route's wait. Non-managed mirror reads, which reach the provider, are not released early.
+
 ## Evidence matrix
 
 | Scenario | Evidence and status | Remaining boundary |

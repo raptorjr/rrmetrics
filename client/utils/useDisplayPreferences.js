@@ -41,7 +41,7 @@ function useDisplayPreferences(){
      if(!alive||delay===null)throw e;
      setActiveDisplayPreferences(initial());setLoading(false);
      setError('Shared display preferences unavailable. Using local values while reconnecting.');
-     await waitForRetry(controller.signal,delay);
+     await waitForRetry(controller.signal,delay,e);
     }
    }
    if(!alive)return;

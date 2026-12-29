@@ -4,7 +4,7 @@ const {authFetch}=require('../../helper');
 const {snapshot,fingerprint,mergeSharedDrawings,acceptSharedDrawingResponse}=require('../../utils/sharedLiveDrawings');
 const {isLinkedId}=require('../../utils/chartLevelAlerts');
 const {guardDrawingGesture}=require('../../utils/drawingGestureGuard');
-const {drawingReadEligible,recordDrawingReadFailure,clearDrawingReadFailure}=require('../../utils/chartReadRecovery');
+const {drawingReadEligible,recordDrawingReadFailure,clearDrawingReadFailure,releaseDrawingNetworkRetries}=require('../../utils/chartReadRecovery');
 const {boundedRead}=require('../../utils/recovery');
 const request=(action,body={},signal)=>action==='read'
  ?boundedRead('drawings',signal,10000,child=>send(action,body,child))
@@ -99,8 +99,14 @@ function useSharedLiveDrawings({sourceId,visible,gridRef,ready,marketFor,remembe
    for(const s of states.current.values())if(peers(s).length&&!pointer.current&&drawingReadEligible(s,Date.now()))void read(s);
    tick();
   },3000);
+  // Back on the server after a network loss: read now, not at the retry time.
+  const stopReachable=require('../../utils/recovery').onServerReachable(()=>{
+   if(!releaseDrawingNetworkRetries(states.current.values())||pointer.current)return;
+   for(const s of states.current.values())if(peers(s).length&&drawingReadEligible(s,Date.now()))void read(s);
+   tick();
+  });
   tick();
-  return()=>{mounted.current=false;clearInterval(timer);stopGesture();};
+  return()=>{mounted.current=false;clearInterval(timer);stopReachable();stopGesture();};
  },[sourceId,visible]);
  useEffect(tick,[sourceId,visible,revision]);
  const active=[...states.current.values()].filter(s=>s.source===sourceId&&peers(s).length);
