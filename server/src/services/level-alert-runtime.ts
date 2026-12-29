@@ -7,7 +7,9 @@ import {liveProviderEnabled} from '../db/live-preferences';
 import {validMirrorTokenExpiry} from './ProjectXAccountMirror';
 import {projectXMarketSessions,liveStoredTokenCurrent,marketConnectionKey} from './ProjectXMarketSessions';
 import {LevelAlertStore} from './level-alert-store';
-import {BackgroundAlertMonitor,MonitorGrantStore,type MonitorResolver} from './level-alert-monitor';
+import {BackgroundAlertMonitor,MonitorGrantStore,type MonitorResolver,type CandleReader} from './level-alert-monitor';
+import {readClosedCandle} from './ProjectXChartMirror';
+import {backgroundProjectXFetch} from './ProjectXRequestBudget';
 import {PushStore} from './web-push';
 import {LevelAlertDelivery} from './level-alert-delivery';
 
@@ -23,10 +25,10 @@ export class LevelAlertRuntime{
  private timer:ReturnType<typeof setInterval>|null=null;
  private started=false;
  constructor(private db:Db,private encryptionKey:string,private origin=()=>configuredDeviceSite()?.origin??null,
-  private liveEnabled=()=>!!readLiveAccessDigest(),resolver?:MonitorResolver,private now=Date.now,send:typeof fetch=fetch){
+  private liveEnabled=()=>!!readLiveAccessDigest(),resolver?:MonitorResolver,private now=Date.now,send:typeof fetch=fetch,private history:typeof fetch=backgroundProjectXFetch){
   this.grants=new MonitorGrantStore(db);this.alerts=new LevelAlertStore(db);this.push=new PushStore(db,encryptionKey);
   this.delivery=new LevelAlertDelivery(db,this.push,origin,g=>this.liveEnabled()&&this.grants.current(g,this.origin())&&this.sourceEnabled(g.owner,g.provider,g.source_id),now,send);
-  this.monitor=new BackgroundAlertMonitor(this.grants,this.alerts,()=>this.liveEnabled()?this.origin():null,resolver??this.resolve,now,60000,(g,e)=>this.delivery.enqueue(g,e));
+  this.monitor=new BackgroundAlertMonitor(this.grants,this.alerts,()=>this.liveEnabled()?this.origin():null,resolver??this.resolve,now,60000,(g,e)=>this.delivery.enqueue(g,e),this.readCandle);
  }
  sources(owner:string):Source[]{
   return (this.db.prepare("SELECT b.id,b.broker AS provider,b.label FROM broker_connections b JOIN projectx_connections p ON p.broker_connection_id=b.id WHERE b.owner=? AND b.broker='projectx' ORDER BY b.created_at LIMIT 64").all(owner) as Omit<Source,'enabled'>[]).map(s=>({...s,enabled:liveProviderEnabled(this.db,s.id)}));
@@ -53,6 +55,15 @@ export class LevelAlertRuntime{
     const lease=projectXMarketSessions.acquire({db:this.db,owner:g.owner,sourceId:g.source_id,username:row.username,encryptedToken:row.access_token,token},ids,allowed,notice);
     return lease?{...lease,replaced:()=>lease.end()?.terminal?.code==='market-replaced'}:null;
    }};
+ };
+ // Close alerts: one finished candle, read with the stored journal token
+ // under the background request budget. Read-only; no login, no orders.
+ private readCandle:CandleReader=async(g,contractId,start,end)=>{
+  if(!this.liveEnabled()||g.provider!=='projectx'||!this.validContract(g.owner,g.source_id,contractId))return null;
+  const row=this.db.prepare('SELECT username,access_token,token_expires_at FROM projectx_connections WHERE broker_connection_id=?').get(g.source_id) as TokenRow|undefined;
+  if(!row?.access_token||!validMirrorTokenExpiry(row.token_expires_at))return null;
+  const token=await decrypt(row.access_token,this.encryptionKey);
+  return readClosedCandle(token,contractId,start,end,AbortSignal.timeout(10000),this.history,this.now);
  };
  // An armed alert is itself the request to watch the market (owner decision,
  // 2026-12-25). An existing permission is left as it is; without a device or

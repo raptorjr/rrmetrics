@@ -1153,7 +1153,11 @@ async function readPracticeSnapshot({token,accountId,contractId,signal,fetcher,n
  const start=now();
  const accountRead=()=>post('Account/search',{onlyActiveAccounts:true},token,signal,fetcher);
  const validateAccount=result=>{
-  if(!practiceEligibility(result?.accounts,accountId)||signal?.aborted)fail('Practice account unavailable.');
+  if(!practiceEligibility(result?.accounts,accountId)||signal?.aborted){
+   // Same message as before; the account's own flags say why, for the user.
+   const match=Array.isArray(result?.accounts)?result.accounts.find(a=>a?.id===accountId):null;
+   throw Object.assign(Error('Practice account unavailable.'),{accountState:match?{canTrade:match.canTrade===true,visible:match.isVisible===true,simulated:match.simulated===true}:{found:false}});
+  }
   return result.accounts;
  };
  const stateReads=()=>[

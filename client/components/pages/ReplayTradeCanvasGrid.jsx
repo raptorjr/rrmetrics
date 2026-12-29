@@ -29,6 +29,8 @@ const {economicNewsIndicator,createEconomicNewsHost}=require('../../utils/econom
 const {NewsDayDialog}=require('../shared/EconomicCalendarNews');
 const {createSharedIndicatorPreferences}=require('../../utils/sharedIndicatorPreferences');
 const {createMarketFavoriteHost}=require('../../utils/marketFavorites');
+const {liveHealth}=require('../../utils/liveHealth');
+const {applyHealthItem}=require('../../utils/liveHealthItem');
 const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution,chartLegend}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
@@ -72,7 +74,7 @@ const useChartLevelAlerts=require('../shared/useChartLevelAlerts');
 const useSharedLiveDrawings=require('../shared/useSharedLiveDrawings');
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false, mobile=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, accountNotice=null, providerTradingHours=null, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, liveTrading=null, accountNotice=null, providerTradingHours=null, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, drawingSnapshotRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -198,7 +200,7 @@ const ReplayTradeCanvasGrid = ({
   const applyTheme=()=>{const theme=desiredChartTheme();expectedThemeRef.current=chartPaletteMode(theme);gridRef.current?.setTheme(theme);setGridRevision(v=>v+1);};
   const chooseTheme=value=>{themeRef.current=value;setChartTheme(value);saveChartTheme(value);applyTheme();};
   const [activeChart,setActiveChart]=useState(0),activeChartRef=useRef(0);
-  const cacheRef=useRef(new Map()),requestsRef=useRef(new Map()),widgetStateRef=useRef(new WeakMap());
+  const cacheRef=useRef(new Map()),requestsRef=useRef(new Map()),widgetStateRef=useRef(new WeakMap()),healthRef=useRef({state:new WeakMap(),items:new WeakMap()});
   useEffect(()=>{
     historyRef.current?.configure(appliedMemory.retainedResolution);
     if(pagedMode){pagedSource?.resizeCache(appliedMemory.rawPages);for(const series of [...cacheRef.current.values(),...Object.values(marketSeries??{})])series.loader?.resizeCache(appliedMemory.rawPages);}
@@ -364,9 +366,12 @@ const ReplayTradeCanvasGrid = ({
         for(const bar of toChartBars(next,update.start,next.length))widget.appendDataBar(bar);
       }else{
         const preserve=previous.length>0&&state.symbol===symbol;
-        replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve,state.base!==base||state.history!==history);
+        // A timeframe brings its own view and price scale (setRememberTimeframeViews);
+        // only another source for the same timeframe keeps the price range and follows the latest bar here.
+        const sameTimeframe=state.timeframe===tf;
+        replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve&&sameTimeframe,(state.base!==base||state.history!==history)&&sameTimeframe);
       }
-      widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,history,count:next.length});
+      widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,history,timeframe:tf,count:next.length});
       applyPendingLiveView(widget);return;
     }
     const count=revealedCount(series.candles,series.baseTimeframe,liveRef.current.replayTime);
@@ -570,6 +575,8 @@ const ReplayTradeCanvasGrid = ({
         widget.setTheme(desiredChartTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
+        // Each timeframe keeps its zoom and opens at the moment the last one showed.
+        chart.setRememberTimeframeViews(true);
         chart.setTimeFormatter(replayChartTimeFormatter(practiceSession,()=>widget.getTimeframe()));
         chart.setLegend(legendRef.current);
         if(newsHost){
@@ -743,8 +750,8 @@ const ReplayTradeCanvasGrid = ({
   useEffect(()=>{if(liveMode&&loadLiveSeries)for(const symbol of cacheRef.current.keys())if(Object.hasOwn(marketSeries??{},symbol))cacheRef.current.delete(symbol);},[marketSeries,liveMode,loadLiveSeries]);
   useEffect(()=>{
     if(!liveMode||!hostStatus)return;
-    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),tf=widget.getTimeframe(),daily=tf==='1d'&&nativeHistoryEnabled?historyFor(tf).status(symbol,tf):null,series=daily?{status:daily.receivedAt?'Daily candles':'Connecting',receivedAt:daily.tailUnavailable?null:daily.receivedAt}:seriesFor(symbol),status=liveChartStatus(series,marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);const pane=widgetStateRef.current.get(widget);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,tf,{market:marketFor(symbol),daily,lastTime:pane?.symbol===symbol&&pane?.base===tf&&pane?.history===historyFor(tf)?pane?.candles?.at(-1)?.time:null,at:hostStatusAt||Date.now()}));}
-  },[liveMode,hostStatus,hostStatusAt,marketSeries,gridRevision]);
+    for(const widget of gridRef.current?.getWidgets()??[]){const symbol=widget.getSymbol(),tf=widget.getTimeframe(),daily=tf==='1d'&&nativeHistoryEnabled?historyFor(tf).status(symbol,tf):null,series=daily?{status:daily.receivedAt?'Daily candles':'Connecting',receivedAt:daily.tailUnavailable?null:daily.receivedAt}:seriesFor(symbol),status=liveChartStatus(series,marketFor(symbol),hostStatusAt||Date.now());widget.setHostStatus(status);const health=liveHealth(healthRef.current.state.get(widget),{connection:status.connection,marketState:status.market?.state,trading:liveTrading},hostStatusAt||Date.now());healthRef.current.state.set(widget,health);applyHealthItem(widget,health,{mobile,store:healthRef.current.items});const pane=widgetStateRef.current.get(widget);widget.getChart().setHostBarCountdown(liveCountdownTimeframe(status,tf,{market:marketFor(symbol),daily,lastTime:pane?.symbol===symbol&&pane?.base===tf&&pane?.history===historyFor(tf)?pane?.candles?.at(-1)?.time:null,at:hostStatusAt||Date.now()}));}
+  },[liveMode,hostStatus,hostStatusAt,marketSeries,gridRevision,liveTrading,mobile]);
   const appliedJumpRef=useRef(jumpRevision);
   useLayoutEffect(()=>{
     const grid=gridRef.current;if(!grid)return;
@@ -994,9 +1001,10 @@ const ReplayTradeCanvasGrid = ({
         [data-replay-workspace] .tcw-statusbar .tcw-range-bar,
         [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"] { display: none !important; }
         `:''}
-        ${!(liveMode&&hostStatus)?`
-        :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.market"],
+        /* RR shows its own status dot, and only when something is wrong (liveHealth.js). */
         :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.connection"] { display: none !important; }
+        ${!(liveMode&&hostStatus)?`
+        :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.market"] { display: none !important; }
         `:''}
         [data-live-workspace] .tcw-statusbar:has([data-rr-session-indicators]) [data-tcw-part~="statusBar.market"] { display: none !important; }
         [data-live-workspace] .tcw-statusbar:has([data-rr-session-indicators]) .tcw-status-right { gap: 8px; }

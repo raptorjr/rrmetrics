@@ -29,6 +29,14 @@ module.exports=async({page,T,orders,shot,assert})=>{
  assert.equal(await waiting(),1);
  // 6. The X cancels it with its plan.
  const x=await button('cancelOrder',{orderId:':order:'});await page.touchscreen.tap(x.x,x.y);await wait(()=>window.T.orders.length===0&&window.T.prefs.waitingEntries.length===0,'cancelled');assert.deepEqual(await orders(),[]);
+ // 6b. A buy limit dragged above the price waits there as a buy stop, with its plan.
+ await place('limit',3639,'BUY');await wait(()=>window.T.prefs.waitingEntries[0]?.orderId,'buy limit to drag');
+ await page.evaluate(()=>{for(const e of document.querySelectorAll('*'))e.scrollTop=0;});await page.waitForTimeout(500);
+ {const mid=await page.evaluate(()=>{const r=[...document.querySelectorAll('[data-live-workspace] canvas')].map(e=>e.getBoundingClientRect()).find(r=>r.width>250&&r.height>150);return r.x+r.width*.45;});
+  await drag({x:mid,y:await yOf(3639)},await yOf(3646));}
+ await wait(()=>window.T.orders.length===1&&window.T.orders[0].type===4&&window.T.orders[0].stopPrice>=3645.5&&window.T.prefs.waitingEntries.length===1&&window.T.prefs.waitingEntries[0].type==='stop'&&window.T.prefs.waitingEntries[0].orderId===window.T.orders[0].id,'buy stop where the limit was dropped');
+ await page.waitForTimeout(500);await shot('limit-became-stop');
+ {const x=await button('cancelOrder',{orderId:':order:'});await page.touchscreen.tap(x.x,x.y);await wait(()=>window.T.orders.length===0&&window.T.prefs.waitingEntries.length===0,'cancelled again');}
  // 7. In a position a limit against it is a TP line; one with it waits, and the
  //    X on the position takes that one along.
  await page.getByLabel('Order type').selectOption('market');await page.getByRole('button',{name:/^BUY 2/}).click();await wait(()=>window.T.position?.size===2&&window.T.orders.length===2&&window.T.orders[0].stopPrice===3635,'market entry');
@@ -37,7 +45,7 @@ module.exports=async({page,T,orders,shot,assert})=>{
  const close=await button('closePosition');await page.touchscreen.tap(close.x,close.y);await wait(()=>!window.T.position&&window.T.orders.length===0&&window.T.prefs.waitingEntries.length===0,'closed with its waiting order');
  // 8. The Practice tests for the phone, one of them run through the panel.
  await page.getByRole('button',{name:/Independent order tests/}).click();
- for(const name of [/^10\./,/^11\./,/^12\./,/^13\./,/^14\./])await page.getByLabel(name).uncheck();
+ await page.getByLabel(/^15\./).uncheck();await page.getByLabel(/^9\./).check();
  await page.getByLabel(/TopstepX is set to/).check();await page.getByRole('button',{name:/Independent order tests/}).evaluate(e=>e.scrollIntoView({block:'start'}));await page.waitForTimeout(300);await shot('tests');
  await page.getByRole('button',{name:'Run selected tests'}).click();
  for(let i=0;i<2;i++){await page.waitForFunction(()=>window.T.orders.some(o=>/^rrp-en/.test(o.customTag??'')),null,{timeout:20000});await page.waitForTimeout(1200);await T(()=>window.T.fill(0));if(!i)await page.waitForFunction(()=>!window.T.orders.some(o=>/^rrp-en/.test(o.customTag??''))&&window.T.position?.type===1,null,{timeout:10000});await page.waitForTimeout(500);}

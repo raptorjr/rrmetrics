@@ -12,7 +12,7 @@ const shots=process.env.SHOTS;
  try{
   const config=require('../webpack.config');
   // Market hours and the live stream are not what is tested here.
-  const always=path.join(output,'ready.js');require('node:fs').writeFileSync(always,"const ready=()=>({ready:true,reason:null});module.exports={livePriceReadiness:ready,practiceMarketReadiness:ready,freshExecutableQuote:()=>null};");
+  const always=path.join(output,'ready.js');require('node:fs').writeFileSync(always,"const ready=()=>({ready:true,reason:null});module.exports={livePriceReadiness:ready,practiceMarketReadiness:ready,freshExecutableQuote:()=>null,closedTicketText:()=>null};");
   await new Promise((resolve,reject)=>webpack({...config,mode:'development',devtool:false,entry:{preview:'./scripts/waiting-entries-preview.fixture.jsx'},output:{...config.output,path:output},plugins:[...config.plugins,new webpack.NormalModuleReplacementPlugin(/practiceMarketReadiness$/,always)]},(e,s)=>e||s.hasErrors()?reject(e||Error(s.toString('errors-only'))):resolve()));
   browser=await chromium.launch(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{});
   const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,hasTouch:true,isMobile:true}),page=await context.newPage(),errors=[];

@@ -1,6 +1,6 @@
 // Read-only chart data, using the existing journal token. No authentication,
 // websocket, order API, or synthetic data is used.
-import {foregroundProjectXFetch} from './ProjectXRequestBudget';
+import {foregroundProjectXFetch,backgroundProjectXFetch} from './ProjectXRequestBudget';
 import {MirrorError,providerRetryDelay} from './ProjectXAccountMirror';
 import {ARCHIVE_MAX_BATCH_BARS} from './ProjectXArchivePolicy';
 type Route='Contract/available'|'History/retrieveBars';
@@ -87,6 +87,16 @@ async function readNativeIntraday(token:string,contractId:string,startAt:number,
  }
  const bars=[...map.values()].filter(b=>b.time*1000<endAt).sort((a,b)=>a.time-b.time);
  return {bars,sourceLimitReached:rows.length===limit};
+}
+
+// One finished candle for a close alert, built from native minute or hour
+// bars exactly as the chart builds it. Null when TopstepX has no trades in it.
+export async function readClosedCandle(token:string,contractId:string,start:number,end:number,signal:AbortSignal,fetcher:typeof fetch=backgroundProjectXFetch,now=Date.now):Promise<{open:number;close:number}|null>{
+ const span=end-start,sourceSeconds=span>=3600000?3600:60,step=sourceSeconds*1000;
+ if(!text(contractId,128)||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start%step||span<step||span%step||span>86400000||end>now())throw invalid();
+ const {bars}=await readNativeIntraday(token,contractId,start,end,sourceSeconds,span/step+2,signal,fetcher);
+ const inside=bars.filter(b=>b.time*1000>=start);
+ return inside.length?{open:inside[0].open,close:inside[inside.length-1].close}:null;
 }
 
 // The collector owns an aligned half-open window. Budget for the inclusive

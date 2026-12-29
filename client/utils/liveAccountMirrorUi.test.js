@@ -70,7 +70,7 @@ test('provider live UI uses native chart status, with technical controls moved t
  assert.match(live,/>Replace saved layout<\/button>/);
  const {workspaceChartFeatures}=require('./workspaceChartFeatures');
  assert.equal(workspaceChartFeatures(false,false,true)['statusBar.connection'],false);
- assert.equal(workspaceChartFeatures(true,false,true)['statusBar.connection'],true);
+ assert.equal(workspaceChartFeatures(true,false,true)['statusBar.connection'],false);
  assert.equal(workspaceChartFeatures(true,false,true)['statusBar.market'],true);
 });
 
@@ -177,7 +177,7 @@ test('routine provider verification stays out of the trading panel; diagnostics 
  const p=read('../components/pages/PracticeEntryTicket.jsx');
  assert.match(p,/useState\(true\),fastEnabledRef=useRef\(true\)/);
  assert.match(p,/void settleAcknowledged\(s,c,task,measured,captureStarted\)/);
- assert.match(p,/blocked&&!settling&&/);assert.match(p,/settling&&settlingSlow&&/);
+ assert.match(p,/blocked&&!settling&&/);assert.match(p,/settling&&settlingSlow\?\{text:/);
  assert.match(p,/preflightSource:ack.preflightSource/);assert.match(p,/fastFallbackReason:ack.fastFallbackReason/);
  assert.doesNotMatch(p,/Submitting Practice order…|Provider acknowledged ·.*Verifying outcome/);
  assert.match(p,/if\(verified.problem\)setError\(verified.problem\)/);
@@ -206,14 +206,14 @@ test('working-order list reserves cancel space and wraps details; edits are char
  assert.match(menu,/onSelect:invoke\(s=>s.modify\(o.id\)/);
 });
 
-test('native Auto OCO is an explicit per-entry mode, not a position-bracket or saved preference override',()=>{
+test('native Auto OCO is an explicit per-entry mode, not a position-bracket or saved preference override, and no longer offered from the chart menu',()=>{
  const ticket=read('../components/pages/PracticeEntryTicket.jsx'),menu=read('../utils/practiceChartMenu.js');
  assert.match(ticket,/I verified that this Practice account is in Auto OCO mode/);
  assert.match(ticket,/bracketDraft\?\.confirmed&&!!bracketFields/);
  assert.match(ticket,/void previewAction\(\{kind:'place'.*brackets\}\)/);
  assert.match(ticket,/bracketRequested\(ticket\)/);
  assert.match(ticket,/RR will not change your settings/);
- assert.match(menu,/opened.openBracket/);
+ assert.doesNotMatch(menu,/Bracket order…|trailing stop…/);
 });
 
 
@@ -291,4 +291,42 @@ test('a stream change asks the server again after 150 ms, but never inside an er
  assert.match(source,/const eventPollAt=s=>s\.managed&&s\.lastPollOk===true\?Math\.min\(s\.earliest,\(s\.polledAt\?\?0\)\+MANAGED_EVENT_POLL_GAP_MS\):s\.earliest;/);
  assert.match(source,/s\.dirty=true;if\(!s\.running\)schedule\(s,Math\.max\(Date\.now\(\),eventPollAt\(s\)\)\);/);
  assert.match(source,/\}catch\(e\)\{\n   s\.lastPollOk=false;/);
+});
+test('Close all: "everything is closed" goes by itself after 6 s, a problem stays',()=>{
+ const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
+ assert.match(p,/const CLOSE_ALL_DONE_MS=6000;/);
+ assert.match(p,/useEffect\(\(\)=>\{if\(closeAllResult\?\.status!=='flat'\|\|blocked\)return;const t=setTimeout\(\(\)=>setCloseAllResult\(r=>r===closeAllResult\?null:r\),CLOSE_ALL_DONE_MS\);return\(\)=>clearTimeout\(t\);\},\[closeAllResult,blocked\]\);/);
+});
+test('ticket: messages float or cover the Buy/Sell row instead of pushing controls; no trading-closed line; hidden orders stay out of Working orders',()=>{
+ const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
+ assert.match(p,/connected&&!marketReady&&!ownedTarget&&readiness\.code!=='market-closed'\?\{text:'Paused · '\+readiness\.reason\}/);
+ assert.match(p,/ notice=\{ticketNotice\} toast=\{ticketToast\}/);
+ assert.match(p,/<OpenTradingPositions [^\n]*orders=\{orders\.filter\(o=>!bracketHidden\(o\)\)\.map\(/);
+ // Success receipts, the Close all note and the working-orders help line are gone.
+ for(const gone of [/'hidden · no '/,/headerNote=/,/Closes every position and cancels every order/,/Edit working orders using the chart context menu/,/\{result&&!ownedTarget&&!blocked&&<p/,/\{trailWarning&&<p/,/\{drawingWarning&&<p/,/\{settling&&settlingSlow&&<p/])assert.doesNotMatch(p,gone);
+ const panel=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/shared/TradingOrderPanel.jsx'),'utf8');
+ assert.match(panel,/const covered=!!notice&&sides\.every\(side=>side\.disabled\);/);
+ assert.match(panel,/absolute left-0 right-0 bottom-full/);
+ assert.match(panel,/toastItem\.tone==='warning'&&toastItem\.onDismiss/);
+ assert.doesNotMatch(panel,/\{error && <p role="alert"/);
+});
+
+test('ticket: a failed connection says why on top of Buy/Sell, with Retry; no connection row above the ticket',()=>{
+ const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
+ assert.match(p,/const reason=connectFailureReason\(e\);tradingTrace\.record\('connect-failed',\{reason\}\);setConnectError\(reason\);/);
+ assert.match(p,/:!connected&&connectError\?\{text:'Could not connect · '\+connectError,action:<button/);
+ assert.doesNotMatch(p,/Practice device execution|>Retry connection</);
+ const panel=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/shared/TradingOrderPanel.jsx'),'utf8');
+ assert.match(panel,/readOnly&&!notice&&<p/);
+});
+
+test('ticket: the whole ticket is covered while trading is closed, with a visible background',()=>{
+ const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
+ assert.match(p,/const ticketCover=\(connected\|\|!busy&&!connectError\)&&!ownedTarget\?closedTicketText\(readiness\):null;/);
+ assert.match(p,/ cover=\{ticketCover\} notice=\{ticketNotice\}/);
+ const panel=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/shared/TradingOrderPanel.jsx'),'utf8');
+ assert.match(panel,/\{cover&&!suspension&&<div role="status" data-rr-ticket-cover className="absolute inset-0 z-20[^"]*" style=\{\{background:'rgb\(var\(--bg-surface\) \/ 0\.8\)'\}\}><p className="text-xl font-semibold/);
+ // --bg-surface is an "r g b" triplet: color-mix() with it is invalid CSS.
+ assert.doesNotMatch(panel,/color-mix\(in srgb, var\(--bg-surface\)/);
+ assert.match(panel,/data-rr-ticket-notice [^>]*style=\{\{background:'rgb\(var\(--bg-surface\) \/ 0\.92\)'\}\}/);
 });

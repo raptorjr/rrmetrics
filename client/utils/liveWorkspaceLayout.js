@@ -36,7 +36,7 @@ async function loadLiveWorkspaceLayout(request,kind,signal,onRetry){
   }catch(e){
    const delay=retryDelay(failures++,e);
    if(signal?.aborted||!onRetry||delay===null)throw e;
-   onRetry();await waitForRetry(signal,delay);
+   onRetry();await waitForRetry(signal,delay,e);
   }
  }
  return null;

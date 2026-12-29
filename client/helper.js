@@ -14,6 +14,7 @@ const handleError = (message) => {
  */
 const authFetch = async (url, options = {}) => {
   const response = await fetch(url, options);
+  if (String(url).startsWith('/')) require('./utils/recovery').serverReachable();
   if (response.status === 401 && response.headers?.get('X-RR-Device-Auth') === 'required' && typeof window !== 'undefined')
     window.location.replace('/device-access');
   return response;

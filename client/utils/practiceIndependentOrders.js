@@ -4,6 +4,7 @@
 // orders and no retry of a send. RR observes; it does not coordinate the
 // orders. Every test starts verified flat and ends with Close all.
 const {WAITING_TESTS,PLAN:{closeCost:CLOSE_COST},runWaitingTest}=require('./practiceWaitingTests');
+const {distanceTicks}=require('./practiceTrailingStop');
 const RESULT_SCHEMA='rr-practice-independent-result-v1';
 const MGC=/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/;
 const DISTANCE=100,THROUGH=10,FILL_MS=20000;
@@ -21,6 +22,10 @@ const SLOW_FILL_MS=60000;
 // Test 8: "no SL" and "no TP" are planned as a native order moved far away.
 const FAR=Object.freeze({steps:Object.freeze([1000,2500,5000,10000,20000]),settleMs:2000,backStop:150,backTarget:200});
 const WATCH=Object.freeze([500,1000,1500,2000]);
+// Test 15: can a trailing stop protect a Position Bracket position? The trail
+// starts 100 ticks behind the market; RR watches up to a minute for the market
+// to move 5 ticks its way, which is enough to see whether the stop follows.
+const TRAIL=Object.freeze({ticks:100,followMs:60000,moved:5});
 const TESTS=Object.freeze([
  Object.freeze({id:'tp-closes',name:'1. Separate TP closes the position',question:'Does the separate SL disappear?'}),
  Object.freeze({id:'reduce-close',name:'2. Reduce, then close the position',question:'Do the separate orders shrink or cancel?'}),
@@ -31,7 +36,8 @@ const TESTS=Object.freeze([
  Object.freeze({id:'overlap',name:'7. Inner SL and native stop hit together',question:'Can a fast move sell too much and open a reverse position?'}),
  Object.freeze({id:'far',name:'8. How far the native SL and TP can move',question:'What is the largest distance TopstepX accepts, and can both come back?'}),
  // Tests 9 to 14 check RR's own waiting entries; see practiceWaitingTests.js.
- ...WAITING_TESTS
+ ...WAITING_TESTS,
+ Object.freeze({id:'trail',group:'trail',name:'15. Trailing stop with a Position Bracket',question:'Can the native stop become a trailing stop? If not, does a separate trailing stop follow the market and go away with the position?'})
 ]);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
@@ -78,7 +84,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   // Move a resting TP through the market so it fills now.
   // Returns when each part happened, to tell a slow fill from a slow price.
   const fillTarget=async orderId=>{const asked=clock(),m=await price(),sent=clock(),limitPrice=at(m/tickSize-dir*THROUGH);await send('Filling the TP','Order/modify',{accountId:io.accountId,orderId,limitPrice});return {priceWaitMs:Math.round(sent-asked),answerMs:Math.round(clock()-sent),marketTicks:Math.round((m-entry)/tickSize),limitTicks:Math.round((limitPrice-entry)/tickSize)};};
-  const reverse=test.id==='reverse',scaling=test.id==='scaling',outer=test.id==='outer',far=test.id==='far',needsNative=reverse||scaling||outer||far||test.id==='native-net',quantity=outer?OUTER.size:reverse||scaling||far?1:2;
+  const reverse=test.id==='reverse',scaling=test.id==='scaling',outer=test.id==='outer',far=test.id==='far',trail=test.id==='trail',needsNative=reverse||scaling||outer||far||trail||test.id==='native-net',quantity=outer?OUTER.size:reverse||scaling||far||trail?1:2;
   if(test.id==='overlap')return overlappingStops(out,{read,watch,note,until,price,place,send,find,sizeIs,setEntry:n=>{entry=n;},test});
   await price();
   await place('Market entry','entry',{size:quantity});
@@ -88,6 +94,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   out.automaticBracket=find(v,'native stop').length>0;
   if(needsNative&&!out.automaticBracket)stopWith('No native stop appeared after the entry. In TopstepX choose Position Brackets, set Risk and turn on the automatic bracket.');
   if(scaling)return scale(out,v,{watch,until,price,place,send,find,sizeIs,entry});
+  if(trail)return trailing(out,v,{read,note,watch,until,price,place,send,find,sizeIs,entry});
   if(far)return farDistance(out,v,{read,note,watch,until,price,place,send,find,sizeIs,entry});
   if(outer)return outerBracket(out,v,{watch,until,price,place,send,find,sizeIs,fillTarget,entry});
   const base=entry/tickSize;
@@ -344,6 +351,64 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
   v=await watch('position closed');answer.afterClose={ordersLeft:v.orders.length};
   const most=FAR.steps.at(-1),say=n=>n===null?'could not be moved to '+FAR.steps[0]+' ticks':n===most?'accepted '+most+' ticks, the largest tried':'accepted up to '+n+' ticks';
   out.conclusion='The SL '+say(answer.largest.stop)+'. The TP '+say(answer.largest.target)+'. '+(stayed?'Both stayed there and grew when adding 1. ':'They did not both stay and grow when adding 1. ')+(answer.back.stop.inPlace&&answer.back.target.inPlace?'Both could be moved back.':'They could not both be moved back.');
+ }
+ // Test 15. First ask TopstepX to turn the native stop into a trailing stop
+ // (Order/modify with trailPrice). If it stays a plain stop, place a separate
+ // trailing stop for the position and see whether TopstepX treats it as part
+ // of the position: does it follow the market, and is it gone after the close?
+ async function trailing(out,first,{read,note,watch,until,price,place,send,find,sizeIs,entry}){
+  const answer={};out.answer=answer;
+  const nativeId=first.raw.orders.find(o=>o.type===4)?.id;
+  if(!id(nativeId))stopWith('No native stop to work with.');
+  const behind=m=>at(m/tickSize-dir*TRAIL.ticks);
+  const kind=o=>!o?'gone':o.type===5?'trailing':o.type===4?'stop':'other';
+  const trailTicks=o=>o?.type===5?distanceTicks(o.trailPrice,tickSize):null;
+  delete out.refusal;
+  const r=await send('Making the native stop trail','Order/modify',{accountId:io.accountId,orderId:nativeId,trailPrice:behind(await price())},{refusable:true});
+  const refusal=out.refusal;delete out.refusal;
+  let v=await watch('asked TopstepX to make the native stop trail');
+  if(!v.position)stopWith('The position closed by itself.');
+  let raw=v.raw.orders.find(o=>o.id===nativeId);
+  answer.nativeToTrailing={accepted:!!r,errorCode:refusal?.errorCode??null,messageTags:refusal?.messageTags??[],nowIs:kind(raw),trailTicks:trailTicks(raw)};
+  let followId=nativeId,label='native stop';
+  if(answer.nativeToTrailing.nowIs!=='trailing'){
+   label='separate trailing stop';
+   followId=await place('Separate trailing stop',label,{type:5,side:exitSide,size:1,trailPrice:behind(await price())});
+   v=await watch('separate trailing stop placed');
+   if(!v.position)stopWith('The position closed by itself.');
+   raw=v.raw.orders.find(o=>o.id===followId);
+   const natives=find(v,'native stop');
+   answer.separate={nowIs:kind(raw),trailTicks:trailTicks(raw),size:raw?.size??null,nativeStop:natives.length===1?natives[0].size:natives.length?'several':'none'};
+   if(!raw)stopWith('TopstepX did not keep the separate trailing stop.');
+  }
+  // Follow the trailing stop while the market moves our way.
+  const start=await price(),startStop=raw.stopPrice,end=clock()+TRAIL.followMs;let best=0,moved=0,changes=0,last=startStop;
+  for(;;){
+   await delay(IDLE_POLL_MS);
+   const m=mark();if(positive(m))best=Math.max(best,Math.round(dir*(m-start)/tickSize));
+   v=await read();
+   if(!v.position){note('the position closed while following',v);answer.follow={closedBy:'a stop, while following'};break;}
+   const o=v.raw.orders.find(x=>x.id===followId);
+   if(!o){note('the trailing stop disappeared',v);answer.follow={closedBy:null,disappeared:true};break;}
+   if(positive(o.stopPrice)&&o.stopPrice!==last){changes++;last=o.stopPrice;}
+   if(positive(startStop)&&positive(o.stopPrice))moved=Math.round(dir*(o.stopPrice-startStop)/tickSize);
+   if(best>=TRAIL.moved||clock()>=end){note('followed the market',v);break;}
+  }
+  answer.follow={marketTicks:best,stopTicks:moved,stopChanges:changes,...answer.follow};
+  const trails=moved>=1?'yes':best>=TRAIL.moved?'no':'unclear';
+  answer.follow.trails=trails;
+  if(v.position){
+   await send('Closing the position','Position/closeContract',{accountId:io.accountId,contractId});
+   await until(sizeIs(0),'The position did not close in time.');
+   v=await watch('position closed');
+  }
+  const left=find(v,label).length;
+  answer.afterClose={trailingStopLeft:left>0,ordersLeft:v.orders.length};
+  const how=trails==='yes'?'It followed the market ('+moved+' ticks for a '+best+'-tick move).':trails==='no'?'It did not follow a '+best+'-tick move.':'The market moved only '+best+' ticks, too little to see it follow; run it again.';
+  out.conclusion=label==='native stop'
+   ?'TopstepX turned the native stop into a trailing stop. '+how+' '+(left?'It was still there after the close.':'It was gone after the close.')
+   :'TopstepX kept the native stop as a plain stop'+(r?' (it accepted the request without changing the type)':'')+'. A separate trailing stop was placed. '+how+' '+(left?'It kept working after the position closed, so RR would have to cancel it.':'TopstepX cancelled it with the position.');
+  if(trails==='unclear')out.failed=true;
  }
  async function run(){
   if(used)throw Error('A test run can only start once.');used=true;

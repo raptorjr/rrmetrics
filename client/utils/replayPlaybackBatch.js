@@ -6,7 +6,7 @@ const {replayPerformance:perf}=require('./replayPerformance');
 const MAX_PLAYBACK_BATCH_FRAMES=20;
 const MAX_PLAYBACK_BATCH_MS=8;
 async function advancePlaybackBatch(initial,budget,session,{
- canContinue=()=>true,onFrame=()=>{},notice=null,now=()=>performance.now(),
+ canContinue=()=>true,onFrame=()=>{},afterFrame=null,notice=null,now=()=>performance.now(),
  maxFrames=MAX_PLAYBACK_BATCH_FRAMES,maxWorkMs=MAX_PLAYBACK_BATCH_MS,
 }={}){
  let model=initial,cost=0,frames=0,error='',fatal=false,finished=false,waiting=false,timeLimited=false;
@@ -31,6 +31,9 @@ async function advancePlaybackBatch(initial,budget,session,{
    // neither the position nor an intermediate candle reaches the screen.
    notice=riskNotice(previous.profile,previous.risk.events,result.risk,notice);
    onFrame(previous.state,model.state);
+   // Optional bookkeeping on the frame's completed marks, such as Trail.
+   // It may only return a state the engine itself produced.
+   const adjusted=afterFrame?.(model.state);if(adjusted)model={...model,state:adjusted};
   }catch(e){error=e?.message||String(e);fatal=true;break;}
   finally{perf.end(timing,'frameEvidence');}
   const problem=result.outcomes?.find(o=>o.error);

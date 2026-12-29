@@ -104,3 +104,20 @@ test('adding and removing a different browser market does not interrupt the exis
  b.release();await flush();emit(data('A',101));assert.deepEqual(events.map(n=>n.kind),['data','data','data']);
  assert.deepEqual(events.flatMap(n=>n.kind==='data'?n.trades.map(t=>t.sequence):[]),[1,2,3]);a.release();await flush();
 });
+test('a reader joining a running stream can read its newest live quote of the current epoch only',async()=>{
+ const h=new SharedMarketHub(),f=fake();
+ const viewer=h.subscribe(scope,f.adapter,['A'],()=>true,()=>{})!;assert.ok(await viewer.ready);
+ const quote=(ms:number,price:number):AdapterEvent=>({kind:'data',contractId:'A',trades:[],quote:{ms,price}});
+ f.send(quote(2000,100));f.send(quote(1500,99));
+ const later=h.subscribe(scope,f.adapter,['A'],()=>true,()=>{})!;assert.ok(await later.ready);
+ const seen=later.latest('A');
+ assert.equal(seen?.quote.price,100,'an older quote must not replace a newer one');
+ assert.equal(seen?.epoch,later.snapshot('A')?.epoch);
+ assert.equal(later.latest('B'),null);
+ f.send({kind:'gap',contractId:'A'});
+ assert.equal(later.latest('A'),null,'a gap ends the epoch and its quote');
+ f.send(quote(3000,101));
+ assert.equal(later.latest('A')?.quote.price,101);
+ later.release();assert.equal(later.latest('A'),null);
+ viewer.release();await flush();
+});

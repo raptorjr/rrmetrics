@@ -100,6 +100,17 @@ function initialRecoveredPriceEvent(event,channel,startedAt,receivedAt){
  const trades=event.trades.filter(t=>channel.epoch&&t.epoch===channel.epoch&&Number.isSafeInteger(t.sequence)&&t.sequence>0&&t.sequence<=channel.sequence&&fresh(t));
  return {...event,quote,trades};
 }
+// The server's newest live quote when this reader joined its running stream.
+// Accepted only from the same unbroken stream as the snapshot (epoch) and
+// only while the ordinary freshness rule accepts it, so a phone that wakes
+// does not wait for the next price change.
+function initialLatestPriceEvent(entry,channel,receivedAt){
+ const q=entry?.quote;
+ if(!q||!channel?.epoch||entry.epoch!==channel.epoch||!Number.isFinite(q.ms)||!Number.isFinite(q.price))return null;
+ if(!livePriceReadiness({contract:{id:entry.contractId},price:q.price,livePriceObservation:{contractId:entry.contractId,price:q.price,observedAt:q.ms,receivedAt}},entry.contractId,receivedAt).ready)return null;
+ return {contractId:entry.contractId,trades:[],quote:q,latest:true};
+}
+const tracePrice=fields=>{try{require('./tradingDiagnostics').record('market-price',fields);}catch{/* diagnostics never block prices */}};
 function createStreamingChartSource({request,readEvents,releaseView,signal,onChange,onStatus,onRevoked,now=Date.now,diagnostics=null}){
  const viewId=typeof globalThis.crypto?.randomUUID==='function'?globalThis.crypto.randomUUID():null;let revision=0;
  const nextView=()=>viewId?{id:viewId,revision:++revision}:undefined;
@@ -207,13 +218,19 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    for(const entry of batch.snapshots??[]){const ch=c.byContract.get(entry.contractId);if(ch){ch.baseline=entry.snapshot;if(entry.snapshot&&!entry.snapshot.invalid){ch.epoch=entry.snapshot.epoch;ch.sequence=entry.snapshot.sequence;}}}
    void initialize(c);
   }
-  for(const notice of batch.events){
+  const latest=[];
+  if(initial)for(const [contractId,ch] of c.byContract){
+   const entry=(batch.latest??[]).find(l=>l?.contractId===contractId),at=now(),event=initialLatestPriceEvent(entry,ch,at);
+   tracePrice({source:'server-latest',fresh:!!event,...(Number.isFinite(entry?.quote?.ms)?{ageMs:at-entry.quote.ms}:{}),sinceConnectMs:at-c.connectedAt});
+   if(event){latest.push(event);ch.priceTraced=true;}
+  }
+  for(const notice of [...latest,...batch.events]){
    const ch=c.byContract.get(notice.contractId);if(!ch)continue;
    const receivedAt=now();
    // A recovered initial frame overlaps the snapshot for candle volume,
    // not necessarily for live-price provenance. Filter its observations
    // more strictly than continuation events; do not refresh an old quote.
-   const event=ch.recovered&&initial?initialRecoveredPriceEvent(notice,ch,c.connectedAt,receivedAt):notice;
+   const event=notice.latest?notice:ch.recovered&&initial?initialRecoveredPriceEvent(notice,ch,c.connectedAt,receivedAt):notice;
    if(ch.recovered&&initial&&!event.quote&&!event.trades.length){if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote,receivedAt);ch.dirty=true;continue;}
    ch.receivedAt=receivedAt;ch.dirty=true;
    if(event.referenceQuote)ch.sessionQuote=retainSessionQuote(ch.sessionQuote,event.referenceQuote,ch.receivedAt);
@@ -249,7 +266,10 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    // Only actual quote/trade observations from the current relay cycle can
    // authorize a price. Provider time and browser receipt are both checked.
    const latest=ch.quote&&(!ch.lastTrade||ch.quote.ms>=ch.lastTrade.ms)?ch.quote:ch.lastTrade;
-   if(latest&&(latest===event.quote||latest===newestTrade)&&Number.isFinite(latest.ms)&&Number.isFinite(latest.price)&&latest.price>0)ch.livePriceObservation={contractId:event.contractId,price:latest.price,observedAt:latest.ms,receivedAt:ch.receivedAt};
+   if(latest&&(latest===event.quote||latest===newestTrade)&&Number.isFinite(latest.ms)&&Number.isFinite(latest.price)&&latest.price>0){
+    ch.livePriceObservation={contractId:event.contractId,price:latest.price,observedAt:latest.ms,receivedAt:ch.receivedAt};
+    if(!ch.priceTraced){ch.priceTraced=true;tracePrice({source:'stream-first',fresh:true,ageMs:ch.receivedAt-latest.ms,sinceConnectMs:ch.receivedAt-c.connectedAt});}
+   }
    ch.dailyChangeObservation=retainMarketObservation(ch.dailyChangeObservation,event.quote,newestTrade,ch.receivedAt);
   }
   update(c);
@@ -316,4 +336,4 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  function load(symbol){return Promise.resolve(streamed[symbol]??history[symbol]??rest.load(symbol));}
  return {start,load,setVisible,stop,resume,reconnect:()=>{if(!started){void start();return;}schedule(true);},readHistoricalPage:rest.readHistoricalPage,readRepresentativeArchive:rest.readRepresentativeArchive};
 }
-module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy,recoverObservedSeries,recoverObservedBaseline,applyObservedUpdate,initialRecoveredPriceEvent,marketReconnectDelay};
+module.exports={createStreamingChartSource,latestStreamPrice,initializeStreamSeries,createMarketReconnectPolicy,recoverObservedSeries,recoverObservedBaseline,applyObservedUpdate,initialRecoveredPriceEvent,initialLatestPriceEvent,marketReconnectDelay};

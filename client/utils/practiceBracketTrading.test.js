@@ -323,3 +323,23 @@ test('a TopstepX bracket nearer than the plan is said once, with the setting, an
  assert.deepEqual([ticks(t,'stop'),ticks(t,'target')],[-80,160]);
  const wide=topstep({risk:5000});assert.equal((await wide.engine.enter({direction:'long',quantity:1,seen:null,stopTicks:80,targetTicks:160})).message,'');
 });
+test('Trail moves every SL line by the same ticks, keeps the gaps and leaves the TP',async()=>{
+ const t=await opened();await ok(move(t,'stop',-100,-50,3));const native=t.view().stop.id,n=t.sent.length;
+ await ok(t.engine.trailStops({ticks:20,seen:t.seen()}));
+ assert.deepEqual(lines(t,'stop'),[[-80,3],[-30,3]]);assert.deepEqual(lines(t,'target'),[[150,6]]);
+ assert.equal(t.view().stop.id,native);assert.equal(t.view().inner.length,1);
+ assert.deepEqual(t.routes().slice(n),['Order/modify','Order/modify']);
+});
+test('Trail sends nothing when a line would reach the market, without an SL, or for an outdated position',async()=>{
+ const t=await opened();await ok(move(t,'stop',-100,-50,3));const n=t.sent.length;
+ const o=await t.engine.trailStops({ticks:50,seen:t.seen()});assert.equal(o.status,'blocked');assert.equal(o.code,'too-close');
+ assert.equal((await t.engine.trailStops({ticks:5,seen:{side:'long',size:2}})).status,'changed');
+ assert.equal((await t.engine.trailStops({ticks:0,seen:t.seen()})).status,'blocked');
+ assert.equal(t.sent.length,n);
+ const bare=await opened(2);await ok(bare.engine.setLine({kind:'stop',ticks:null}));const m=bare.sent.length;
+ const none=await bare.engine.trailStops({ticks:5,seen:bare.seen()});assert.equal(none.code,'no-stop');assert.equal(bare.sent.length,m);
+});
+test('Trail on a short position moves the SL down',async()=>{
+ const t=topstep();await ok(t.engine.enter({direction:'short',quantity:2,seen:null,stopTicks:40,targetTicks:80}));
+ await ok(t.engine.trailStops({ticks:10,seen:t.seen()}));assert.equal(ticks(t,'stop'),30);
+});

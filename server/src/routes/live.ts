@@ -1143,7 +1143,7 @@ live.post('/api/live/market-events',async c=>{
    if(!lease){reason='Market subscription unavailable';await finish();return;}
    if(await lease.ready&&!controller.signal.aborted&&!events.ended()&&authorized()&&!events.failed()){
     const snapshot=(contractId:string,_window?:number,minutes?:ReadonlySet<number>)=>lease!.snapshot(contractId,snapshotMinutes,minutes);
-    const baseline=events.initial(ids,snapshot);
+    const baseline=events.initial(ids,snapshot,contractId=>lease!.latest(contractId));
     await stream.writeSSE({data:JSON.stringify({status:'connected',...baseline})});
     await runMarketRelayLoop({wait:wake.wait,sleep:async ms=>{await stream.sleep(ms);},active:()=>!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed(),next:()=>events.continuation(snapshot),write:batch=>stream.writeSSE({data:JSON.stringify({status:'connected',...batch})})});
    }

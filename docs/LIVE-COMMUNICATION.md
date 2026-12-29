@@ -241,3 +241,12 @@ Read-only. Each REST mirror read with a ready hub and a barrier compares the mod
 
 ## PERF-05 — market events WebSocket (2026-12-19)
 `MARKET_RELAY_PATH=/api/live/market-events-ws` via `installMarketRelaySocket` (generalized `installRelaySocket` in `UserRelaySocket.ts`): upgrade gate identical to the account relay; subscription keys limited to connectionId, contractIds, continuity, view, snapshotMinutes (full validation stays in the route); `createMarketRelayRequest` builds the in-process POST with `transport:'websocket'`; capacity 16, maxPayload 4096, frame/buffer limit 8 MB. Client `readMarketRelaySocket` (statuses incl. replaced/rate-limited, same validator as SSE, close 1000 = normal end) used by `readMarketEvents({preferSocket:true})` from LiveAccountMirror; pre-first-frame failure → SSE and a 5 min socket back-off. `RelayProbeSocket` now skips both production relay paths. Owner check after deploy: DevTools → Network → WS shows `market-events-ws`; charts and prices behave as before.
+
+## Newest price at connect (2026-12-29)
+
+Problem report after a phone wake: account back in 0.3 s, but the order ticket waited 14.4 s for "a fresh WebSocket quote or trade" although the server kept the chart's market lease (24 h resume grace) and its provider stream ran throughout. Cause: the initial market frame carried only notices received since the new reader attached, and the browser refused anything observed before the connection opened.
+
+- The hub keeps the newest live quote per contract for the current epoch, cleared on a gap or stop. It is never a reference quote.
+- The first frame of a continuity reader includes `latest: [{contractId, epoch, quote}]` when the quote is less than 15 s old by the server clock.
+- The browser accepts it only if `epoch` equals the snapshot epoch and `livePriceReadiness` accepts it at receipt. Otherwise the ticket waits as before.
+- Trace: `market-price` events, `source` `server-latest` or `stream-first`, with `ageMs` and `sinceConnectMs`.

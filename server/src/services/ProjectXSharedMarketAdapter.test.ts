@@ -129,3 +129,15 @@ test('same-message bid and ask pass through the shared market relay without addi
   assert.equal(f.calls.length,2);
  }finally{lease.release();await flush();}
 });
+test('the initial frame carries the newest live quote with its epoch only while it is recent',()=>{
+ let clock=20000;
+ const events=createProjectXNoticeBuffer(100,true,()=>clock);
+ const latest=(id:string)=>id==='A'?{epoch:'e1',quote:{ms:10000,price:3606.9}}:null;
+ const frame=events.initial(['A','B'],()=>null,latest) as {latest?:unknown[]};
+ assert.deepEqual(frame.latest,[{contractId:'A',epoch:'e1',quote:{ms:10000,price:3606.9}}]);
+ clock=25000;
+ const old=createProjectXNoticeBuffer(100,true,()=>clock).initial(['A'],()=>null,latest) as {latest?:unknown[]};
+ assert.equal(old.latest,undefined,'a quote 15 s old or more is not sent');
+ const legacy=createProjectXNoticeBuffer(100,false,()=>clock).initial(['A'],()=>null,latest) as {latest?:unknown[]};
+ assert.equal(legacy.latest,undefined);
+});

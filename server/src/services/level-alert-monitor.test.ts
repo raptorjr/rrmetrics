@@ -82,3 +82,31 @@ test('stale and future trade timestamps cannot cause a crossing or bridge a base
  f.tick(7,99);f.tick(8,100);assert.equal(f.alerts.events('owner',f.id).length,1);
  }finally{f.monitor.close();f.db.close();}
 });
+test('close alerts: quiet candles close on time and uncertain candles are read once from the provider',async()=>{
+ const db=new Database(':memory:');db.pragma('foreign_keys=ON');
+ db.exec("CREATE TABLE profiles(id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('owner'); CREATE TABLE broker_connections(id TEXT PRIMARY KEY,owner TEXT,broker TEXT); INSERT INTO broker_connections VALUES ('one','owner','projectx');");
+ new DeviceAuthStore(db).registerVerified('owner',{id:'device',name:'phone',origin,rpId:'rr.example',publicKey:Uint8Array.from([1]),counter:0});
+ const grants=new MonitorGrantStore(db),alerts=new LevelAlertStore(db),M=60000,T0=Date.parse('2026-12-28T15:00:00Z');
+ const id=alerts.create('owner',{market,name:'Close',direction:'above',level:100,condition:'cross',onClose:true,timeframe:'5m'})!;
+ let now=T0+2*M;const reads:number[][]=[],sent:string[]=[];
+ const answers:({open:number;close:number}|null)[]=[null,{open:99,close:101}];
+ const resolve:MonitorResolver=async(_g,desired)=>({version:'fixture',contracts:desired,authorized:()=>true,acquire:()=>({ready:Promise.resolve(true),release:()=>{}})});
+ const monitor=new BackgroundAlertMonitor(grants,alerts,()=>origin,resolve,()=>now,60000,(_g,e)=>sent.push(e.id),async(_g,contractId,start,end)=>{reads.push([start,end]);assert.equal(contractId,'A');return answers.shift()??null;});
+ const settle=()=>new Promise(r=>setImmediate(r));
+ try{
+  grants.enable('owner','projectx','one','device',origin);
+  await monitor.poll();await settle();
+  await monitor.poll(); // listening: the forming candle is now watched
+  now=T0+5*M+3000;await monitor.poll();
+  assert.equal(reads.length,0,'the provider gets a moment to finish the candle');
+  now=T0+5*M+5000;await monitor.poll();await settle();
+  assert.deepEqual(reads,[[T0,T0+5*M]]);
+  assert.equal(sent.length,0,'no candle yet: one later retry');
+  now=T0+5*M+20000;await monitor.poll();await settle();
+  assert.equal(reads.length,2);
+  assert.equal(sent.length,1);
+  assert.equal(alerts.events('owner',id)[0].close_timeframe,'5m');
+  now=T0+5*M+40000;await monitor.poll();await settle();
+  assert.equal(reads.length,2,'nothing more to read');
+ }finally{monitor.close();db.close();}
+});

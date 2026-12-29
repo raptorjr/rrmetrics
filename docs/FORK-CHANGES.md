@@ -30,6 +30,123 @@
 - Own rule sets: create, edit (new immutable version) and archive, as with personal risk profiles. Only a rule set's current version starts a new journey; a journey keeps its own copy, so later edits never change it.
 - Creating a journey checks that its budget covers the first Combine, charges it to the journey ledger and opens Combine 1 as an ordinary practice account with the size's starting balance. If no practice data fits, nothing is saved.
 - API: `/api/prop/rule-sets` (GET, POST, PUT /:id, DELETE /:id) and `/api/prop/journeys` (GET, GET /:id, POST).
+## Each timeframe keeps its own price scale (2026-12-29)
+
+- The price scale now belongs to the timeframe too. If you dragged the price axis on 1h, that range no longer follows you to 5m; going back to 1h brings it back, and a timeframe left fitted comes back fitted.
+- A timeframe you have not opened yet is fitted to its own bars instead of taking the last timeframe's range.
+- TradeCanvas fork commit e2eeeae (on top of the drawing-options fix ae2e100). Live no longer puts the old timeframe's price range back after loading the new timeframe's history.
+
+## Drawing settings carry over to the next drawing (2026-12-29)
+
+- A tool option changed in a drawing's settings dialog and confirmed with OK, such as switching off the price on a horizontal ray, is now used for the next drawing of that tool too, on the phone and the desktop. Before, only the colour, width and line style carried over; options needed Save as default. Cancel keeps nothing.
+- TradeCanvas fork commit ae2e100 (on top of 243e44a). Kept in the browser like the remembered colour.
+
+## Each timeframe comes back to its own view (2026-12-29)
+
+- A timeframe you have already looked at now comes back exactly as you left it: its own zoom, and either the latest bar at the same distance from the right edge (it keeps following new bars) or the same moment in the past. Before, it opened where the previous timeframe was looking, so a 5m chart set up at the latest bar could come back with the latest bar off screen after looking at 1h.
+- A timeframe you have not opened yet still opens where the last one was looking.
+- TradeCanvas fork commit 243e44a.
+
+## Order ticket ready at once after a wake: the server's newest price (2026-12-29)
+
+- After a wake or a new page load the order ticket waited for the next price change before it allowed trading, because a quote heard before the connection opened was never used. In a quiet market this took 3–14 s although the server's price stream was running the whole time.
+- The server now sends its newest live quote with the first market frame, together with the stream's epoch, when the quote is less than 15 s old. The browser uses it only when the epoch matches the candle snapshot (same unbroken stream) and the normal freshness check accepts it. Reference quotes, REST prices and candle closes are still never used, and the 15 s limit for trading is unchanged.
+- The problem report now shows the market price at connect: `market-price` with `source` `server-latest` (sent quote, its age, accepted or not) and `stream-first` (first stream price, time since connect).
+- Server: `SharedMarketHub` lease `latest()`, `createProjectXNoticeBuffer().initial(…, latest)`. Browser: `initialLatestPriceEvent` in `client/utils/liveStreamingCharts.js`.
+
+## Charts keep their place when the timeframe changes (2026-12-29)
+
+- Changing the timeframe in Live, Demo and Virtual Trading (phone and desktop) opens the new timeframe centred on the moment you were looking at. If you were at the latest bar, you stay at the latest bar.
+- Each timeframe keeps its own zoom: zoom out on 1h, go to 1m and back, and 1h is zoomed out again. The zooms are kept while the chart is open, not after a reload.
+- If the new timeframe's history does not reach that moment yet, the chart opens at its first bar and moves on to the moment as older bars load, unless you move the chart first. Switching back and forth without touching the chart returns to the same moment.
+- TradeCanvas: `Chart.setRememberTimeframeViews(true)` (fork commit bf90e7f). Live's own step that jumped to the latest bar after a timeframe change is now only used when the data source changes for the same timeframe.
+
+## Phone wake: data back as soon as the server answers (2026-12-29)
+
+- After a longer phone sleep the first requests fail while the network comes back, and each part of Live (account, journal, chart executions, drawings, price alerts, order preferences, layout) then waited out its own retry: 2 s, 5 s, 15 s. Orders could appear 15–20 s after the wake although the server already had them.
+- Now a request that got no answer at all (network error or timeout) retries every second for the first 30 s after a wake, and as soon as any request or relay frame reaches the server again, every such waiting retry runs at once. The account cache is read straight away.
+- HTTP errors, invalid answers and server limits (429, retry-after) keep their own delays, and nothing is released on ordinary successful polls, so no route is polled faster in normal use. Only the server is asked, never TopstepX.
+- `client/utils/recovery.js` (`scheduleRead`, `onServerReachable`, `serverReachable`); tests in `client/utils/recoveryWake.test.js`. Details in `docs/MOBILE-RECOVERY.md`.
+
+## Ticket overlays readable; closed cover over the whole ticket (2026-12-29)
+
+- The overlays on the order ticket had no background at all: `--bg-surface` holds an "r g b" triplet, so `color-mix()` with it was invalid CSS. They now use `rgb(var(--bg-surface) / …)`. This fixes the closed cover, the notice over Buy/Sell (now 92 % opaque and a little larger), the Virtual suspension overlay and the waiting-for-execution overlay.
+- The closed cover is large text over the whole ticket, and it shows even with a position or order (Topstep flattens everything before the close). Still not during the flattening window.
+
+## Trail in the normal Virtual Trading workspace (2026-12-28)
+
+- The Trail button and the chart menu's "Trail the stop-loss" / "Stop trailing the stop-loss" now also work in the shared V3 Virtual Trading workspace, where new sessions open. Before, Trail was only in the older single-market workspace. Split SL levels move together and keep their gaps; the TP stays; a step that would reach the market waits for the next candle.
+- During playback the SL follows every replayed candle, not only the ones drawn on screen. Trail is kept in the open tab only and is not saved with the session, as in Live.
+- Browser check: `scripts/trail-preview.cjs` (Live against an offline TopstepX, and `--virtual`) on phone and desktop sizes, run in CI.
+
+## Order ticket covered while trading is closed (2026-12-28)
+
+- While the market or Topstep trading is closed, a semi-transparent overlay covers the whole order ticket with "Market closed", "Topstep trading closed", "Weekend closure" or the holiday name. It is not shown during the flattening window, or while a position or working order is open, so those stay manageable.
+
+## Trading connection: the reason is shown, nothing jumps (2026-12-28)
+
+- The "Practice device execution · Retry connection" row above the order ticket is gone. While connecting, and after a failed connection, the message covers the Buy/Sell buttons, with Retry beside it. The read-only line is hidden while such a message shows.
+- A failed connection now says why (for example "TopstepX says this account cannot trade right now", "TopstepX sign-in failed", "The unlock was cancelled") instead of a general text, and the reason goes into the trading trace. The account check itself is unchanged.
+
+## Order ticket messages no longer move the controls (2026-12-28)
+
+- No more text after a successful action ("Position closed…", Close all's "everything is closed"); the chart and Open positions already show the result. The help line about editing working orders is gone, and Close all's two-tap warning is only the button's own "Tap again to close all".
+- When both Buy and Sell are unavailable, the reason covers those buttons: waiting for TopstepX, another device's unfinished order, waiting for account data, loading preferences, paused for no fresh price.
+- Errors, a Close all problem and the trail, drawing and checklist warnings float above the Buy/Sell row in the shared ticket (Live and Virtual). Errors stay until × is tapped; warnings fade after 8 s.
+- The locked-submission recovery box stays inline, since it has the recovery buttons.
+
+## Order ticket: fewer lines when trading is closed, no hidden orders (2026-12-28)
+
+- The "Practice entry paused · Topstep trading closed" line under the order ticket is gone; the status under the chart already says when trading resumes. Other paused reasons (waiting for account data, no fresh price) still show.
+- Working orders lists only orders that are on the chart. A Position Bracket leg parked far away, which the chart does not draw, is no longer listed as "hidden · no SL/TP".
+
+## Trail button: the SL follows the market (2026-12-28)
+
+- A **Trail** button next to BE (Live on TopstepX and Virtual Trading) and a "Trail the stop-loss" chart menu item. While on, every SL line moves with the market's best price, keeping its distance and the gaps between split lines; it never moves back. Turn it off with the same button; it turns off by itself when the position closes.
+- It works while RR is open on that device. Otherwise the stops stay where they were. TopstepX's own trailing stop is not used, because it is left working after the position closes (Practice test 15).
+- The Trailing stop… and Bracket order… buttons, and the chart menu's trailing and bracket entries, are gone.
+- Design: [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md), "Trail".
+
+## Practice test 15: trailing stop with a Position Bracket (2026-12-28)
+
+- New discovery test under Developer tools → Independent order tests, selected by default. With 1 contract and the automatic Position Bracket it asks TopstepX to turn the native stop into a trailing stop; if that does not happen it places a separate trailing stop, checks that it follows the market, and whether TopstepX cancels it with the position. Answers decide how trailing stops work without Auto OCO. Details: [ORDER-LIFECYCLE-ACCEPTANCE.md](ORDER-LIFECYCLE-ACCEPTANCE.md), test 15.
+
+## Inactivity alerts: accounts grouped by provider (2026-12-28)
+
+- The account picker under Alerts → + Add alert → Activity is grouped by provider (TopstepX, CSV import, other brokers), with the same names as account management, which now shares the naming helper (`client/utils/providerLabel.js`). TradeZella history is left out: it is a one-time move into RR and never gets new trades.
+- Each watched account in the Activity section shows its provider in small text.
+
+## Close all's "done" message goes by itself (2026-12-28)
+
+- After Close all, "Account was already flat" or "Account verified flat" stayed until the page was reloaded. It now goes after 6 seconds. A problem, or a flat account with an unresolved RR order, stays until the next Close all.
+
+## A waiting order dropped across the price changes type (2026-12-28)
+
+- Dragging a waiting limit or stop entry across the current price was refused ("A buy limit goes below the current price"). It now becomes the other type at the dropped price and keeps waiting with its planned SL and TP: a buy limit dragged above the price is a buy stop there, a sell stop dragged above the price a sell limit. It never enters at once; a market order is one tap away for that.
+- TopstepX cannot change an order's type, so RR cancels the order and then places the new one. If TopstepX refuses the new one, RR says that nothing is waiting now.
+
+## Live chart status dot shows only problems (2026-12-28)
+
+- The chart's always-green "Live" dot and word are gone. In their place RR shows its own dot on the status bar, and only while something is wrong for at least 5 seconds, so a normal reconnect, a chart opening or the phone coming back doesn't flash it.
+- Amber: the chart's market data is late, stale, reconnecting or disconnected while the market is open. Red: the TopstepX account stream is offline, reconnecting or refreshing, so RR can't confirm orders and positions straight away. Red wins when both are wrong.
+- Desktop shows the dot with a short word ("Data delayed", "Trading offline"); the phone shows the dot alone, and a tap opens the details. Hovering gives the details on both. The market's own closed state is not a problem.
+- Logic in `client/utils/liveHealth.js`, the status bar item in `client/utils/liveHealthItem.js`.
+
+## Inactivity alerts for funded accounts (2026-12-28)
+
+- Prop firms close funded accounts that go too long without a trade (Topstep: an XFA traded less than once every 30 days "may be closed"). RR now warns before that happens. Every account marked XFA is watched automatically; any other account, for instance a funded account at another firm, can be added in Alerts → + Add alert → Activity.
+- The clock is the newest trade RR has in the journal for the account, in calendar days. The rule is the user's own per account: "trade at least every N days" (default 30) and "warn M days before" (default 7). Nothing is Topstep-specific, so other firms' rules are just other numbers.
+- A phone notification comes once when the warning time starts and once more on the last day, between 09:00 and 21:00 in the user's display time zone (sooner if the deadline is under 12 hours away). A new trade starts the clock again. Alerts shows an Activity section; days left appear from three days before the first warning, and a warning line is shown while one is due.
+- TopstepX lists only active accounts. RR remembers that list from the reads it already makes (journal sync and connection status), so a lost or closed XFA goes quiet. No extra provider requests. For providers without such a list the warnings stop once the limit has passed.
+- If the journal is not synced, a warning can come although a trade was made; it cannot come late for that reason.
+- Database: one new table, `rr_account_inactivity` (per user and RR account key: on/off, limit, warning days, provider-active flag, last warning sent). Additive and safe to run twice; nothing existing changes. Design: [ACCOUNT-INACTIVITY-ALERTS.md](ACCOUNT-INACTIVITY-ALERTS.md).
+
+## Close above and close below alerts (2026-12-28)
+
+- A price alert can now fire on a candle close: **Close above** fires when a candle opens at or below the level and closes above it; **Close below** is the mirror image. A candle that gaps open across the level does not count. The candle is the alert's own timeframe (1 minute to 1 day), with the same boundaries as the chart; the daily candle closes at the 16:00 Chicago close.
+- Choose it with "When" when adding a price alert, or switch an existing Touch alert in its row. The timeframe picker of a close alert only offers timeframes with a fixed candle. Changing the timeframe or the type starts the alert afresh and keeps it armed.
+- The server decides from the live trades when it saw the whole candle. Otherwise, for example when the alert was created mid-candle or the stream had a gap, it reads that one candle from TopstepX a few seconds after the close. The phone message reads "Closed above 3650 on 5m · Close 3651.2".
+- Database: one new column on alerts (`on_close`, default 0) and one on alert events (`close_timeframe`). Additive and safe to run twice; existing alerts are unchanged.
 
 ## A simpler order panel: SL/TP in order entry (2026-12-28)
 

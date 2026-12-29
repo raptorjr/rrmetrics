@@ -66,6 +66,7 @@ function practiceChartMenu(context,read,{nativeAggregate=false}={}){
  const closeAllowed=s=>s.canClose&&(!nativeAggregate||!!coordinatedNativeRequest(s,s.position?.quantity));
  if(position&&closeAllowed(opened))items.push({label:'Close position',onSelect:invoke(s=>s.close(position.id),closeAllowed)});
  if(!nativeAggregate&&opened.canBreakeven)items.push({label:'Move to breakeven',onSelect:invoke(s=>s.breakeven(),s=>s.canBreakeven)});
+ if(!nativeAggregate&&position&&(opened.canTrail||opened.trailing))items.push({label:opened.trailing?'Stop trailing the stop-loss':'Trail the stop-loss',onSelect:invoke(s=>s.toggleTrail(),s=>s.canTrail||s.trailing)});
  const name=o=>o.providerType===5?(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' trailing stop · distance '+formatMarketPrice(o.trailDistance,spec.decimals):(o.exitRole==='SL'?'stop-loss':o.exitRole==='TP'?'take-profit':(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' '+(o.providerType===1?'limit':'stop'))+' @ '+formatMarketPrice(o.rawPrice,spec.decimals);
  for(const o of (nativeAggregate?[]:orders.filter(o=>manageableOrder(o)&&!opened.isHidden?.(o)))){
   if(o.providerType===5&&opened.canEditTrail?.(o))items.push({label:'Edit '+name(o),onSelect:invoke(s=>s.modify(o.id),s=>s.canEditTrail?.(s.orders.find(row=>row.providerId===o.providerId)))});
@@ -80,11 +81,8 @@ function practiceChartMenu(context,read,{nativeAggregate=false}={}){
   }
   items.push({label:'Cancel '+name(o),onSelect:invoke(s=>s.cancel(o.id),s=>manageableOrder(s.orders.find(row=>row.providerId===o.providerId)))});
  }
- if(opened.entryReady&&!position&&!orders.length&&opened.openBracket)items.push({label:'Bracket order…',onSelect:invoke(s=>s.openBracket(clicked),s=>s.entryReady&&!s.position&&!s.orders.length)});
- if(opened.entryReady&&!position&&!orders.length&&opened.openTrail){
-  const side=clicked>price?'buy':clicked<price?'sell':null;
-  if(side)items.push({label:(side==='buy'?'Buy':'Sell')+' trailing stop…',onSelect:invoke(s=>s.openTrail(side,clicked),s=>!s.position&&!s.orders.length&&(side==='buy'?clicked>s.price:clicked<s.price))});
- }
+ // New bracket and trailing entries left the menu (owner, 2026-12-28): SL
+ // and TP are set at the order, and Trail follows an open position.
  const allow=(s,draft)=>practiceChartDraftAllowed(s,draft)&&(!nativeAggregate||!!coordinatedNativeDraft(s,draft)||!!nativeEntryAction(s,draft));
  if(opened.entryReady)items.push(...replayOrderMenu(clicked,price,presets,quantity,v=>formatMarketPrice(v,spec.decimals),draft=>invoke(s=>s.submit(draft),s=>allow(s,draft))(),{spec,position,maxQuantity,allowDraft:draft=>allow(opened,draft)}));
  return items;

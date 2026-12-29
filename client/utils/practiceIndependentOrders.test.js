@@ -6,13 +6,13 @@ const {createIndependentOrderTests}=require('./practiceIndependentOrders');
 const accountId=77,contractId='CON.F.US.MGC.G27',tick=.1,mark=3642.4;
 const round=v=>Number(v.toPrecision(14));
 // net: automatic position bracket. linked: provider also manages separate orders.
-function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=null,moveStop='yes',target=false,moveTarget=true,cancelTarget='yes',shrink=true,targetReturns=false,hits=null,farLimit=Infinity,farTargetLimit=Infinity,resetOnAdd=false,failFirstClose=false,stuckOrder=false,limitReads=0,orders=[],positions=[]}={}){
+function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=null,moveStop='yes',target=false,moveTarget=true,cancelTarget='yes',shrink=true,targetReturns=false,hits=null,farLimit=Infinity,farTargetLimit=Infinity,trail='refuse',trailGoesWithPosition=false,marks=null,resetOnAdd=false,failFirstClose=false,stuckOrder=false,limitReads=0,orders=[],positions=[]}={}){
  let next=100,closeFailures=failFirstClose?1:0,reads=limitReads,at=0;const calls=[];
  const mine=new Set();
  const native=o=>!mine.has(o.id);
  const sync=(opened=false)=>{
   const p=positions[0];
-  if(!p){orders=orders.filter(o=>!native(o)&&!linked);return;}
+  if(!p){orders=orders.filter(o=>!native(o)&&!linked&&!(trailGoesWithPosition&&o.type===5));return;}
   if(opened&&net&&(netOnReverse||p.type===1))orders.push({id:next++,accountId,contractId,type:4,side:p.type===1?1:0,size:p.size,status:1,stopPrice:round(p.averagePrice-(p.type===1?1:-1)*(risk?risk/p.size:250)*tick),limitPrice:null});
   if((opened||(targetReturns&&!orders.some(o=>native(o)&&o.type===1)))&&target)orders.push({id:next++,accountId,contractId,type:1,side:p.type===1?1:0,size:p.size,status:1,limitPrice:round(p.averagePrice+(p.type===1?1:-1)*(risk/p.size)*tick),stopPrice:null});
   if(shrink)orders=orders.map(o=>native(o)||linked?{...o,size:p.size}:o);
@@ -34,7 +34,8 @@ function gateway({net=true,linked=false,netOnReverse=true,practice=true,risk=nul
   if(route==='Account/search')payload={accounts:[{id:accountId,name:practice?'PRAC-V2-1':'50KTC-1',simulated:true,canTrade:true,isVisible:true}]};
   else if(route==='Order/v2/query'){if(reads-->0)return {ok:false,status:429,json:async()=>({})};payload={orders,totalCount:orders.length};}
   else if(route==='Position/searchOpen')payload={positions};
-  else if(route==='Order/place'){const id=next++;payload={orderId:id};if(b.type===2)trade(b.side,b.size,mark);else{mine.add(id);orders.push({id,accountId,contractId,type:b.type,side:b.side,size:b.size,status:1,limitPrice:b.limitPrice,stopPrice:b.stopPrice});}if(resetOnAdd&&b.type===2){const p=positions[0];orders=orders.map(o=>native(o)&&p?{...o,stopPrice:round(p.averagePrice-(p.type===1?1:-1)*risk/p.size*tick)}:o);}}
+  else if(route==='Order/place'){const id=next++;payload={orderId:id};if(b.type===2)trade(b.side,b.size,mark);else{mine.add(id);orders.push({id,accountId,contractId,type:b.type,side:b.side,size:b.size,status:1,limitPrice:b.limitPrice,stopPrice:b.type===5?b.trailPrice:b.stopPrice,...(b.type===5?{trailPrice:round(Math.abs(mark-b.trailPrice))}:{})});}if(resetOnAdd&&b.type===2){const p=positions[0];orders=orders.map(o=>native(o)&&p?{...o,stopPrice:round(p.averagePrice-(p.type===1?1:-1)*risk/p.size*tick)}:o);}}
+  else if(route==='Order/modify'&&b.trailPrice!=null){const o=orders.find(x=>x.id===b.orderId);if(trail==='native'&&o&&native(o)){o.type=5;o.trailPrice=round(Math.abs(mark-b.trailPrice));}else if(trail!=='ignore')ok=false;}
   else if(route==='Order/modify'){const o=orders.find(x=>x.id===b.orderId);if(b.stopPrice!=null){assert.ok(o.side===1?b.stopPrice<mark:b.stopPrice>mark);if(moveStop==='no'||Math.abs(b.stopPrice-mark)/tick>farLimit+.5)ok=false;else if(moveStop==='yes')o.stopPrice=b.stopPrice;return {ok:true,status:200,json:async()=>({success:ok,errorCode:ok?0:2})};}if(native(o)){assert.ok(o.side===1?b.limitPrice>mark:b.limitPrice<mark);if(moveTarget&&Math.abs(b.limitPrice-mark)/tick<=farTargetLimit+.5)o.limitPrice=b.limitPrice;else ok=false;return {ok:true,status:200,json:async()=>({success:ok,errorCode:ok?0:2})};}orders=orders.filter(x=>x!==o);assert.ok(o.side===1?b.limitPrice<mark:b.limitPrice>mark);trade(o.side,o.size,mark);}
   else if(route==='Order/cancel'){const o=orders.find(x=>x.id===b.orderId);if(positions.length&&o&&native(o)&&cancelTarget!=='yes'){if(cancelTarget==='no')ok=false;else orders=orders.filter(x=>!native(x));}else if(!stuckOrder)orders=orders.filter(o=>o.id!==b.orderId);}
   else if(route==='Position/partialCloseContract')trade(positions[0].type===1?1:0,b.size,mark);
@@ -193,4 +194,49 @@ test('far distance: each side stops at its own limit and the refusal is an answe
  assert.equal(t.refusal,undefined);assert.deepEqual(g.state(),{orders:[],positions:[]});
  const none=await run(gateway({risk:500,target:true,moveStop:'no',moveTarget:false}),{tests:['far']}).run();
  assert.match(none.tests[0].conclusion,/SL could not be moved to 1000.*TP could not be moved.*could not both be moved back/);
+});
+
+// Test 15. markAt moves the market (and trailing stops with it) as time passes.
+function trailRun(opts,side='buy'){
+ const g=gateway(opts);let now=mark,peak=mark,t0=null;const dir=side==='buy'?1:-1;
+ // The market starts moving once a trailing stop exists.
+ const move=()=>{if(t0===null){if(!g.state().orders.some(o=>o.type===5))return mark;t0=g.clock();}const t=g.clock()-t0;now=round(mark+dir*(opts.rise??0)*Math.min(t/20000,1)*tick);if(dir*(now-peak)>0){const step=now-peak;peak=now;if(opts.follows!==false)for(const o of g.state().orders)if(o.type===5)o.stopPrice=round(o.stopPrice+step);}return now;};
+ return {g,r:createIndependentOrderTests({io:g.io,closeAll:g.closeAll,contractId,tickSize:tick,mark:move,delay:g.delay,clock:g.clock,side,tests:['trail']}).run()};
+}
+test('trailing: a native stop that becomes a trailing stop is the answer, for buys and sells',async()=>{
+ for(const side of ['buy','sell']){
+  const {g,r:p}=trailRun({trail:'native',rise:8},side),r=await p;
+  assert.equal(r.status,'passed',JSON.stringify(r));
+  const t=r.tests[0];
+  assert.equal(t.answer.nativeToTrailing.nowIs,'trailing');assert.equal(t.answer.nativeToTrailing.trailTicks,100);
+  assert.equal(t.answer.follow.trails,'yes');assert.equal(t.answer.separate,undefined);
+  assert.match(t.conclusion,/turned the native stop into a trailing stop.*followed.*gone after the close/);
+  assert.ok(!g.sent().includes('Order/place')||g.calls.filter(c=>c.route==='Order/place').every(c=>c.b.type===2));
+  assert.deepEqual(g.state(),{orders:[],positions:[]});
+ }
+});
+test('trailing: a refused change leads to a separate trailing stop that is left after the close',async()=>{
+ const {g,r:p}=trailRun({rise:8}),r=await p,t=r.tests[0];
+ assert.equal(r.status,'passed',JSON.stringify(r));
+ assert.equal(t.answer.nativeToTrailing.accepted,false);assert.equal(t.answer.nativeToTrailing.nowIs,'stop');
+ assert.deepEqual(t.answer.separate,{nowIs:'trailing',trailTicks:100,size:1,nativeStop:1});
+ const placed=g.calls.find(c=>c.route==='Order/place'&&c.b.type===5).b;
+ assert.equal(placed.side,1);assert.ok(placed.trailPrice<mark);
+ assert.equal(t.answer.afterClose.trailingStopLeft,true);assert.match(t.conclusion,/kept working after the position closed/);
+ assert.deepEqual(g.state(),{orders:[],positions:[]});
+});
+test('trailing: an ignored change, a provider that cancels it with the position, and a stop that does not follow',async()=>{
+ let r=await trailRun({trail:'ignore',trailGoesWithPosition:true,rise:8}).r;
+ assert.match(r.tests[0].conclusion,/accepted the request without changing the type.*cancelled it with the position/);
+ r=await trailRun({rise:8,follows:false}).r;
+ assert.equal(r.tests[0].answer.follow.trails,'no');assert.match(r.tests[0].conclusion,/did not follow/);
+});
+test('trailing: a quiet market is an unclear answer to run again, and still ends flat',async()=>{
+ const {g,r:p}=trailRun({rise:0}),r=await p;
+ assert.equal(r.status,'failed');assert.equal(r.tests[0].answer.follow.trails,'unclear');assert.match(r.tests[0].conclusion,/run it again/);
+ assert.deepEqual(g.state(),{orders:[],positions:[]});
+});
+test('trailing: without the automatic bracket nothing but the entry is sent',async()=>{
+ const g=gateway({net:false}),r=await run(g,{tests:['trail']}).run();
+ assert.match(r.tests[0].reason,/automatic bracket/);assert.deepEqual(g.sent(),['Order/place','Position/closeContract']);
 });

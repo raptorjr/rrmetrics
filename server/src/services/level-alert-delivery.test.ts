@@ -63,3 +63,8 @@ test('alert payload uses bounded text and the trusted Live route',()=>{
  const payload=levelPushPayload(origin,{name:'Gold high',contract_id:'A',direction:'above',level:100,price:101});
  assert.equal(payload.notification.navigate,origin+'/trades?tab=live');assert.match(payload.notification.body,/Trade 101/);
 });
+test('close alert payload names the close, the timeframe and the closing price',()=>{
+ const body=levelPushPayload(origin,{name:'Gold close',contract_id:'A',direction:'below',level:100,price:99.5,condition:'cross',close_timeframe:'15m'}).notification.body;
+ assert.equal(body,'A · Closed below 100 on 15m · Close 99.5');
+ assert.match(levelPushPayload(origin,{name:'Gold',contract_id:'A',direction:'above',level:100,price:101,close_timeframe:null}).notification.body,/Reached or crossed above 100 · Trade 101/);
+});

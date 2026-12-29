@@ -90,3 +90,52 @@ test('checkpoint round trip validates split coverage, persists partial fill IDs 
   const bad=JSON.parse(JSON.stringify(cp));change(bad);assert.throws(()=>validateMarketExecution(bad,[]));
  }
 });
+const {trailMarketStops}=require('./multiMarketReplay');
+test('V3 Trail moves every split SL the same ticks, keeps gaps and TP, and skips a move that reaches the mark',()=>{
+ let s=start();
+ s=move(s,'stop',90,94,2);s=move(s,'stop',90,92,1);
+ assert.deepEqual(levels(s,'stop'),[[90,2],[92,1],[94,2]]);
+ const ticks=4/spec.tickSize;
+ s=result(trailMarketStops(s,key,p(s).id,ticks));
+ assert.deepEqual(levels(s,'stop'),[[94,2],[96,1],[98,2]]);
+ assert.deepEqual(levels(s,'target'),[[110,5]]);
+ assert.equal(p(s).stopPrice,94,'the scalar SL stays the farthest level');
+ // The nearest line would reach the market at 100: nothing changes.
+ assert.deepEqual(trailMarketStops(s,key,p(s).id,2/spec.tickSize),{skip:true});
+ assert.equal(trailMarketStops(s,key,'other',1).code,'closed');
+});
+test('V3 Trail on a short moves the SL down, and a plain stop moves too',()=>{
+ let s=start('short');
+ s=result(trailMarketStops(s,key,p(s).id,5/spec.tickSize));
+ assert.deepEqual(levels(s,'stop'),[[105,5]]);
+ assert.deepEqual(levels(s,'target'),[[90,5]]);
+ s=step(createMultiMarketReplay([source],{multipleOrders:true}),bar(60,100));
+ s=market(s,'long',1);
+ s=result(changeMarketProtection(s,key,p(s).id,{stopPrice:95}));
+ assert.equal(p(s).dynamicBracket,undefined);
+ s=result(trailMarketStops(s,key,p(s).id,2/spec.tickSize));
+ assert.equal(p(s).stopPrice,97);
+ // Not at the current completed mark: nothing is done.
+ assert.deepEqual(trailMarketStops({...s,clock:s.clock+60},key,p(s).id,1),{skip:true});
+});
+test('V3 Trail with no SL says so',()=>{
+ let s=step(createMultiMarketReplay([source],{multipleOrders:true}),bar(60,100));
+ s=market(s,'long',1);
+ assert.equal(trailMarketStops(s,key,p(s).id,1).code,'no-stop');
+});
+test('a trailed split bracket saves, restores and passes the checkpoint transition check',async()=>{
+ const bars=[bar(60,100),bar(120,103),bar(180,104)];
+ const src={...source,loader:{fingerprint:'a'.repeat(64),totalBars:bars.length,firstTime:60,lastTime:180,readPageAt:async i=>({firstIndex:i,bars:[bars[i]]})}};
+ const merged=createMergedReplayCursor([src]);let cursor=merged.initial();
+ let f=await merged.nextFrame(cursor);cursor=f.checkpoint;
+ let s=result(advanceMarketFrame(createMultiMarketReplay([src],{multipleOrders:true}),f.clock,f.events));
+ s=market(s,'long',5);s=result(changeMarketProtection(s,key,p(s).id,{stopPrice:90,targetPrice:110}));s=move(s,'stop',90,95,2);
+ const prior=createMarketExecutionCheckpoint(s,cursor);
+ f=await merged.nextFrame(cursor);cursor=f.checkpoint;s=result(advanceMarketFrame(s,f.clock,f.events));
+ s=result(trailMarketStops(s,key,p(s).id,3/spec.tickSize));
+ assert.deepEqual(levels(s,'stop'),[[93,3],[98,2]]);
+ const cp=createMarketExecutionCheckpoint(s,cursor);
+ assert.equal(validateMarketExecution(cp,[]),true);
+ assert.equal(validateMarketExecutionTransition(prior,[],cp,[]),true);
+ assert.deepEqual((await restoreMarketExecution(createMergedReplayCursor([src]),cp,[])).state.books[0].position.dynamicBracket.stops,p(s).dynamicBracket.stops);
+});

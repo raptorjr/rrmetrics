@@ -47,4 +47,14 @@ function freshExecutableQuote(observation,contractId,now=Date.now()){
  if(ageMs>=CLOSE_QUOTE_MAX_AGE)return null;
  return {bid,ask,ageMs};
 }
-module.exports={livePriceReadiness,practiceMarketReadiness,freshExecutableQuote};
+// Text for the overlay on the order ticket while trading is closed. None
+// during the flattening window: positions must stay manageable then.
+function closedTicketText(readiness){
+ if(readiness?.code!=='market-closed')return null;
+ const reason=readiness.reason;
+ if(reason==='Topstep flattening window')return null;
+ if(reason==='Market closed · scheduled break')return 'Market closed';
+ if(reason==='Topstep trading closed · market open')return 'Topstep trading closed';
+ return reason||'Trading closed';
+}
+module.exports={livePriceReadiness,practiceMarketReadiness,freshExecutableQuote,closedTicketText};
