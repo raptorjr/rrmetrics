@@ -9,7 +9,8 @@ const fail=message=>{throw Error(message);};
 const sequenceOf=id=>Number(id.slice(7));
 const immutableSourceFields=['key','instrument','intervalSeconds','fingerprint','barCount','firstTime','lastTime'];
 const immutableOrderFields=['marketKey','instrument','direction','type','quantity','positionId','strategyEvidence'];
-const systemExit=f=>f.kind==='exit'&&typeof f.reason==='string'&&(['Manual close','End of period','Account capital exhausted','Take profit','Stop loss','Stop loss (both levels touched; conservative stop-first assumption)'].includes(f.reason));
+const {PROP_EXITS}=require('./propCombineRules');
+const systemExit=f=>f.kind==='exit'&&typeof f.reason==='string'&&([...PROP_EXITS,'Manual close','End of period','Account capital exhausted','Take profit','Stop loss','Stop loss (both levels touched; conservative stop-first assumption)'].includes(f.reason));
 function validateNewQueuedFill(f,execution,prior,oldOrders){
  if(f.orderId==null){if(!systemExit(f)||f.strategyEvidence!=null||execution.fills.at(-1)!==f||execution.exitTime!==f.time||execution.reason!==f.reason)fail('New submitted fill requires its exact order ID.');return;}
  const previous=oldOrders.get(f.orderId);

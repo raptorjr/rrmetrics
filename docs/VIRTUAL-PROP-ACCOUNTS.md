@@ -1,6 +1,6 @@
 # Simulated prop firm accounts in Virtual Trading — design
 
-Status: **approved by the owner 2026-12-29.** Stage 1 is being built on `feature/virtual-prop-accounts`. Built so far: rule sets, journeys and the ledger on the server (see "Implementation status" at the end). This is roadmap item 4 in [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Development happens on `feature/virtual-prop-accounts`, which the owner runs on an isolated test instance. Only when he has accepted the feature does it go into `development` in one PR.
+Status: **approved by the owner 2026-12-29.** Stage 1 is being built on `feature/virtual-prop-accounts`. Built so far: rule sets, journeys and the ledger on the server, and the Combine rules in the replay engine (see "Implementation status" at the end). This is roadmap item 4 in [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Development happens on `feature/virtual-prop-accounts`, which the owner runs on an isolated test instance. Only when he has accepted the feature does it go into `development` in one PR.
 
 ## Goal
 
@@ -129,3 +129,4 @@ Each stage is a set of small PRs into `feature/virtual-prop-accounts`, tested on
 ## Implementation status
 
 - **2026-12-29, part 1 (server):** tables, the two built-in Topstep rule sets, own rule sets with versions, journeys with budget, fees, the optional Daily Loss Limit choice and the ledger, and creation of Combine 1 as a practice account. API under `/api/prop/`. Not yet: rule checks in the replay engine, resets, monthly charges, XFA, and anything in the app.
+- **2026-12-29, part 2 (engine):** `client/utils/propCombineRules.js` and the lifecycle hooks: MLL at the worst price with trailing and lock, consistency target, minimum days, passing at a day end, max contracts, 15:08 last entry and 15:10 close, optional Daily Loss Limit. Liquidations reuse the account-failure path (`capitalFailureClock`) with the reason "Maximum Loss Limit reached". The server refuses saves that skip a realized MLL breach, entries in the no-entry window or too many contracts, and records failed or passed. The engine reads the rules from `session.prop` (with `history`, the earlier months' trades), which the session view now provides. Server checks do not yet cover the unrealized worst-price touch, which only the browser sees, or the close-time flatten price.

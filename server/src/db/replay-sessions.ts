@@ -15,6 +15,7 @@ const {calculateTradeStats}=require('../../../client/utils/backtestingReplay') a
 const {workingOrders,orderIntent}=require('../../../client/utils/replayOrderQueue') as {workingOrders:(book:Json)=>Json[];orderIntent:(position:Json|null,direction:string)=>string};
 const {validateMarketExecution}=require('../../../client/utils/multiMarketCheckpoint') as {validateMarketExecution:(checkpoint:unknown,trades:unknown)=>boolean};
 const {validateMarketExecutionTransition,validateMarketNavigation}=require('../../../client/utils/multiMarketCheckpointTransition') as {validateMarketExecutionTransition:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown)=>boolean;validateMarketNavigation:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown,action:string)=>boolean};
+const {combineStatus,firstRealizedBreach,entriesAllowed,contractUnits,MLL_EXIT}=require('../../../client/utils/propCombineRules') as {combineStatus:(prop:Json,history:Json[],trades:Json[],books:Json[],time:number)=>Json;firstRealizedBreach:(prop:Json,closed:Json[])=>number;entriesAllowed:(rules:Json,time:number)=>boolean;contractUnits:(rules:Json,instrument:string,quantity:number)=>number;MLL_EXIT:string};
 import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, practiceMarketChoices, replayCoverage, coverageIncludes, type PracticeMonth } from './replay-practice';
 
 type Json = Record<string, any>;
@@ -62,6 +63,20 @@ function accountRows(db:Db,owner:string,accountId:string):Row[] {
   return db.prepare(`SELECT s.* FROM replay_account_sessions m JOIN replay_sessions s ON s.id=m.session_id
     JOIN replay_accounts a ON a.id=m.account_id WHERE a.id=? AND a.user_id=? AND s.user_id=? ORDER BY m.sequence`).all(accountId,owner,owner) as Row[];
 }
+// A prop journey's Combine or XFA: the pinned rules and the trades of the
+// account's earlier months, which the rules need. Null for other accounts.
+function propLink(db:Db,owner:string,accountId:string){
+  const row=db.prepare(`SELECT p.journey_id,p.stage,p.attempt,p.status,j.rules_json,j.size_key,j.options_json FROM prop_accounts p
+    JOIN prop_journeys j ON j.id=p.journey_id WHERE p.account_id=? AND j.user_id=?`).get(accountId,owner) as {journey_id:string;stage:string;attempt:number;status:string;rules_json:string;size_key:string;options_json:string}|undefined;
+  if(!row)return null;
+  const rules=JSON.parse(row.rules_json);
+  return {journeyId:row.journey_id,stage:row.stage,attempt:row.attempt,status:row.status,rules,size:rules.sizes.find((z:Json)=>z.key===row.size_key),options:JSON.parse(row.options_json)};
+}
+function propHistory(db:Db,owner:string,accountId:string,sessionId:string){
+  const rows=accountRows(db,owner,accountId);
+  const before=rows.slice(0,rows.findIndex(r=>r.id===sessionId));
+  return before.flatMap(r=>allTrades(db,r.id));
+}
 // Keep legacy v1 raw-candle progress intact. V2 stores a common reveal
 // clock and multiple independent books; never interpret missing v1 fields as flat.
 function executionSummary(checkpoint:Json|null){
@@ -99,11 +114,13 @@ function view(db: Db, row: Row, full = false) {
   const finished=execution.finished;
   const failed=checkpoint?.capitalFailureClock!=null;
   const depleted=!execution.positions.length && (failed||Math.round(row.starting_balance_cents+realized*100)<=0);
+  const prop=propLink(db,row.user_id,m.accountId);
   return { id: row.id, accountId:m.accountId, accountName:m.accountName, accountStartingBalance:m.accountStartingBalanceCents/100,
     requiredMarkets:m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):null,
     mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices}:null,
     mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':failed?'liquidating':'active',
-    canContinue:m.mode==='practice' && !sealed && finished && !depleted && !failed && Math.round(row.starting_balance_cents+realized*100)>0,
+    canContinue:m.mode==='practice' && !sealed && finished && !depleted && !failed && Math.round(row.starting_balance_cents+realized*100)>0 && (!prop||prop.status==='active'),
+    prop:prop?{...prop,...(full?{history:propHistory(db,row.user_id,m.accountId,row.id)}:{})}:null,
     lastReplayTime:execution.time===null?null:new Date(execution.time*1000).toISOString(),
     name: row.name, description: row.description, startTime: row.start_time, endTime: row.end_time,
     startingBalance: row.starting_balance_cents / 100, revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at,
@@ -634,6 +651,33 @@ export async function upgradeLegacyReplaySession(db:Db,owner:string,session:stri
  })();
 }
 
+// Prop Combine rules the server can check from saved evidence. The browser
+// engine enforces them during playback; this refuses saves that skip them.
+function checkPropSave(db:Db,owner:string,row:Row,prop:Json,prior:Json|null,existing:Json[],c:Json,trades:Json[]){
+  if(prop.stage!=='combine')return null;
+  if(prop.status==='passed'&&(trades.length!==existing.length||c.orderSequence!==prior?.orderSequence))return {error:'This Combine is passed and read-only.',status:409} as const;
+  const history=propHistory(db,owner,membership(db,row).accountId,row.id);
+  if(c.capitalFailureClock==null&&firstRealizedBreach(prop,[...history,...trades])>=0)return {error:'The Maximum Loss Limit was reached; the Combine must fail.',status:400} as const;
+  const intervals=new Map<string,number>(c.cursor.sources.map((x:Json)=>[x.key,x.intervalSeconds]));
+  // Only fills revealed after the previous save are new evidence.
+  for(const t of [...trades.slice(existing.length),...executionSummary(c).positions]){
+   const interval=intervals.get(t.marketKey)!;
+   for(const f of t.fills as Json[]){
+    if(f.kind!=='entry'||(prior&&f.time+interval<=prior.cursor.clock))continue;
+    if(!entriesAllowed(prop.rules,f.time+interval-1))return {error:'Prop rules allow no new positions at this time.',status:400} as const;
+   }
+  }
+  const units=executionSummary(c).positions.reduce((n:number,p:Json)=>n+contractUnits(prop.rules,p.instrument,p.quantity),0);
+  if(units>prop.size.maxMinis*prop.rules.microsPerMini)return {error:'Open contracts exceed the account limit.',status:400} as const;
+  return null;
+}
+function recordPropStatus(db:Db,owner:string,row:Row,prop:Json,c:Json,trades:Json[]){
+  if(prop.stage!=='combine'||prop.status!=='active')return;
+  const accountId=membership(db,row).accountId;
+  const status=combineStatus(prop,propHistory(db,owner,accountId,row.id),trades,[],c.cursor.clock);
+  const next=c.capitalFailureClock!=null?'failed':status.passed&&!executionSummary(c).positions.length?'passed':null;
+  if(next)db.prepare('UPDATE prop_accounts SET status=?,ended_at=? WHERE account_id=? AND status=\'active\'').run(next,new Date().toISOString(),accountId);
+}
 export async function saveMultiMarketReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
  if(!record(input)||!integer(input.revision)||input.revision<0||!record(input.checkpoint)||!Array.isArray(input.trades)
   ||Object.keys(input).some(k=>!['revision','checkpoint','trades','concentrationObservations','drawingSnapshots','navigation'].includes(k))||(JSON.stringify({...input,drawingSnapshots:undefined}).length>MAX_CHECKPOINT||JSON.stringify(input).length>MAX_CHECKPOINT+262144))return {error:'Invalid or oversized multi-market checkpoint.',status:400} as const;
@@ -674,7 +718,7 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
  const firstMembership=membership(db,first);
  const mask=firstMembership.maskVersion===1?{version:1,hideDates:!!firstMembership.hideDates,shiftPrices:!!firstMembership.shiftPrices}:null;
  const existingIds=new Set(allTrades(db,session).map(t=>t.id));
- const settlements=trades.filter(t=>!existingIds.has(t.id)&&['End of period','Account capital exhausted'].includes(t.reason)).map(t=>({marketKey:t.marketKey,time:t.exitTime,price:t.fills.at(-1).price,...(t.reason==='Account capital exhausted'?{failureClock:c.capitalFailureClock}:{})}));
+ const settlements=trades.filter(t=>!existingIds.has(t.id)&&['End of period','Account capital exhausted',MLL_EXIT].includes(t.reason)).map(t=>({marketKey:t.marketKey,time:t.exitTime,price:t.fills.at(-1).price,...(t.reason!=='End of period'?{failureClock:c.capitalFailureClock}:{})}));
  let ended:Set<string>;
  try{
   ended=await verifyMarketSourceBoundaries(db,owner,start,end,c.cursor,normalizedDir,settlements,instrument=>priceMaskOffset({id:session,mask},instrument));
@@ -719,7 +763,13 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
     db.prepare('DELETE FROM replay_submission_drawings WHERE session_id=?').run(session);
    db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
   }
+  const prop=propLink(db,owner,membership(db,row).accountId);
+  if(prop){
+   const checked=checkPropSave(db,owner,row,prop,prior,existing,c,trades);
+   if(checked)return checked;
+  }
   commitSnapshot(db,row,c,trades);
+  if(prop)recordPropStatus(db,owner,row,prop,c,trades);
   const concentrationIgnored=restart?0:saveConcentrationEvidence(db,row,c,prior,trades,existing,input.concentrationObservations);
     const drawingSnapshotsIgnored=restart?0:saveReplayDrawingSnapshots(db,row.id,c,prior,executionSummary(prior).positions,executionSummary(c).positions,trades,existing,input.drawingSnapshots,Date.parse(row.start_time)/1000);
   return {revision:row.revision+1,...(concentrationIgnored?{concentrationIgnored}:{}),...(drawingSnapshotsIgnored?{drawingSnapshotsIgnored}:{})};
