@@ -1,3 +1,9 @@
+## Charts load again after a quiet period or a server restart (2026-12-29)
+
+- With a chart open for more than 15 minutes without a history request, switching timeframe could show "History unavailable" and stop at an old candle, and **Reconnect charts** did not help. A server restart did the same to an open page.
+- Cause: the server kept its list of TopstepX contracts for 15 quiet minutes, in memory only, and refused history and price-stream requests without it. The page only asked for the list when it first loaded.
+- The server now reads the list again when a request needs it, once for simultaneous requests, inside the shared request budget (`ChartCatalogues`). A contract that is not on the list is still refused.
+
 ## Taps stay where things are drawn after rotating the phone (2026-12-29)
 
 - After rotating an iPhone Home Screen app, iOS can leave the page shifted by the status bar height (59 pt) while the pinned workspace is still drawn in place. Taps then landed that far off: the gear pressed the full screen button below it, and the button to leave full screen could not be reached. Phone Live and Demo now detect the shift after a rotation, a closed keyboard or a return to the app, and on every tap, and put the page back. An open keyboard and pinch zoom are left alone.
