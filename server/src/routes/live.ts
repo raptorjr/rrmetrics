@@ -406,7 +406,7 @@ live.post('/api/live/trading-accounts',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId;
  if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a TopstepX connection.'},400);
  const choice=parseTradingChoice(body);
- if(!choice)return c.json({error:'Enter the largest size in minis, from 0.1 to 150.'},400);
+ if(!choice)return c.json({error:'Choose the account size, or enter your own limit from 0.1 to 150 minis.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'TopstepX connection not found.'},404);
  const known=mirrorAccounts.get(id),account=(mirrorResponses.get(id)?.response.accounts as {id:number;tradingType:string|null}[]|undefined)?.find(a=>a.id===choice.accountId);
@@ -416,7 +416,7 @@ live.post('/api/live/trading-accounts',async c=>{
  // Off counts at once; on needs a new, complete account read.
  if(!choice.enabled)known.practiceEvidenceAccountIds=known.practiceEvidenceAccountIds.filter(a=>a!==choice.accountId);
  wantMirror(db,c.env.ENCRYPTION_KEY,user.id,id,'trading-changed');
- return c.json({accountId:choice.accountId,enabled:choice.enabled,maxMinis:choice.maxTenths===null?null:choice.maxTenths/10});
+ return c.json({accountId:choice.accountId,enabled:choice.enabled,maxMinis:choice.maxTenths===null?null:choice.maxTenths/10,accountSize:choice.accountSize});
 });
 // WebSockets are an explicit read-only test mode. Never open either hub
 // for REST connections or silently re-authenticate on a stream failure.
@@ -525,7 +525,7 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    mirrorAccounts.set(id,{owner,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),practiceEvidenceAccountIds:result.practiceEvidenceAccountIds,managementAnchors,at:Date.now(),historyAfter:result.history?.accountId??null});
    const choices=readTradingChoices(db,id),accounts=result.accounts.map(a=>{
     const setting=px.account_settings?.[String(a.id)],type=tradingType(a.name,px.account_settings,a.id),choice=choices.get(a.id);
-    return {...a,tradingType:type,tradingEnabled:type!==null&&choice?.enabled===true,maxMinis:choice?.maxMinis??null,practiceEligible:result.practiceEvidenceAccountIds.includes(a.id),displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
+    return {...a,tradingType:type,tradingEnabled:type!==null&&choice?.enabled===true,maxMinis:choice?.maxMinis??null,accountSize:choice?.accountSize??null,practiceEligible:result.practiceEvidenceAccountIds.includes(a.id),displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
    });
    const {practiceEvidenceAccountIds:_practiceEvidenceAccountIds,...publicResult}=result;
    const previous=mirrorResponses.get(id),allowedAccounts=new Set(result.accounts.filter(a=>a.monitored).map(a=>a.id));

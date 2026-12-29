@@ -28,7 +28,7 @@ async function request(action,key,body={},signal,fetcher=fetch){
   }
   const messages={403:'Live access denied — check the RR key and server setup',404:'Stored connection no longer exists',429:'Too many session requests — retry shortly',502:'Stored TopstepX authentication failed'};
   let message=action.startsWith('market-')?({401:'Stored journal session expired or rejected.',400:'Provider contract is unavailable.',502:'Could not retrieve TopstepX market data.'}[response.status]||messages[response.status]):action==='mirror'?({401:'Stored journal session expired or rejected. Mirror stopped without logging in.',429:'Mirror rate limited — retry later',502:'Could not read TopstepX accounts'}[response.status]||messages[response.status]):messages[response.status];
-  if(action==='trading-accounts'&&response.status===400)message='Enter the largest size in minis, from 0.1 to 150.';
+  if(action==='trading-accounts'&&response.status===400)message='Choose the account size, or enter your own limit from 0.1 to 150 minis.';
   if(action==='trading-accounts'&&response.status===409)message='The account list is not up to date. Try again in a moment.';
   if(action==='account-check'&&response.status===429)message='Wait a moment before checking again.';
   if(action==='account-check'&&response.status===401)message='The saved TopstepX session has expired. Open Live, then check again.';

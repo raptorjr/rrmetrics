@@ -4,6 +4,12 @@ module.exports=async({page,T,shot,assert})=>{
  const wait=async(f,what)=>{try{await page.waitForFunction(f,null,{timeout:12000});}catch{await shot('stuck');throw Error('Never happened: '+what+' '+JSON.stringify([await T(()=>[window.T.sent,window.T.orders,window.T.prefs]),(await page.locator('body').innerText()).slice(0,1500)]));}};
  const toast=()=>page.locator('[data-rr-ticket-toast]'),buy=n=>page.getByRole('button',{name:new RegExp('^BUY '+n+' ')}),sent=()=>T(()=>window.T.sent.length);
  assert.match(await page.locator('[data-rr-ticket-account]').innerText(),/XFA · \$50k Express/);
+ // $1,700 at the last close is step two of a 50K XFA. Today's profit does not
+ // raise it, and an own limit lowers it.
+ const line=page.locator('[data-rr-ticket-account]'),says=t=>line.filter({hasText:t}).waitFor({timeout:15000});
+ await says('Max today: 3 minis / 30 micros');
+ await T(()=>{window.T.pnl=900;window.T.balance=2600;});await page.waitForTimeout(9000);await says('Max today: 3 minis / 30 micros');await shot('xfa-plan');
+ await T(()=>{window.T.trading.maxMinis=.4;});await says('Your limit: 4 micros');
  // Practice was used with 10 contracts; an XFA starts at 1, at most 0.4 minis.
  await buy(1).waitFor();
  assert.equal(await page.getByRole('button',{name:'5',exact:true}).isDisabled(),true);

@@ -26,6 +26,8 @@ function liveAdvisoryMetrics(account,history,at,maxAgeMs){
  net/=100;
  return {day,metrics:{...unknown,dailyLoss:Math.max(0,-net),dailyProfit:Math.max(0,net)},net,reason:null};
 }
+// Accounts take turns in the 24-hour execution read.
+const historyMaxAgeMs=snapshot=>Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000);
 function liveAdvisoryRisk(profile,account,history,at,maxAgeMs){
  const result=liveAdvisoryMetrics(account,history,at,maxAgeMs);
  // Reuse thresholds, but never claim enforcement, overrides, or risk permission.
@@ -43,4 +45,4 @@ function updateAdvisory(current,action){
   default:return state;
  }
 }
-module.exports={emptyAdvisory,liveAdvisoryMetrics,liveAdvisoryRisk,updateAdvisory};
+module.exports={historyMaxAgeMs,emptyAdvisory,liveAdvisoryMetrics,liveAdvisoryRisk,updateAdvisory};

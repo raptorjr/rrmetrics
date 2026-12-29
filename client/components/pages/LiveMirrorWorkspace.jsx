@@ -15,7 +15,7 @@ const React=require('react');
 const {useState,useEffect,useRef,useMemo}=React;
 const {formatDateTimeEST}=require('../../utils/dateUtils');
 const {mirrorView,selectMirrorMarket,mirrorMarketRows}=require('../../utils/liveMirrorView');
-const {emptyAdvisory,liveAdvisoryRisk,liveAdvisoryMetrics}=require('../../utils/liveMirrorAdvisory');
+const {emptyAdvisory,liveAdvisoryRisk,liveAdvisoryMetrics,historyMaxAgeMs}=require('../../utils/liveMirrorAdvisory');
 const {INSTRUMENT_SPECS}=require('../../utils/backtestingReplay');
 const {createRestChartSource}=require('../../utils/liveRestCharts');
 const {createChartLoadDiagnostics}=require('../../utils/liveChartLoadDiagnostics');
@@ -38,6 +38,7 @@ const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const PracticeEntryTicket=require('./PracticeEntryTicket');
 const {practiceProviderName,setTradingAccounts}=require('../../utils/tradingAccounts');
 const {typeName}=require('../../utils/accountCheck');
+const {dayStart,settleDayStart,sizeLimit}=require('../../utils/topstepSizePlan');
 const {protectedCloseAvailable}=require('../../utils/practiceProtectedControls');
 const {createPracticeBrowserAuth}=require('../../utils/practiceBrowserAuth');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
@@ -161,7 +162,8 @@ function LiveMirrorWorkspace({onTradingAccounts,restoring=false,onStartup,snapsh
  useEffect(()=>{if(locked)setMarketByAccount({});},[locked]);
  useEffect(()=>{if(account&&focused&&marketByAccount[selectedKey]!==focused.id)setMarketByAccount(old=>({...old,[selectedKey]:focused.id}));},[selectedKey,account?.id,focused?.id,marketByAccount]);
  const advisory=advisories?.[selected]??emptyAdvisory();
- const risk=liveAdvisoryRisk(advisory.profile,account,stale?null:rows[0]?.history,snapshot?.accountReceivedAt,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000));
+ const historyMaxAge=historyMaxAgeMs(snapshot);
+ const risk=liveAdvisoryRisk(advisory.profile,account,stale?null:rows[0]?.history,snapshot?.accountReceivedAt,historyMaxAge);
  const ready=!stale&&!!account&&!!rows[0]?.available;
  // Revalue on chart publications, even when the account snapshot is unchanged.
  // The existing session clock also re-renders the workspace as marks expire.
@@ -175,7 +177,7 @@ function LiveMirrorWorkspace({onTradingAccounts,restoring=false,onStartup,snapsh
  // closed (seen 2026-12-23 after a verified close).
  const markSeries=displayReady&&chartEnabled&&!locked?chartData.series:null;
  // Shared snapshots refresh read-only P/L, not risk or trading gates.
- const displayRisk=stale&&displayReady?liveAdvisoryMetrics(account,rows[0]?.history,markTime,Math.max(30000,(snapshot?.nextPollMs??10000)*(snapshot?.accounts?.length??1)*2+15000)):risk;
+ const displayRisk=stale&&displayReady?liveAdvisoryMetrics(account,rows[0]?.history,markTime,historyMaxAge):risk;
  const accountSummary=liveAccountSummary(account,view,displayReady,displayRisk,markSeries,markTime);
  const todayStats=liveTodayStatistics(risk,rows[0]?.history,liveTrades);
  const spec=chartReady&&activeMarket?liveMarketSpec(activeMarket.contract):INSTRUMENT_SPECS[focused?.root]??INSTRUMENT_SPECS.MNQ;
@@ -247,6 +249,12 @@ function LiveMirrorWorkspace({onTradingAccounts,restoring=false,onStartup,snapsh
  // Practice accounts, and Combine or XFA accounts with trading turned on.
  useMemo(()=>setTradingAccounts(connectionId,snapshot?.accounts),[connectionId,snapshot?.accounts]);
  const practiceAccount=!!account&&practiceProviderName(account.name),accountsRef=useRef(null);accountsRef.current=snapshot;
+ // Today's largest size: from the balance at the last close, which stays the
+ // same all day (docs/LIVE-COMBINE-XFA.md).
+ const dayStartRef=useRef(new Map()),dayStarts=dayStartRef.current,ruledAccount=!!account&&account.tradingEnabled===true;
+ if(ruledAccount){const next=settleDayStart(dayStarts.get(account.id)??null,dayStart(account,rows[0]?.history,snapshot?.accountReceivedAt,historyMaxAge));if(next)dayStarts.set(account.id,next);}
+ const startOfDay=ruledAccount?dayStarts.get(account.id):null,startBalance=startOfDay?.day===replayTradingDay(markTime/1000)?startOfDay.balance:null;
+ const todaysLimit=useMemo(()=>ruledAccount?sizeLimit({type:account.tradingType,size:account.accountSize,own:account.maxMinis,start:startBalance}):null,[ruledAccount,account?.tradingType,account?.accountSize,account?.maxMinis,startBalance]);
  const getAccounts=React.useCallback(()=>accountsRef.current,[]);
  const practiceEnabled=!!(chartEnabled&&!locked&&account&&(practiceAccount||account.tradingEnabled===true)&&chartReady&&gridReady&&activeMarket);
  const onPracticeAvailability=React.useCallback(available=>setPracticeAccess(old=>available?practiceKey:old===practiceKey?null:old),[practiceKey]);
@@ -326,7 +334,7 @@ function LiveMirrorWorkspace({onTradingAccounts,restoring=false,onStartup,snapsh
     {layout&&!compatibleLiveLayout(layout,chartData.markets)&&<><span>Saved layout contains unavailable contracts.</span><button type="button" className="underline" disabled={layoutSaving||!layoutLoaded} onClick={()=>void saveLayout(true,true)}>Replace saved layout</button></>}
    </div>}
   </>} sidebar={<>
-   {practiceEnabled?<PracticeEntryTicket workspaceVisible={visible&&!locked} compactMode={compactMode} compactAvailable={practiceAccount&&activeMarket?.instrument==='MGC'} practiceAccount={practiceAccount} accountTypeLabel={typeName(account.tradingType??account.configuredType)} maxMinis={account.maxMinis??null} getAccounts={getAccounts} onCompactMode={toggleCompact} onCompactVerified={recordCompact} mobile={mobile} key={practiceKey} getPracticeFastView={getPracticeFastView} streamComparisonView={streamComparisonView} confirmationPreferences={confirmationState?.connectionId===connectionId&&confirmationState?.chartRevision===chartRevision?confirmationState.value:null} deviceAuth={deviceAuth} connectionId={connectionId} drawingSnapshotRef={drawingSnapshotRef} strategySelection={advisory.selection} onStrategyRecorded={selection=>onAdvisory(selected,{kind:'entry-recorded',selection})} actionRef={practiceActionRef} onAvailability={onPracticeAvailability} onBracketMode={setBracketMode} waitingPlans={waitingPlans} onWaitingPlans={setWaitingPlans} onBracketNotice={setBracketNotice} onTicketMessage={setTicketMessage} onTicketState={setTicketState} otherTidy={otherTidy} onQuantityPresets={setSplitPresets} onGestureSettled={onGestureSettled} refresh={refresh} accountAvailable={!!rows[0]?.available} staleSnapshot={stale} accountId={account.id} contractId={activeMarket.key} marketLabel={focused?.label} accountLabel={account.displayName??account.name} instrument={activeMarket.instrument} spec={spec} position={position} orders={orders} resizeEligible={resizeEligible} ready={ready} prepareEligible={prepareEligible} series={currentSeries}/>:<TradingOrderPanel readOnly headerNote={account?.tradingType&&!account.tradingEnabled&&onTradingAccounts?<button type="button" className="text-sm underline text-accent" onClick={onTradingAccounts}>Turn on trading for this {typeName(account.tradingType)}</button>:null} marketLabel={account?focused?.label:undefined} orderType="market" orderPrice="" spec={spec} quantity={1} quantityPresets={[1,2,3,5,10]} presetDraft={[]} editingPresets={false} currentPrice={currentSeries?.price??0} historicalLoading compactPositions position={position} blocked={()=>true} closeDisabled changeOrderType={noop} setOrderPrice={noop} setError={noop} resetOrderPrice={noop} adjustQuantity={noop} setQuantity={noop} setPresetDraft={noop} setEditingPresets={noop} savePresets={noop} openPosition={noop} closeFromChart={noop} moveToBreakeven={noop}/>}
+   {practiceEnabled?<PracticeEntryTicket workspaceVisible={visible&&!locked} compactMode={compactMode} compactAvailable={practiceAccount&&activeMarket?.instrument==='MGC'} practiceAccount={practiceAccount} accountTypeLabel={typeName(account.tradingType??account.configuredType)} sizeLimit={todaysLimit} getAccounts={getAccounts} onCompactMode={toggleCompact} onCompactVerified={recordCompact} mobile={mobile} key={practiceKey} getPracticeFastView={getPracticeFastView} streamComparisonView={streamComparisonView} confirmationPreferences={confirmationState?.connectionId===connectionId&&confirmationState?.chartRevision===chartRevision?confirmationState.value:null} deviceAuth={deviceAuth} connectionId={connectionId} drawingSnapshotRef={drawingSnapshotRef} strategySelection={advisory.selection} onStrategyRecorded={selection=>onAdvisory(selected,{kind:'entry-recorded',selection})} actionRef={practiceActionRef} onAvailability={onPracticeAvailability} onBracketMode={setBracketMode} waitingPlans={waitingPlans} onWaitingPlans={setWaitingPlans} onBracketNotice={setBracketNotice} onTicketMessage={setTicketMessage} onTicketState={setTicketState} otherTidy={otherTidy} onQuantityPresets={setSplitPresets} onGestureSettled={onGestureSettled} refresh={refresh} accountAvailable={!!rows[0]?.available} staleSnapshot={stale} accountId={account.id} contractId={activeMarket.key} marketLabel={focused?.label} accountLabel={account.displayName??account.name} instrument={activeMarket.instrument} spec={spec} position={position} orders={orders} resizeEligible={resizeEligible} ready={ready} prepareEligible={prepareEligible} series={currentSeries}/>:<TradingOrderPanel readOnly headerNote={account?.tradingType&&!account.tradingEnabled&&onTradingAccounts?<button type="button" className="text-sm underline text-accent" onClick={onTradingAccounts}>Turn on trading for this {typeName(account.tradingType)}</button>:null} marketLabel={account?focused?.label:undefined} orderType="market" orderPrice="" spec={spec} quantity={1} quantityPresets={[1,2,3,5,10]} presetDraft={[]} editingPresets={false} currentPrice={currentSeries?.price??0} historicalLoading compactPositions position={position} blocked={()=>true} closeDisabled changeOrderType={noop} setOrderPrice={noop} setError={noop} resetOrderPrice={noop} adjustQuantity={noop} setQuantity={noop} setPresetDraft={noop} setEditingPresets={noop} savePresets={noop} openPosition={noop} closeFromChart={noop} moveToBreakeven={noop}/>}
    {!practiceEnabled&&<OpenTradingPositions positions={positions} orders={orders} readOnly available={!!account&&!!rows[0]?.available&&!!focused} staleSnapshot={stale} compactMarkDetails liveMarks/>}
    <ReplayRiskPanel key={'risk:'+selectedKey} monitorOnly monitorReason={risk.reason} profile={advisory.profile} rows={risk.rows} ready={ready} canAssign={ready} onPause={noop} onAssign={profile=>onAdvisory(selected,{kind:'profile',profile})}/>
    <ReplayStrategyPanel key={'strategy:'+selectedKey} monitorOnly recordPracticeEntries={practiceEnabled} selection={advisory.selection} canChange={ready} canEdit={ready} onPause={noop} onSelect={strategy=>onAdvisory(selected,{kind:'strategy',strategy})} onAnswer={(id,answer)=>onAdvisory(selected,{kind:'answer',id,answer})} onClear={()=>onAdvisory(selected,{kind:'clear'})}/>
