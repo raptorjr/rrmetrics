@@ -1,3 +1,11 @@
+## Trading in Combine and XFA accounts (2026-12-29)
+
+- Live can trade a Combine or XFA once the trader turns it on: Connections → **Trading in Combine and XFA**. Off for every account by default. Live Funded stays read-only.
+- Each account has a largest size in minis. RR does not send an entry above it, counted over all markets with waiting orders, or opposite to another Combine or XFA in the same market (a mini and its micro are the same). Closing is never stopped.
+- The ticket remembers contracts, SL and TP per account there, starting at 1 contract, and shows the account name.
+- Splitting SL and TP stays Practice only for now. Practice works as before.
+- Details and known limits: `docs/LIVE-COMBINE-XFA.md`.
+
 ## Charts load again after a quiet period or a server restart (2026-12-29)
 
 - With a chart open for more than 15 minutes without a history request, switching timeframe could show "History unavailable" and stop at an old candle, and **Reconnect charts** did not help. A server restart did the same to an open page.

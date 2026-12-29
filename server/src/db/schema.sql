@@ -756,6 +756,17 @@ CREATE TABLE IF NOT EXISTS projectx_monitor_settings (
   account_ids_json TEXT NOT NULL
 );
 
+-- Combine and XFA accounts the trader lets RR trade in Live, and the largest
+-- size in tenths of a mini. No row = read-only.
+CREATE TABLE IF NOT EXISTS live_trading_accounts (
+ broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ account_id INTEGER NOT NULL CHECK(account_id>0),
+ enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+ max_tenths INTEGER CHECK(max_tenths BETWEEN 1 AND 1500),
+ PRIMARY KEY(broker_connection_id,account_id),
+ CHECK(enabled=0 OR max_tenths IS NOT NULL)
+);
+
 -- Live configuration is independent of journal synchronization and orders.
 CREATE TABLE IF NOT EXISTS live_provider_settings (
  broker_connection_id TEXT PRIMARY KEY REFERENCES broker_connections(id) ON DELETE CASCADE,
