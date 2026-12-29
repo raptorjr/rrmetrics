@@ -796,12 +796,13 @@ async function verifyPreview() {
     assert.equal(mobileLayout?.cells[0]?.timeframe,'5m');
     assert.equal(mobileLayout.cells[0].indicatorLegendCollapsed,true);
     assert.ok(mobileLayout.cells[0].chart.indicators.some(d=>d.id==='ema'));
-    await page.getByRole('button',{name:'Close mobile persistence fixture'}).click();
+    // The pinned phone workspace covers this fixture-only button.
+    await page.getByRole('button',{name:'Close mobile persistence fixture'}).dispatchEvent('click');
     await page.evaluate(()=>{delete window.mobilePersistenceWidget;});
     await page.getByRole('button',{name:'Open mobile persistence fixture'}).click();
     await mobileWorkspace.locator('[aria-busy="false"] [data-rr-compact-chart]').waitFor();
     await page.waitForFunction(()=>{const w=window.mobilePersistenceWidget?.();return w&&w.getTimeframe()==='5m'&&w.isIndicatorLegendCollapsed()&&w.getChart().getActiveIndicators().some(i=>i.id==='ema');});
-    await page.getByRole('button',{name:'Close mobile persistence fixture'}).click();
+    await page.getByRole('button',{name:'Close mobile persistence fixture'}).dispatchEvent('click');
     assert.deepEqual(errors, []);
     await page.setViewportSize({width:1440,height:900});
     let calendarCalls=0,finishArchiveImport=null,archiveRequests=0;
