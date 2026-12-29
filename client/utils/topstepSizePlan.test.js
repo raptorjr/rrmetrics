@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {suggestSize,xfaMinis,dayStart,settleDayStart,sizeLimit,sizeText}=require('./topstepSizePlan');
+const {suggestSize,xfaMinis,dayStart,settleDayStart,sizeLimit,sizeText,accountLabel}=require('./topstepSizePlan');
 test('the Scaling Plan steps, exact at each boundary and lowest below zero',()=>{
  const steps=(size,...b)=>b.map(x=>xfaMinis(size,x));
  assert.deepEqual(steps('50k',-1900,0,1499.99,1500,1999.99,2000,90000),[2,2,2,3,3,5,5]);
@@ -36,4 +36,11 @@ test('a balance that runs ahead of the trades changes the limit only when a seco
 test('texts and size suggestions',()=>{
  assert.deepEqual([2,1,1.5,.4,.1].map(sizeText),['2 minis / 20 micros','1 mini / 10 micros','1.5 minis / 15 micros','4 micros','1 micro']);
  assert.deepEqual([suggestSize('50KTC-V2-1'),suggestSize('EXPRESS-V2-1','$150k Express'),suggestSize('EXPRESS-V2-150123'),suggestSize('250K'),suggestSize('$500K')],['50k','150k',null,null,null]);
+});
+test('the account list says type and size once',()=>{
+ const l=(displayName,tradingType,accountSize,name='EXPRESS-V2-1')=>accountLabel({name,displayName,tradingType,accountSize});
+ assert.equal(l('Main','xfa','50k'),'Main (XFA $50k)');assert.equal(l('$50k Express','xfa','50k'),'$50k Express (XFA)');
+ assert.equal(l('Second','evaluation',null,'150KTC-V2-1'),'Second (Combine $150k)');assert.equal(l('Combine 100K','evaluation','100k'),'Combine 100K');
+ assert.equal(l('Main','xfa',null),'Main (XFA)');assert.equal(l('Old 50k','xfa','150k'),'Old 50k (XFA $150k)');
+ assert.equal(l('Practice',null,null,'PRAC-V2-1'),'Practice');assert.equal(accountLabel({name:'50KTC-1',tradingType:'evaluation'}),'50KTC-1 (Combine)');
 });

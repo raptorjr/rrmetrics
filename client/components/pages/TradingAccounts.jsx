@@ -9,7 +9,6 @@ const {SIZES,validSize,suggestSize,dayStart,sizeLimit,sizeText}=require('../../u
 const {historyMaxAgeMs}=require('../../utils/liveMirrorAdvisory');
 const RANGE='Enter your limit in minis, from 0.1 to 150.';
 const parse=text=>{const t=String(text).trim();if(!t)return null;const n=Number(t.replace(',','.'));return tenthsOf(n)!==null?n:undefined;};
-const dollars=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const control='rounded-lg border border-border bg-bg-surface px-3 min-h-[44px] text-base text-text-primary';
 // One Combine or XFA: its switch, its size at Topstep and an optional own
 // limit. Saves by itself.
@@ -45,7 +44,7 @@ function TradingAccountRow({account:a,connectionId,open,start,onSaved}){
    <button type="button" role="switch" aria-label={'Trade '+name} aria-checked={now.enabled} disabled={busy||now.enabled&&open} onClick={toggle} className={'relative shrink-0 w-11 h-6 rounded-full border border-border transition-colors disabled:opacity-50 '+(now.enabled?'bg-accent':'bg-bg-page')}><span aria-hidden="true" className={'absolute top-[3px] left-[3px] w-4 h-4 rounded-full transition-transform '+(now.enabled?'translate-x-5 bg-accent-text':'bg-text-secondary')}/></button></div>
   <label className="flex items-center justify-between gap-3 text-sm"><span>Account size</span><select aria-label={'Account size of '+name} className={control} value={size??''} disabled={busy} onChange={e=>pickSize(e.target.value)}>{SIZES.map(([key,label])=><option key={key} value={key}>{label}</option>)}<option value="">Other</option></select></label>
   <label className="flex items-center justify-between gap-3 text-sm"><span>Own limit in minis <span className="text-text-secondary">{size?'(optional)':''}</span></span><input inputMode="decimal" aria-label={'Own limit in '+name} className={control+' w-20 text-right'} value={text} disabled={busy} onChange={e=>{setText(e.target.value);setError('');}} onBlur={leave} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}}/></label>
-  {limit&&<p className="text-xs text-text-secondary" data-todays-limit>Max today: <strong className="text-text-primary">{sizeText(limit.minis)}</strong>{a.tradingType==='xfa'&&size?(start==null?' · RR does not know the last closing balance yet':' · balance at the last close '+dollars(start)):''}</p>}
+  {limit&&<p className="text-xs text-text-secondary" data-todays-limit>Max today: <strong className="text-text-primary">{sizeText(limit.minis)}</strong></p>}
   {now.enabled&&open&&<p className="text-xs text-text-secondary">Has an open position or order, so it stays on until that is closed.</p>}
   {error&&<p role="alert" className="text-xs text-negative">{error}</p>}
  </div>;

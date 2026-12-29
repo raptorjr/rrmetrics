@@ -3,13 +3,13 @@
 module.exports=async({page,T,shot,assert})=>{
  const wait=async(f,what)=>{try{await page.waitForFunction(f,null,{timeout:12000});}catch{await shot('stuck');throw Error('Never happened: '+what+' '+JSON.stringify([await T(()=>[window.T.sent,window.T.orders,window.T.prefs]),(await page.locator('body').innerText()).slice(0,1500)]));}};
  const toast=()=>page.locator('[data-rr-ticket-toast]'),buy=n=>page.getByRole('button',{name:new RegExp('^BUY '+n+' ')}),sent=()=>T(()=>window.T.sent.length);
- assert.match(await page.locator('[data-rr-ticket-account]').innerText(),/XFA · \$50k Express/);
- // $1,700 at the last close is step two of a 50K XFA. Today's profit does not
- // raise it, and an own limit lowers it.
- const line=page.locator('[data-rr-ticket-account]'),says=t=>line.filter({hasText:t}).waitFor({timeout:15000});
- await says('Max today: 3 minis / 30 micros');
- await T(()=>{window.T.pnl=900;window.T.balance=2600;});await page.waitForTimeout(9000);await says('Max today: 3 minis / 30 micros');await shot('xfa-plan');
- await T(()=>{window.T.trading.maxMinis=.4;});await says('Your limit: 4 micros');
+ // The account list names the account; the ticket does not repeat it.
+ const list=page.getByLabel('Provider account');assert.equal(await list.evaluate(e=>e.selectedOptions[0].textContent),'$50k Express (XFA)');
+ assert.equal(await page.getByText('Max today').count(),0);
+ // $1,700 at the last close is step two of a 50K XFA: 30 micros. The engine's
+ // own ceiling of 20 per market is lower, so an own limit makes it visible.
+ const ten=page.getByRole('button',{name:'10',exact:true});await buy(1).waitFor();assert.equal(await ten.isDisabled(),false);await shot('xfa-plan');
+ await T(()=>{window.T.trading.maxMinis=.4;});await page.waitForFunction(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='10')?.disabled,null,{timeout:12000});
  // Practice was used with 10 contracts; an XFA starts at 1, at most 0.4 minis.
  await buy(1).waitFor();
  assert.equal(await page.getByRole('button',{name:'5',exact:true}).isDisabled(),true);
@@ -33,5 +33,4 @@ module.exports=async({page,T,shot,assert})=>{
  assert.deepEqual(await T(()=>window.T.prefs.live.MGC.quantity),10);assert.equal(await T(()=>window.T.prefs.liveAccounts[7].MGC.quantity),2);
  // Turned off: read-only at once, with a way to turn it on.
  await T(()=>{window.T.trading.enabled=false;});await page.getByRole('button',{name:'Turn on trading for this XFA'}).waitFor({timeout:12000});await shot('xfa-off');
- assert.equal(await page.locator('[data-rr-ticket-account]').count(),0);
 };
