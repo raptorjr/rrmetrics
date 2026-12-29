@@ -1,0 +1,33 @@
+import { Hono } from 'hono';
+import type { Env, AuthContext } from '../bindings';
+import { requiresLogin } from '../middleware/auth';
+import { listPropRuleSets, writePropRuleSet, deletePropRuleSet, listPropJourneys, getPropJourney, createPropJourneySafely } from '../db/prop-accounts';
+
+// Simulated prop firm accounts for Virtual Trading. Owner-scoped; no broker access.
+const prop = new Hono<{ Bindings: Env; Variables: AuthContext }>();
+const body = async (c: { req: { json: () => Promise<unknown> } }) => { try { return await c.req.json(); } catch { return undefined; } };
+
+prop.get('/api/prop/rule-sets', requiresLogin, c => c.json({ ruleSets: listPropRuleSets(c.get('db'), c.get('user').id) }));
+prop.post('/api/prop/rule-sets', requiresLogin, async c => {
+  const result = writePropRuleSet(c.get('db'), c.get('user').id, null, await body(c));
+  return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result, 201);
+});
+prop.put('/api/prop/rule-sets/:id', requiresLogin, async c => {
+  const result = writePropRuleSet(c.get('db'), c.get('user').id, c.req.param('id'), await body(c));
+  return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result);
+});
+prop.delete('/api/prop/rule-sets/:id', requiresLogin, async c => {
+  const result = deletePropRuleSet(c.get('db'), c.get('user').id, c.req.param('id'), await body(c));
+  return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result);
+});
+prop.get('/api/prop/journeys', requiresLogin, c => c.json({ journeys: listPropJourneys(c.get('db'), c.get('user').id) }));
+prop.get('/api/prop/journeys/:id', requiresLogin, c => {
+  const journey = getPropJourney(c.get('db'), c.get('user').id, c.req.param('id'));
+  return journey ? c.json({ journey }) : c.json({ error: 'Journey not found.' }, 404);
+});
+prop.post('/api/prop/journeys', requiresLogin, async c => {
+  const result = createPropJourneySafely(c.get('db'), c.get('user').id, await body(c));
+  return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result, 201);
+});
+
+export default prop;

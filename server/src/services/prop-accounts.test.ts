@@ -1,0 +1,127 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Hono } from 'hono';
+import type { Env, AuthContext } from '../bindings';
+import prop from '../routes/prop-accounts';
+import backtesting from '../routes/backtesting';
+import { validatePropRules, listPropRuleSets, propAccountFor } from '../db/prop-accounts';
+
+function setup() {
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys=ON');
+  const schema = fs.readFileSync(path.join(__dirname, '../db/schema.sql'), 'utf8');
+  db.exec(schema);
+  db.exec(schema); // additive and safe to run twice
+  for (const id of ['owner', 'other']) db.prepare('INSERT INTO profiles(id,email,password_hash,created_at) VALUES(?,?,?,?)').run(id, id + '@example.test', '', '2026-01-01');
+  // Metadata-only coverage: twelve full months of MNQ for the practice pool.
+  db.prepare("INSERT INTO market_data_providers(id,user_id,provider_type,display_name) VALUES('p','owner','historical_futures','Historical Futures')").run();
+  db.prepare("INSERT INTO market_data_files(id,user_id,provider_id,original_filename,input_format,file_size_bytes,content_sha256,import_status,original_storage_key) VALUES('f','owner','p','MNQ.parquet','parquet',1,'hash','ready','originals/mnq.parquet')").run();
+  db.prepare("INSERT INTO market_data_file_datasets(id,user_id,file_id,data_kind,instrument,timeframe,timestamp_unit,row_count,start_time,end_time,normalized_storage_key) VALUES('d','owner','f','ohlcv','MNQ','1m','ms',100,?,?,'normalized/mnq.parquet')")
+    .run(new Date(Date.UTC(2025, 0, 1)).toISOString(), new Date(Date.UTC(2026, 0, 1) - 60000).toISOString());
+  const app = (id: string) => { const a = new Hono<{ Bindings: Env; Variables: AuthContext }>(); a.use('*', async (c, next) => { c.set('db', db); c.set('user', { id, email: id + '@example.test' }); await next(); }); a.route('/', prop); a.route('/', backtesting); return a; };
+  const call = async (a: ReturnType<typeof app>, url: string, method = 'GET', data?: unknown) => {
+    const r = await a.request(url, method === 'GET' ? {} : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    return { status: r.status, body: await r.json() as any };
+  };
+  return { db, owner: app('owner'), other: app('other'), call };
+}
+
+test('built-in Topstep templates are valid, immutable and ship both payment paths', async () => {
+  const { db, owner, call } = setup();
+  const sets = (await call(owner, '/api/prop/rule-sets')).body.ruleSets;
+  assert.deepEqual(sets.map((s: any) => s.id), ['topstep-standard', 'topstep-no-activation-fee']);
+  for (const s of sets) {
+    assert.ok(s.builtIn); assert.ok(validatePropRules(s.rules));
+    assert.equal(s.rules.consistencyPercent, 55); assert.equal(s.rules.mllType, 'trailing_eod'); assert.equal(s.rules.closeTime, '15:10');
+    assert.deepEqual(s.rules.sizes.map((z: any) => [z.key, z.startingBalance, z.profitTarget, z.maxLossLimit, z.maxMinis]),
+      [['50k', 50000, 3000, 2000, 5], ['100k', 100000, 6000, 3000, 10], ['150k', 150000, 9000, 4500, 15]]);
+  }
+  assert.deepEqual(sets[0].rules.sizes[0].fees, { price: 49, reset: 49, activation: 149 });
+  assert.deepEqual(sets[1].rules.sizes[0].fees, { price: 95, reset: 95, activation: 0 });
+  assert.equal(sets[0].rules.sizes[1].fees.price, null, 'prices not published on Topstep pages stay empty');
+  assert.equal((await call(owner, '/api/prop/rule-sets/topstep-standard', 'PUT', { name: 'x', version: 1, rules: sets[0].rules })).status, 400);
+  assert.equal((await call(owner, '/api/prop/rule-sets/topstep-standard', 'DELETE', { version: 1 })).status, 400);
+  assert.equal(listPropRuleSets(db, 'owner').length, 2);
+});
+
+test('rule set validation rejects inconsistent firm rules', () => {
+  const { db } = setup();
+  const rules = listPropRuleSets(db, 'owner')[0].rules;
+  const bad = (change: (r: any) => void) => { const r = JSON.parse(JSON.stringify(rules)); change(r); return validatePropRules(r); };
+  assert.ok(bad(() => {}));
+  assert.equal(bad(r => { r.sizes[0].maxLossLimit = 50000; }), null);
+  assert.equal(bad(r => { r.sizes[1].key = '50k'; }), null);
+  assert.equal(bad(r => { r.consistencyPercent = 0; }), null);
+  assert.equal(bad(r => { r.lastEntryTime = '15:20'; }), null);
+  assert.equal(bad(r => { r.sizes[0].fees.price = -1; }), null);
+  assert.equal(bad(r => { r.sizes[0].profitTarget = 10.001; }), null);
+  assert.equal(bad(r => { r.mllType = 'intraday'; }), null);
+  assert.equal(bad(r => { r.sourceUrl = 'http://example.test'; }), null);
+  assert.ok(bad(r => { r.consistencyPercent = null; r.mllType = 'static'; r.priceModel = 'one_time'; r.resetsAllowed = false; }));
+});
+
+test('own rule sets are versioned, owner-scoped and archived on delete', async () => {
+  const { owner, other, call } = setup();
+  const template = (await call(owner, '/api/prop/rule-sets')).body.ruleSets[0];
+  const rules = { ...template.rules, consistencyPercent: 50 };
+  const created = await call(owner, '/api/prop/rule-sets', 'POST', { name: 'My Topstep', rules });
+  assert.equal(created.status, 201);
+  const id = created.body.ruleSet.id;
+  assert.equal(created.body.ruleSet.rules.consistencyPercent, 50);
+  assert.equal((await call(other, '/api/prop/rule-sets/' + id, 'PUT', { name: 'stolen', version: 1, rules })).status, 404);
+  assert.equal((await call(owner, '/api/prop/rule-sets/' + id, 'PUT', { name: 'My Topstep', version: 2, rules })).status, 409);
+  const edited = await call(owner, '/api/prop/rule-sets/' + id, 'PUT', { name: 'My Topstep 2', version: 1, rules: { ...rules, minTradingDays: 3 } });
+  assert.equal(edited.body.ruleSet.version, 2); assert.equal(edited.body.ruleSet.rules.minTradingDays, 3);
+  assert.equal((await call(other, '/api/prop/rule-sets')).body.ruleSets.length, 2);
+  assert.equal((await call(owner, '/api/prop/rule-sets/' + id, 'DELETE', { version: 1 })).status, 409);
+  assert.equal((await call(owner, '/api/prop/rule-sets/' + id, 'DELETE', { version: 2 })).status, 200);
+  assert.equal((await call(owner, '/api/prop/rule-sets')).body.ruleSets.length, 2);
+});
+
+test('a journey pins its rules, charges the first Combine from its budget and opens a practice account', async () => {
+  const { db, owner, other, call } = setup();
+  const journey = { name: 'Topstep 50K', ruleSet: { id: 'topstep-standard', version: 1 }, sizeKey: '50k', budget: 1000,
+    fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'] } };
+  assert.equal((await call(owner, '/api/prop/journeys', 'POST', { ...journey, budget: 40 })).status, 400, 'budget must cover the first Combine');
+  assert.equal((await call(owner, '/api/prop/journeys', 'POST', { ...journey, sizeKey: '75k' })).status, 400);
+  assert.equal((await call(owner, '/api/prop/journeys', 'POST', { ...journey, fees: { price: 49, activation: 149 } })).status, 400, 'resets need a fee');
+  assert.equal((await call(owner, '/api/prop/journeys', 'POST', { ...journey, practice: { startingBalance: 1 } })).status, 400);
+  assert.equal((await call(other, '/api/prop/journeys', 'POST', journey)).status, 409, 'no practice data for this owner');
+  assert.equal((db.prepare('SELECT COUNT(*) n FROM prop_journeys').get() as { n: number }).n, 0, 'failed creation leaves nothing behind');
+  const created = await call(owner, '/api/prop/journeys', 'POST', { ...journey, dailyLossLimit: true });
+  assert.equal(created.status, 201);
+  const { journey: j, session } = created.body;
+  assert.equal(session.mode, 'practice'); assert.equal(session.startingBalance, 50000); assert.deepEqual(session.requiredMarkets, ['MNQ']);
+  assert.equal(j.budget, 1000); assert.equal(j.budgetLeft, 951); assert.equal(j.feesPaid, 49); assert.equal(j.net, -49);
+  assert.deepEqual(j.options, { dailyLossLimit: true });
+  assert.deepEqual(j.accounts.map((a: any) => [a.stage, a.attempt, a.status, a.accountId]), [['combine', 1, 'active', session.accountId]]);
+  assert.deepEqual(j.ledger.map((l: any) => [l.kind, l.amount, l.accountId]), [['subscription', -49, session.accountId]]);
+  assert.equal(j.rules.consistencyPercent, 55); assert.equal(j.size.key, '50k');
+  assert.equal((await call(other, '/api/prop/journeys/' + j.id)).status, 404);
+  assert.equal((await call(other, '/api/prop/journeys')).body.journeys.length, 0);
+  assert.equal((await call(owner, '/api/prop/journeys')).body.journeys.length, 1);
+  const link = propAccountFor(db, 'owner', session.accountId)!;
+  assert.equal(link.stage, 'combine'); assert.equal(link.rules.sizes[0].maxLossLimit, 2000);
+  assert.equal(propAccountFor(db, 'other', session.accountId), null);
+  // Deleting the practice account through the normal path removes its prop link, not the journey or its ledger.
+  const del = await call(owner, '/api/backtesting/replay-accounts/' + session.accountId, 'DELETE', { sessions: [{ id: session.id, revision: session.revision }] });
+  assert.equal(del.status, 200);
+  const after = (await call(owner, '/api/prop/journeys/' + j.id)).body.journey;
+  assert.equal(after.accounts.length, 0); assert.equal(after.ledger.length, 1); assert.equal(after.ledger[0].accountId, null); assert.equal(after.budgetLeft, 951);
+});
+
+test('a rule set edit does not change a journey that already pinned it', async () => {
+  const { owner, call } = setup();
+  const template = (await call(owner, '/api/prop/rule-sets')).body.ruleSets[1];
+  const own = (await call(owner, '/api/prop/rule-sets', 'POST', { name: 'Mine', rules: template.rules })).body.ruleSet;
+  const j = (await call(owner, '/api/prop/journeys', 'POST', { name: 'J', ruleSet: { id: own.id, version: 1 }, sizeKey: '50k', budget: 500,
+    fees: { price: 0, reset: 95, activation: 0 }, practice: { requiredMarkets: ['MNQ'] } })).body.journey;
+  assert.equal(j.ledger.length, 0, 'a zero price is not charged');
+  await call(owner, '/api/prop/rule-sets/' + own.id, 'PUT', { name: 'Mine', version: 1, rules: { ...template.rules, consistencyPercent: 30 } });
+  assert.equal((await call(owner, '/api/prop/journeys/' + j.id)).body.journey.rules.consistencyPercent, 55);
+  assert.equal((await call(owner, '/api/prop/journeys', 'POST', { name: 'Old', ruleSet: { id: own.id, version: 1 }, sizeKey: '50k', budget: 500,
+    fees: { price: 0, reset: 95, activation: 0 }, practice: { requiredMarkets: ['MNQ'] } })).status, 404, 'only the current version starts new journeys');
+});
