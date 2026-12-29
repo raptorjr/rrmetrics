@@ -366,9 +366,11 @@ const ReplayTradeCanvasGrid = ({
         for(const bar of toChartBars(next,update.start,next.length))widget.appendDataBar(bar);
       }else{
         const preserve=previous.length>0&&state.symbol===symbol;
-        replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve,state.base!==base||state.history!==history);
+        // A new timeframe opens where the last one was looking (setRememberTimeframeViews);
+        // only another source for the same timeframe follows the latest bar here.
+        replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve,(state.base!==base||state.history!==history)&&state.timeframe===tf);
       }
-      widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,history,count:next.length});
+      widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,history,timeframe:tf,count:next.length});
       applyPendingLiveView(widget);return;
     }
     const count=revealedCount(series.candles,series.baseTimeframe,liveRef.current.replayTime);
@@ -572,6 +574,8 @@ const ReplayTradeCanvasGrid = ({
         widget.setTheme(desiredChartTheme());
         const chart = widget.getChart();
         chart.setHostReplayViewport(true);
+        // Each timeframe keeps its zoom and opens at the moment the last one showed.
+        chart.setRememberTimeframeViews(true);
         chart.setTimeFormatter(replayChartTimeFormatter(practiceSession,()=>widget.getTimeframe()));
         chart.setLegend(legendRef.current);
         if(newsHost){

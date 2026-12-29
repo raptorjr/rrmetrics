@@ -1,3 +1,10 @@
+## Charts keep their place when the timeframe changes (2026-12-29)
+
+- Changing the timeframe in Live, Demo and Virtual Trading (phone and desktop) opens the new timeframe centred on the moment you were looking at. If you were at the latest bar, you stay at the latest bar.
+- Each timeframe keeps its own zoom: zoom out on 1h, go to 1m and back, and 1h is zoomed out again. The zooms are kept while the chart is open, not after a reload.
+- If the new timeframe's history does not reach that moment yet, the chart opens at its first bar and moves on to the moment as older bars load, unless you move the chart first. Switching back and forth without touching the chart returns to the same moment.
+- TradeCanvas: `Chart.setRememberTimeframeViews(true)` (fork commit bf90e7f). Live's own step that jumped to the latest bar after a timeframe change is now only used when the data source changes for the same timeframe.
+
 ## Phone wake: data back as soon as the server answers (2026-12-29)
 
 - After a longer phone sleep the first requests fail while the network comes back, and each part of Live (account, journal, chart executions, drawings, price alerts, order preferences, layout) then waited out its own retry: 2 s, 5 s, 15 s. Orders could appear 15–20 s after the wake although the server already had them.
