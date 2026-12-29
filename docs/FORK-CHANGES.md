@@ -1,3 +1,10 @@
+## Order ticket ready at once after a wake: the server's newest price (2026-12-29)
+
+- After a wake or a new page load the order ticket waited for the next price change before it allowed trading, because a quote heard before the connection opened was never used. In a quiet market this took 3–14 s although the server's price stream was running the whole time.
+- The server now sends its newest live quote with the first market frame, together with the stream's epoch, when the quote is less than 15 s old. The browser uses it only when the epoch matches the candle snapshot (same unbroken stream) and the normal freshness check accepts it. Reference quotes, REST prices and candle closes are still never used, and the 15 s limit for trading is unchanged.
+- The problem report now shows the market price at connect: `market-price` with `source` `server-latest` (sent quote, its age, accepted or not) and `stream-first` (first stream price, time since connect).
+- Server: `SharedMarketHub` lease `latest()`, `createProjectXNoticeBuffer().initial(…, latest)`. Browser: `initialLatestPriceEvent` in `client/utils/liveStreamingCharts.js`.
+
 ## Phone wake: data back as soon as the server answers (2026-12-29)
 
 - After a longer phone sleep the first requests fail while the network comes back, and each part of Live (account, journal, chart executions, drawings, price alerts, order preferences, layout) then waited out its own retry: 2 s, 5 s, 15 s. Orders could appear 15–20 s after the wake although the server already had them.

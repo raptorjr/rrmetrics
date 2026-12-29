@@ -18,7 +18,7 @@ export const liveStoredTokenCurrent=(db:Db,id:string,encryptedToken:string)=>liv
 type SessionInput={db:Db;owner:string;sourceId:string;username:string;encryptedToken:string;token:string};
 type Session={scope:MarketScope;version:string;db:Db;adapter:MarketAdapter;refs:number;end:ProjectXMarketEnd|null};
 export type ProjectXMarketLease=MarketLease & {end:()=>ProjectXMarketEnd|null};
-export type ProjectXMarketSnapshotLease=ProjectXMarketLease & Pick<MarketSnapshotLease,'snapshot'>;
+export type ProjectXMarketSnapshotLease=ProjectXMarketLease & Pick<MarketSnapshotLease,'snapshot'|'latest'>;
 type AdapterFactory=typeof createProjectXMarketAdapter;
 // Shared by browser and future background consumers. No HTTP request, cookie
 // or browser lifetime in the provider session. Consumer-specific permission
@@ -59,7 +59,7 @@ export class ProjectXMarketSessions{
   entry.refs++;
   let released=false;
   const release=()=>{if(released)return;released=true;lease.release();entry.refs--;if(!entry.refs&&this.sessions.get(key)===entry)this.sessions.delete(key);};
-  return {ready:lease.ready.then(ok=>{if(!ok)release();return ok;}),release,snapshot:(id,windowMinutes,selectedMinutes)=>released?null:lease.snapshot(id,windowMinutes,selectedMinutes),end:()=>entry.end};
+  return {ready:lease.ready.then(ok=>{if(!ok)release();return ok;}),release,snapshot:(id,windowMinutes,selectedMinutes)=>released?null:lease.snapshot(id,windowMinutes,selectedMinutes),latest:id=>released?null:lease.latest(id),end:()=>entry.end};
  }
  snapshot(input:Omit<SessionInput,'token'>,id:string){
   const s=this.sessions.get(marketConnectionKey(input.username));
