@@ -1,6 +1,6 @@
 # Simulated prop firm accounts in Virtual Trading — design
 
-Status: **proposal, 2026-12-28, waiting for the owner's approval.** Nothing is built. This is roadmap item 4 in [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Development happens on `feature/virtual-prop-accounts`, which the owner runs on an isolated test instance. Only when he has accepted the feature does it go into `development` in one PR.
+Status: **proposal, 2026-12-28; all open questions answered 2026-12-29, waiting for the owner's approval.** Nothing is built. This is roadmap item 4 in [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Development happens on `feature/virtual-prop-accounts`, which the owner runs on an isolated test instance. Only when he has accepted the feature does it go into `development` in one PR.
 
 ## Goal
 
@@ -118,10 +118,10 @@ Each stage is a set of small PRs into `feature/virtual-prop-accounts`, tested on
 - Virtual Trading on the phone. Today Virtual is desktop only and the phone has Live only. Journeys follow Virtual; bringing Virtual to the phone is its own feature.
 - Other firms. The rule set fields are general enough that another firm can be entered by hand, but RR ships only the Topstep template for now.
 
-## Open questions for the owner
+## Questions answered by the owner
 
 1. ~~MLL touch within a candle.~~ **Decided 2026-12-28:** use the candle's worst price for open positions, so a wick through the MLL fails the account, as Topstep's "touching it at any point" does.
 2. ~~Built-in template.~~ **Decided 2026-12-28:** ship the Topstep template and let a trader start with it directly; copying or creating an own rule set is for those who want to change something.
 3. ~~Consistency percentage.~~ **Resolved 2026-12-28:** Topstep's Consistency article gives 55% for the Combine, with the target raised to best day ÷ 0.55. Some other Topstep pages still say 50%; the Consistency article is the specific source, so the template follows it.
 4. ~~Wallet.~~ **Decided 2026-12-28:** each journey has its own budget, chosen at the start ("I have $1,000 for this"). Fees are paid from it, payouts go into it, and when it cannot pay for another reset the journey ends. The owner's reason: a real budget makes it feel like real money. Normal practice accounts are not touched.
-5. **Payout requests.** Does the trader request payouts himself when eligible, or should RR take them automatically by a chosen rule?
+5. ~~Payout requests.~~ **Decided 2026-12-29:** the trader requests payouts himself, as at the firm. The rules card shows when an XFA is eligible and how much can be taken; RR never takes a payout on its own.
