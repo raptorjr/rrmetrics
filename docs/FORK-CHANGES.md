@@ -1,3 +1,8 @@
+## Drawing settings carry over to the next drawing (2026-12-29)
+
+- A tool option changed in a drawing's settings dialog and confirmed with OK, such as switching off the price on a horizontal ray, is now used for the next drawing of that tool too, on the phone and the desktop. Before, only the colour, width and line style carried over; options needed Save as default. Cancel keeps nothing.
+- TradeCanvas fork commit ae2e100 (on top of 243e44a). Kept in the browser like the remembered colour.
+
 ## Each timeframe comes back to its own view (2026-12-29)
 
 - A timeframe you have already looked at now comes back exactly as you left it: its own zoom, and either the latest bar at the same distance from the right edge (it keeps following new bars) or the same moment in the past. Before, it opened where the previous timeframe was looking, so a 5m chart set up at the latest bar could come back with the latest bar off screen after looking at 1h.
