@@ -129,11 +129,11 @@ function PracticeEntryTicket({onGestureSettled,workspaceVisible=true,compactMode
     if(signal.aborted)return;
     const delay=require('../../utils/recovery').retryDelay(failures++,e);
     setTicketPrefsError(delay===null?'Order preferences unavailable · check access.':'Order preferences unavailable · retrying automatically.');
-    if(delay!==null)timer=setTimeout(restore,delay);
+    if(delay!==null)timer=require('../../utils/recovery').scheduleRead(restore,delay,e);
    }
   }
   void restore();
-  return()=>{controller.abort();clearTimeout(timer);prefsAlive.current=false;};
+  return()=>{controller.abort();timer?.();prefsAlive.current=false;};
  },[instrument,maxQuantity]);
  const saveScenario=(source,result)=>{void saveTicketPreferences(authFetch,{practiceScenario:{source,result}}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save Practice test. Current result remains available.');});};
  const saveDraft=changes=>{void saveTicketPreferences(authFetch,{instrument,draft:changes}).catch(()=>{if(prefsAlive.current)setTicketPrefsError('Could not save order preferences. Your current selection is still usable.');});};

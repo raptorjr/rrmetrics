@@ -1,3 +1,10 @@
+## Phone wake: data back as soon as the server answers (2026-12-29)
+
+- After a longer phone sleep the first requests fail while the network comes back, and each part of Live (account, journal, chart executions, drawings, price alerts, order preferences, layout) then waited out its own retry: 2 s, 5 s, 15 s. Orders could appear 15–20 s after the wake although the server already had them.
+- Now a request that got no answer at all (network error or timeout) retries every second for the first 30 s after a wake, and as soon as any request or relay frame reaches the server again, every such waiting retry runs at once. The account cache is read straight away.
+- HTTP errors, invalid answers and server limits (429, retry-after) keep their own delays, and nothing is released on ordinary successful polls, so no route is polled faster in normal use. Only the server is asked, never TopstepX.
+- `client/utils/recovery.js` (`scheduleRead`, `onServerReachable`, `serverReachable`); tests in `client/utils/recoveryWake.test.js`. Details in `docs/MOBILE-RECOVERY.md`.
+
 ## Ticket overlays readable; closed cover over the whole ticket (2026-12-29)
 
 - The overlays on the order ticket had no background at all: `--bg-surface` holds an "r g b" triplet, so `color-mix()` with it was invalid CSS. They now use `rgb(var(--bg-surface) / …)`. This fixes the closed cover, the notice over Buy/Sell (now 92 % opaque and a little larger), the Virtual suspension overlay and the waiting-for-execution overlay.
