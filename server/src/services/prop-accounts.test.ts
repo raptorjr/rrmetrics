@@ -96,7 +96,7 @@ test('a journey pins its rules, charges the first Combine from its budget and op
   const { journey: j, session } = created.body;
   assert.equal(session.mode, 'practice'); assert.equal(session.startingBalance, 50000); assert.deepEqual(session.requiredMarkets, ['MNQ']);
   assert.equal(j.budget, 1000); assert.equal(j.budgetLeft, 951); assert.equal(j.feesPaid, 49); assert.equal(j.net, -49);
-  assert.deepEqual(j.options, { dailyLossLimit: true });
+  assert.deepEqual(j.options, { dailyLossLimit: true, practice: { requiredMarkets: ['MNQ'] } });
   assert.deepEqual(j.accounts.map((a: any) => [a.stage, a.attempt, a.status, a.accountId]), [['combine', 1, 'active', session.accountId]]);
   assert.deepEqual(j.ledger.map((l: any) => [l.kind, l.amount, l.accountId]), [['subscription', -49, session.accountId]]);
   assert.equal(j.rules.consistencyPercent, 55); assert.equal(j.size.key, '50k');

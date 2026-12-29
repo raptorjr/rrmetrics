@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getReplaySession, saveMultiMarketReplaySession, createReplaySession } from '../db/replay-sessions';
-import { createPropJourney, writePropRuleSet, listPropRuleSets, getPropJourney } from '../db/prop-accounts';
+import { createPropJourney, writePropRuleSet, listPropRuleSets, getPropJourney, resetPropCombine, depositPropBudget } from '../db/prop-accounts';
 import { writeOhlcvBarsToParquet } from './market-data-parquet';
 import { selectPagedReplayDatasets, pagedReplayFingerprint } from './replay-source-validation';
 const { createMergedReplayCursor } = require('../../../client/utils/mergedReplayCursor');
@@ -35,8 +35,8 @@ async function setup(lows: (m: number) => number[], closes = MOVE) {
     .run(bars.length, new Date(Date.UTC(2025, 0, 1)).toISOString(), new Date(Date.UTC(2026, 0, 1) - 60000).toISOString());
   return { db, dir, bars };
 }
-async function openCombine(db: Database.Database, bars: any[], ruleSet: { id: string; version: number }) {
-  const created = createPropJourney(db as any, 'owner', { name: 'J', ruleSet, sizeKey: '50k', budget: 500, fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'] } });
+async function openCombine(db: Database.Database, bars: any[], ruleSet: { id: string; version: number }, budget = 500) {
+  const created = createPropJourney(db as any, 'owner', { name: 'J', ruleSet, sizeKey: '50k', budget, fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'] } });
   assert.ok(!('error' in created));
   const session = getReplaySession(db as any, 'owner', (created as any).session.id)!;
   const a = Date.parse(session.startTime), b = Date.parse(session.endTime);
@@ -73,6 +73,14 @@ test('a wick through the MLL fails the Combine on the server', async () => {
     assert.equal(getPropJourney(db as any, 'owner', journeyId)!.accounts[0].status, 'failed');
     const view = getReplaySession(db as any, 'owner', session.id)!;
     assert.equal(view.accountStatus, 'depleted'); assert.equal(view.canContinue, false);
+    // Reset: pays the reset fee and opens Combine 2 with the same markets.
+    assert.equal((resetPropCombine(db as any, 'owner', 'missing') as any).status, 404);
+    const reset = resetPropCombine(db as any, 'owner', journeyId) as any;
+    assert.equal(reset.session.startingBalance, 50000); assert.deepEqual(reset.session.requiredMarkets, ['MNQ']);
+    assert.deepEqual(reset.journey.accounts.map((a: any) => [a.attempt, a.status]), [[1, 'failed'], [2, 'active']]);
+    assert.deepEqual(reset.journey.ledger.map((l: any) => [l.kind, l.amount]), [['subscription', -49], ['reset', -49]]);
+    assert.equal(reset.journey.budgetLeft, 402); assert.equal(reset.journey.canReset, false);
+    assert.equal((resetPropCombine(db as any, 'owner', journeyId) as any).status, 409, 'only after a failure');
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -116,5 +124,35 @@ test('a Combine passes at the day end, becomes read-only and cannot continue to 
     const view = getReplaySession(db as any, 'owner', session.id)!;
     assert.equal(view.canContinue, false);
     assert.equal(createReplaySession(db as any, 'owner', { name: 'Next', mode: 'practice', accountId: session.accountId, previousSessionId: session.id, previousRevision: 3 }), null);
+  } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('each new virtual month of a Combine is paid from the budget; an empty budget stops it, a deposit refills it', async () => {
+  const { db, dir, bars } = await setup(() => MOVE);
+  try {
+    const { session, merged, ctx, r: first, journeyId } = await openCombine(db, bars, { id: 'topstep-standard', version: 1 }, 100);
+    const r = await step(merged, first, ctx, x => x.finished);
+    assert.deepEqual(await saveMultiMarketReplaySession(db as any, 'owner', session.id, payload(r.state, r.cursor, 0), dir), { revision: 1 });
+    const next = (id: string, revision: number) => createReplaySession(db as any, 'owner', { name: 'Next', mode: 'practice', accountId: session.accountId, previousSessionId: id, previousRevision: revision });
+    const month2 = next(session.id, 1)!;
+    assert.ok(month2); assert.equal(month2.sequence, 2); assert.deepEqual((month2.prop as any).history, []);
+    let journey = getPropJourney(db as any, 'owner', journeyId)!;
+    assert.deepEqual(journey.ledger.map(l => [l.kind, l.amount, l.note]), [['subscription', -49, 'Combine 1, first month'], ['subscription', -49, 'Combine 1, month 2']]);
+    assert.equal(journey.budgetLeft, 2);
+    const s2 = getReplaySession(db as any, 'owner', month2.id)!;
+    const a = Date.parse(s2.startTime), b = Date.parse(s2.endTime);
+    const inRange = bars.filter(c => c.time * 1000 >= a && c.time * 1000 <= b);
+    const { selectPagedReplayDatasets: sel, pagedReplayFingerprint: fp } = require('./replay-source-validation');
+    const sources = [{ key: 'MNQ::', instrument: 'MNQ', intervalSeconds: 60, loader: { fingerprint: fp(a, b, sel(db, 'owner', 'MNQ', '1m', null, a, b)), totalBars: inRange.length, firstTime: inRange[0].time, lastTime: inRange.at(-1)!.time, readPageAt: async (i: number) => ({ firstIndex: i, bars: [inRange[i]] }) } }];
+    const m2 = createMergedReplayCursor(sources), ctx2 = { profile: null, events: [] as any[], session: s2 };
+    let r2 = await advanceLifecycleFrame(m2, createMultiMarketReplay(sources, { multipleOrders: true }), m2.initial(), ctx2);
+    r2 = await step(m2, r2, ctx2, x => x.finished);
+    assert.deepEqual(await saveMultiMarketReplaySession(db as any, 'owner', s2.id, payload(r2.state, r2.cursor, 0), dir), { revision: 1 });
+    assert.equal(next(s2.id, 1), null, 'the budget cannot pay month 3');
+    assert.equal(getPropJourney(db as any, 'owner', journeyId)!.ledger.length, 2, 'nothing charged');
+    assert.equal((depositPropBudget(db as any, 'owner', journeyId, { amount: 0 }) as any).status, 400);
+    journey = (depositPropBudget(db as any, 'owner', journeyId, { amount: 100 }) as any).journey;
+    assert.equal(journey.budgetLeft, 102); assert.equal(journey.feesPaid, 98);
+    assert.ok(next(s2.id, 1), 'month 3 after the deposit');
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

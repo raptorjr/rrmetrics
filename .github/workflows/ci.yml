@@ -116,6 +116,11 @@ jobs:
           CHROMIUM_PATH="$(command -v google-chrome)" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/topstepx-tile-preview.cjs
 
+      - name: Test prop journeys in Chromium
+        run: |
+          CHROMIUM_PATH="$(command -v google-chrome)" \
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/prop-journey-preview.cjs
+
       - name: Test notification row interactions in Chromium
         run: |
           CHROMIUM_PATH="$(command -v google-chrome)" \

@@ -12,6 +12,7 @@ const {usePersistentMultiMarket}=require('../../utils/persistentMultiMarketWorks
 const ReplayTradeHistory = require('../shared/ReplayTradeHistory');
 const {AppModal}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
+const {PropJourneyDialog,PropJourneyList}=require('./PropJourneys');
 const {groupReplaySessions,sessionDefaultName,practiceAccountAction,practiceContinuation,accountIsCollapsed}=require('../../utils/replayAccountPresentation');
 const { ReplayDateTimePicker, toDisplayDateTimeInput, fromDisplayDateTimeInput } = require('./BacktestingReplayWorkspace');
 const { getDateFormat, getTimeFormat, getDisplayTimeZone, formatDateEST, formatTimeEST } = require('../../utils/dateUtils');
@@ -82,6 +83,7 @@ function ReplaySessionsPage({onStatistics,visible=true}) {
   const [developmentTest,setDevelopmentTest]=useState(false),[info,setInfo]=useState('');
   const [hideDates,setHideDates]=useState(true),[shiftPrices,setShiftPrices]=useState(true);
   const [practiceAvailability,setPracticeAvailability]=useState(null);
+  const [journeys,setJourneys]=useState([]),[propCreating,setPropCreating]=useState(false);
   const [marketChoice,setMarketChoice]=useState('');
   const [name,setName] = useState(''), [description,setDescription] = useState(''), [balance,setBalance] = useState('50000');
   const [start,setStart] = useState(''), [end,setEnd] = useState('');
@@ -105,8 +107,8 @@ function ReplaySessionsPage({onStatistics,visible=true}) {
   const load = async () => {
     setBusy(true);setError('');
     try {
-      const [a,b,c] = await Promise.all([request('/api/backtesting/replay-sessions'),request('/api/market-data/datasets'),request('/api/backtesting/practice-availability')]);
-      setSessions(a.sessions);setDatasets(b.datasets || []);setPracticeAvailability(c);
+      const [a,b,c,d] = await Promise.all([request('/api/backtesting/replay-sessions'),request('/api/market-data/datasets'),request('/api/backtesting/practice-availability'),request('/api/prop/journeys')]);
+      setSessions(a.sessions);setDatasets(b.datasets || []);setPracticeAvailability(c);setJourneys(d.journeys);
     } catch(e) {setError(e.message);} finally {setBusy(false);}
   };
   // Refresh the list when revisiting it after importing data elsewhere,
@@ -222,7 +224,7 @@ function ReplaySessionsPage({onStatistics,visible=true}) {
   </div>;
   const groups=groupReplaySessions(sessions,filter);
   return <div className="space-y-4 p-6 lg:p-8">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><h1 className="text-2xl font-bold text-text-primary">Virtual Trading</h1><button type="button" className="dashboard-tile-icon-button shrink-0" aria-label="About Virtual Trading" onClick={()=>{setWelcomeError('');setWelcome(true);}}>?</button></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>openCreate('backtest')}>+ Create backtest</button><button type="button" className={primary} disabled={busy} onClick={()=>openCreate('practice')}>+ Create account</button></div></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><h1 className="text-2xl font-bold text-text-primary">Virtual Trading</h1><button type="button" className="dashboard-tile-icon-button shrink-0" aria-label="About Virtual Trading" onClick={()=>{setWelcomeError('');setWelcome(true);}}>?</button></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>openCreate('backtest')}>+ Create backtest</button><button type="button" className={secondary} disabled={busy} onClick={()=>{if(!practiceAvailability?.ready&&!practiceAvailability?.testReady){openCreate('practice');return;}setError('');setPropCreating(true);}}>+ New prop journey</button><button type="button" className={primary} disabled={busy} onClick={()=>openCreate('practice')}>+ Create account</button></div></div>
     {visible&&welcome&&!creating&&!action&&!info&&<AppModal title="Welcome to Virtual Trading" onCancel={dismissWelcome} busy={welcomeBusy}>
       <div className="space-y-4 text-sm text-text-secondary">
         <p className="italic">Practice. Refine. Evolve.</p>
@@ -236,6 +238,8 @@ function ReplaySessionsPage({onStatistics,visible=true}) {
     </AppModal>}
     {visible&&info&&<AppModal title="Historical data required" onCancel={()=>setInfo('')}><p className="text-sm text-text-secondary">{info}</p><div className="flex justify-end mt-4"><button type="button" autoFocus className={primary} onClick={()=>setInfo('')}>OK</button></div></AppModal>}
     {error&&<div role="alert" className="text-sm text-negative">{error}</div>}
+    {visible&&propCreating&&<PropJourneyDialog availability={practiceAvailability} onCancel={()=>setPropCreating(false)} onCreated={({session})=>{setPropCreating(false);setSessions(previous=>[session,...previous]);setActive(session);}}/>}
+    <PropJourneyList journeys={journeys} disabled={busy} onChanged={()=>void load()} onOpened={session=>setActive(session)}/>
     {visible&&action&&<AppModal title={action.kind==='rename'?'Rename session':action.kind==='deleteAccount'?'Delete virtual account?':'Delete session?'} busy={actionBusy} onCancel={closeAction}><form onSubmit={confirmAction} className="space-y-4">
       {action.kind==='rename'?<label className="block text-sm text-text-secondary">Session name<input autoFocus required maxLength={120} className={input+' mt-1'} value={renameName} disabled={actionBusy} onChange={e=>setRenameName(e.target.value)}/></label>:action.kind==='deleteAccount'?<div className="text-sm space-y-2"><p>Delete <strong className="break-words">{action.group.name}</strong>?</p><p className="text-text-secondary">This permanently removes this virtual account, all {action.group.sessionCount} sessions, {action.group.tradeCount} completed trades, positions, orders and saved charts. Imported market data and other accounts are not affected.</p></div>:<div className="text-sm space-y-2"><p>Delete <strong className="break-words">{action.session.name}</strong>?</p><p className="text-text-secondary">{action.session.sessionCount===1?'This is the only session. Its virtual account will also be deleted.':'Only the latest session can be deleted. The account will return to the preceding session’s saved balance and that session can be resumed.'} This permanently removes the selected session’s trades, orders, positions and chart state. Imported market data is unaffected.</p></div>}
       {actionError&&<p role="alert" className="text-sm text-negative">{actionError}</p>}

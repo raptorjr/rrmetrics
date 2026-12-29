@@ -1,3 +1,12 @@
+## Prop journeys, part 3: in the app (2026-12-29)
+
+- Virtual Trading has **+ New prop journey**: choose the rules (built-in Topstep Standard or No Activation Fee path, or your own), the size, a name, the budget and the fees. Fees are prefilled where Topstep shows them; empty ones must be entered. Optional Daily Loss Limit, development test, markets and blind practice as for a practice account. The button says what it buys, for example "Buy Combine · $49", and opens Combine 1.
+- A **Prop journeys** section above the account list shows each journey's budget, net result, fees, payouts and attempts. After a failed Combine it offers **Reset** with its fee; when the budget cannot pay, it says so. **Add money** tops up the budget and is shown as a deposit.
+- In the workspace, a **Combine card** below the open positions shows balance, the MLL level and distance, the Profit Target left (and when consistency raised it), best day, trading days, contracts and, if chosen, today's P/L against the Daily Loss Limit. It is status only; no extra warnings.
+- When a Combine fails or passes during play, one app dialog says so and offers Save & exit. The footer names the Maximum Loss Limit instead of capital exhaustion.
+- Server: each new virtual month of a Combine charges the monthly price to the journey; without enough budget the month cannot start. Reset (`POST /api/prop/journeys/:id/reset`) and deposit (`/deposit`) endpoints. A journey keeps its practice options for resets.
+- Browser check `scripts/prop-journey-preview.cjs` (desktop and phone) in CI.
+
 ## Prop journeys, part 2: Combine rules in the replay engine (2026-12-29)
 
 - New shared rules module `client/utils/propCombineRules.js`, used by the browser engine and the server. Everything except a failure is calculated from saved trades: a Combine is flat at the daily close, so the trailing MLL, best day, trading days and passing follow from closed trades.
