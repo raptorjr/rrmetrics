@@ -6,8 +6,10 @@ const {tmpdir}=require('node:os');
 const path=require('node:path');
 const webpack=require('webpack');
 const {chromium}=require('playwright');
-const ruleSets=[{id:'topstep-standard',version:1,builtIn:true,name:'Topstep Combine, Standard path (checked 2026-12-28)',rules:{firm:'Topstep',product:'Trading Combine, Standard path',consistencyPercent:55,priceModel:'monthly',resetsAllowed:true,
- sizes:[{key:'50k',label:'50K',startingBalance:50000,profitTarget:3000,maxLossLimit:2000,maxMinis:5,dailyLossLimit:1000,fees:{price:49,reset:49,activation:149}},{key:'100k',label:'100K',startingBalance:100000,profitTarget:6000,maxLossLimit:3000,maxMinis:10,dailyLossLimit:2000,fees:{price:null,reset:null,activation:149}}]}}];
+const sizes=(price,activation)=>[['50k','50K',50000,3000,2000,5,1000],['100k','100K',100000,6000,3000,10,2000],['150k','150K',150000,9000,4500,15,3000]].map(([key,label,startingBalance,profitTarget,maxLossLimit,maxMinis,dailyLossLimit],i)=>({key,label,startingBalance,profitTarget,maxLossLimit,maxMinis,dailyLossLimit,fees:{price:price[i],reset:price[i],activation}}));
+const rules=(product,price,activation)=>({firm:'Topstep',product,checkedOn:'2026-12-29',mllType:'trailing_eod',consistencyPercent:55,minTradingDays:2,microsPerMini:10,priceModel:'monthly',resetsAllowed:true,sizes:sizes(price,activation)});
+const ruleSets=[{id:'topstep-standard',version:1,builtIn:true,name:'Topstep Standard',rules:rules('Trading Combine, Standard',[49,99,199],149)},
+ {id:'topstep-no-activation-fee',version:1,builtIn:true,name:'Topstep No activation fee',rules:rules('Trading Combine, No activation fee',[85,129,199],0)}];
 async function run(){
  const output=await mkdtemp(path.join(tmpdir(),'rr-prop-preview-')),pictures=process.env.RR_PROP_SCREENSHOTS;
  if(pictures)await mkdir(pictures,{recursive:true});
@@ -45,16 +47,27 @@ async function run(){
    assert.equal(await dialog.getByLabel('Monthly price ($)').inputValue(),'49');
    await dialog.getByRole('button',{name:'Buy Combine · $49'}).waitFor();
    await shot('1-dialog');
-   // 100K: Topstep shows no price, so it must be entered first.
-   await dialog.getByRole('radio',{name:'100K'}).click();
+   // Payment path and size as on Topstep's comparison page.
+   const paths=dialog.getByRole('radiogroup',{name:'Payment path'}),size=dialog.getByRole('radiogroup',{name:'Account size'});
+   assert.equal(await paths.getByRole('radio',{name:/^Standard/}).getAttribute('aria-checked'),'true');
+   await size.getByText('$99 /month').waitFor();await size.getByText('$199 /month').waitFor();
+   await dialog.getByLabel('Combine rules').getByText('5 mini / 50 micro').waitFor();
+   await paths.getByRole('radio',{name:/^No activation fee/}).click();
+   await size.getByText('$85 /month').waitFor();
+   assert.equal(await dialog.getByLabel('XFA activation ($)').inputValue(),'0');
+   await size.getByRole('radio',{name:'100K',exact:true}).click();
+   await dialog.getByRole('button',{name:'Buy Combine · $129'}).waitFor();
+   await dialog.getByLabel('Combine rules').getByText('10 mini / 100 micro').waitFor();
+   await shot('1b-no-activation-fee');
+   await dialog.getByLabel('Monthly price ($)').fill('');
    await dialog.getByText('Enter every fee').waitFor();
    assert.equal(await dialog.getByRole('button',{name:'Start journey'}).isDisabled(),true);
-   await dialog.getByLabel('Monthly price ($)').fill('99');await dialog.getByLabel('Reset ($)').fill('99');
-   await dialog.getByRole('button',{name:'Buy Combine · $99'}).waitFor();
-   await dialog.getByLabel('Budget ($)').fill('50');
+   await paths.getByRole('radio',{name:/^Standard/}).click();
+   await size.getByRole('radio',{name:'50K',exact:true}).click();
+   await dialog.getByRole('button',{name:'Buy Combine · $49'}).waitFor();
+   await dialog.getByLabel('Budget ($)').fill('40');
    await dialog.getByText('does not cover the first Combine').waitFor();
    await dialog.getByLabel('Budget ($)').fill('500');
-   await dialog.getByRole('radio',{name:'50K'}).click();
    await dialog.getByLabel(/Daily Loss Limit/).check();
    await dialog.getByRole('button',{name:'Buy Combine · $49'}).click();
    await page.locator('[data-created]').getByText('Topstep 50K · Combine 1').waitFor();

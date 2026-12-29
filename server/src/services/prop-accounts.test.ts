@@ -39,9 +39,9 @@ test('built-in Topstep templates are valid, immutable and ship both payment path
     assert.deepEqual(s.rules.sizes.map((z: any) => [z.key, z.startingBalance, z.profitTarget, z.maxLossLimit, z.maxMinis]),
       [['50k', 50000, 3000, 2000, 5], ['100k', 100000, 6000, 3000, 10], ['150k', 150000, 9000, 4500, 15]]);
   }
-  assert.deepEqual(sets[0].rules.sizes[0].fees, { price: 49, reset: 49, activation: 149 });
-  assert.deepEqual(sets[1].rules.sizes[0].fees, { price: 95, reset: 95, activation: 0 });
-  assert.equal(sets[0].rules.sizes[1].fees.price, null, 'prices not published on Topstep pages stay empty');
+  assert.deepEqual(sets[0].rules.sizes.map((z: any) => z.fees), [{ price: 49, reset: 49, activation: 149 }, { price: 99, reset: 99, activation: 149 }, { price: 199, reset: 199, activation: 149 }]);
+  assert.deepEqual(sets[1].rules.sizes.map((z: any) => z.fees), [{ price: 85, reset: 85, activation: 0 }, { price: 129, reset: 129, activation: 0 }, { price: 199, reset: 199, activation: 0 }]);
+  assert.deepEqual(sets[0].rules.sizes.map((z: any) => z.dailyLossLimit), [1000, 2000, 3000]);
   assert.equal((await call(owner, '/api/prop/rule-sets/topstep-standard', 'PUT', { name: 'x', version: 1, rules: sets[0].rules })).status, 400);
   assert.equal((await call(owner, '/api/prop/rule-sets/topstep-standard', 'DELETE', { version: 1 })).status, 400);
   assert.equal(listPropRuleSets(db, 'owner').length, 2);
