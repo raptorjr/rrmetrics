@@ -15,7 +15,7 @@ const {calculateTradeStats}=require('../../../client/utils/backtestingReplay') a
 const {workingOrders,orderIntent}=require('../../../client/utils/replayOrderQueue') as {workingOrders:(book:Json)=>Json[];orderIntent:(position:Json|null,direction:string)=>string};
 const {validateMarketExecution}=require('../../../client/utils/multiMarketCheckpoint') as {validateMarketExecution:(checkpoint:unknown,trades:unknown)=>boolean};
 const {validateMarketExecutionTransition,validateMarketNavigation}=require('../../../client/utils/multiMarketCheckpointTransition') as {validateMarketExecutionTransition:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown)=>boolean;validateMarketNavigation:(prior:unknown,priorTrades:unknown,next:unknown,nextTrades:unknown,action:string)=>boolean};
-const {combineStatus,firstRealizedBreach,entriesAllowed,contractUnits,MLL_EXIT}=require('../../../client/utils/propCombineRules') as {combineStatus:(prop:Json,history:Json[],trades:Json[],books:Json[],time:number)=>Json;firstRealizedBreach:(prop:Json,closed:Json[])=>number;entriesAllowed:(rules:Json,time:number)=>boolean;contractUnits:(rules:Json,instrument:string,quantity:number)=>number;MLL_EXIT:string};
+const {propRulesStatus,firstRealizedBreach,entriesAllowed,contractUnits,MLL_EXIT}=require('../../../client/utils/propCombineRules') as {propRulesStatus:(prop:Json,history:Json[],trades:Json[],books:Json[],time:number)=>Json;firstRealizedBreach:(prop:Json,closed:Json[])=>number;entriesAllowed:(rules:Json,time:number)=>boolean;contractUnits:(rules:Json,instrument:string,quantity:number)=>number;MLL_EXIT:string};
 import { availablePracticeMonths, pickPracticeMonth, replayRangeCovered, PRACTICE_POOL_SIZE, practiceMarketChoices, replayCoverage, coverageIncludes, type PracticeMonth } from './replay-practice';
 
 type Json = Record<string, any>;
@@ -70,8 +70,14 @@ function propLink(db:Db,owner:string,accountId:string){
     JOIN prop_journeys j ON j.id=p.journey_id WHERE p.account_id=? AND j.user_id=?`).get(accountId,owner) as {journey_id:string;stage:string;attempt:number;status:string;rules_json:string;size_key:string;options_json:string}|undefined;
   if(!row)return null;
   const rules=JSON.parse(row.rules_json);
-  return {journeyId:row.journey_id,stage:row.stage,attempt:row.attempt,status:row.status,rules,size:rules.sizes.find((z:Json)=>z.key===row.size_key),options:JSON.parse(row.options_json)};
+  const xfa=row.stage==='xfa'?{
+    payoutPath:(db.prepare('SELECT payout_path FROM prop_xfa_accounts WHERE account_id=?').get(accountId) as {payout_path:string}|undefined)?.payout_path??'standard',
+    payouts:(db.prepare('SELECT clock,amount_cents FROM prop_payouts WHERE account_id=? ORDER BY clock,id').all(accountId) as {clock:number;amount_cents:number}[]).map(p=>({clock:p.clock,amount:p.amount_cents/100})),
+  }:{};
+  return {journeyId:row.journey_id,stage:row.stage,attempt:row.attempt,status:row.status,rules,size:rules.sizes.find((z:Json)=>z.key===row.size_key),options:JSON.parse(row.options_json),...xfa};
 }
+export function propLinkFor(db:Db,owner:string,accountId:string){return propLink(db,owner,accountId);}
+export function propHistoryFor(db:Db,owner:string,accountId:string,sessionId:string){return propHistory(db,owner,accountId,sessionId);}
 function propMonthlyCharge(db:Db,owner:string,accountId:string){
   const row=db.prepare(`SELECT p.journey_id,p.attempt,j.rules_json,j.fees_json,j.budget_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM prop_ledger WHERE journey_id=j.id) AS ledger
     FROM prop_accounts p JOIN prop_journeys j ON j.id=p.journey_id WHERE p.account_id=? AND j.user_id=? AND p.stage='combine'`).get(accountId,owner) as {journey_id:string;attempt:number;rules_json:string;fees_json:string;budget_cents:number;ledger:number}|undefined;
@@ -667,10 +673,9 @@ export async function upgradeLegacyReplaySession(db:Db,owner:string,session:stri
 // Prop Combine rules the server can check from saved evidence. The browser
 // engine enforces them during playback; this refuses saves that skip them.
 function checkPropSave(db:Db,owner:string,row:Row,prop:Json,prior:Json|null,existing:Json[],c:Json,trades:Json[]){
-  if(prop.stage!=='combine')return null;
   if(prop.status==='passed'&&(trades.length!==existing.length||c.orderSequence!==prior?.orderSequence))return {error:'This Combine is passed and read-only.',status:409} as const;
   const history=propHistory(db,owner,membership(db,row).accountId,row.id);
-  if(c.capitalFailureClock==null&&firstRealizedBreach(prop,[...history,...trades])>=0)return {error:'The Maximum Loss Limit was reached; the Combine must fail.',status:400} as const;
+  if(c.capitalFailureClock==null&&firstRealizedBreach(prop,[...history,...trades])>=0)return {error:'The Maximum Loss Limit was reached; the '+(prop.stage==='xfa'?'XFA':'Combine')+' must fail.',status:400} as const;
   const intervals=new Map<string,number>(c.cursor.sources.map((x:Json)=>[x.key,x.intervalSeconds]));
   // Only fills revealed after the previous save are new evidence.
   for(const t of [...trades.slice(existing.length),...executionSummary(c).positions]){
@@ -681,13 +686,14 @@ function checkPropSave(db:Db,owner:string,row:Row,prop:Json,prior:Json|null,exis
    }
   }
   const units=executionSummary(c).positions.reduce((n:number,p:Json)=>n+contractUnits(prop.rules,p.instrument,p.quantity),0);
-  if(units>prop.size.maxMinis*prop.rules.microsPerMini)return {error:'Open contracts exceed the account limit.',status:400} as const;
+  const limit=prop.stage==='xfa'?propRulesStatus(prop,history,trades,[],c.cursor.clock).maxContracts:prop.size.maxMinis;
+  if(units>limit*prop.rules.microsPerMini)return {error:'Open contracts exceed the account limit.',status:400} as const;
   return null;
 }
 function recordPropStatus(db:Db,owner:string,row:Row,prop:Json,c:Json,trades:Json[]){
-  if(prop.stage!=='combine'||prop.status!=='active')return;
+  if(prop.status!=='active')return;
   const accountId=membership(db,row).accountId;
-  const status=combineStatus(prop,propHistory(db,owner,accountId,row.id),trades,[],c.cursor.clock);
+  const status=propRulesStatus(prop,propHistory(db,owner,accountId,row.id),trades,[],c.cursor.clock);
   const next=c.capitalFailureClock!=null?'failed':status.passed&&!executionSummary(c).positions.length?'passed':null;
   if(next)db.prepare('UPDATE prop_accounts SET status=?,ended_at=? WHERE account_id=? AND status=\'active\'').run(next,new Date().toISOString(),accountId);
 }
@@ -787,4 +793,36 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
     const drawingSnapshotsIgnored=restart?0:saveReplayDrawingSnapshots(db,row.id,c,prior,executionSummary(prior).positions,executionSummary(c).positions,trades,existing,input.drawingSnapshots,Date.parse(row.start_time)/1000);
   return {revision:row.revision+1,...(concentrationIgnored?{concentrationIgnored}:{}),...(drawingSnapshotsIgnored?{drawingSnapshotsIgnored}:{})};
  })();
+}
+
+// An XFA payout, requested from the saved state of the account's latest
+// month: flat, at the saved replay clock, within the rules' maximum. The
+// trader's share goes into the journey budget; the gross amount lowers the
+// XFA balance and moves its Maximum Loss Limit to $0 for good.
+export function requestPropPayout(db:Db,owner:string,sessionId:string,raw:unknown){
+  return db.transaction(()=>{
+    const row=rowFor(db,owner,sessionId);
+    if(!row)return {error:'Session not found.',status:404} as const;
+    const accountId=membership(db,row).accountId,prop=propLink(db,owner,accountId);
+    if(!prop||prop.stage!=='xfa')return {error:'Payouts are for Express Funded Accounts.',status:400} as const;
+    if(prop.status!=='active')return {error:'This XFA is closed.',status:409} as const;
+    if(accountRows(db,owner,accountId).at(-1)?.id!==sessionId)return {error:'Request payouts from the latest month.',status:409} as const;
+    const body=(raw&&typeof raw==='object'?raw:{}) as Json;
+    if(body.revision!==row.revision)return {error:'Save the session before requesting a payout.',status:409} as const;
+    const amount=body.amount;
+    if(typeof amount!=='number'||!Number.isFinite(amount)||amount<=0||Math.abs(amount*100-Math.round(amount*100))>1e-6)return {error:'Enter a payout amount.',status:400} as const;
+    const c=row.checkpoint_json?JSON.parse(row.checkpoint_json):null;
+    if(!c||c.version!==3)return {error:'Start trading this XFA before requesting a payout.',status:409} as const;
+    if(c.capitalFailureClock!=null)return {error:'This XFA is closed.',status:409} as const;
+    if(executionSummary(c).positions.length)return {error:'Close open positions to request a payout.',status:409} as const;
+    const status=propRulesStatus(prop,propHistory(db,owner,accountId,sessionId),allTrades(db,sessionId),[],c.cursor.clock);
+    if(!status.payout.ready)return {error:'This XFA is not eligible for a payout yet.',status:409} as const;
+    if(status.payout.reason)return {error:status.payout.reason,status:409} as const;
+    if(amount<status.payout.minimum||amount>status.payout.max)return {error:'Choose between $'+status.payout.minimum+' and $'+status.payout.max+'.',status:400} as const;
+    const now=new Date().toISOString(),cents=Math.round(amount*100),share=Math.floor(cents*prop.rules.xfa.profitSplit/100);
+    db.prepare('INSERT INTO prop_payouts(account_id,clock,amount_cents,created_at) VALUES(?,?,?,?)').run(accountId,c.cursor.clock,cents,now);
+    db.prepare("INSERT INTO prop_ledger(journey_id,account_id,kind,amount_cents,note,created_at) VALUES(?,?,'payout',?,?,?)")
+      .run(prop.journeyId,accountId,share,'XFA '+prop.attempt+' payout of $'+amount.toFixed(2)+' ('+prop.rules.xfa.profitSplit+'%)',now);
+    return {prop:propLink(db,owner,accountId)!};
+  })();
 }

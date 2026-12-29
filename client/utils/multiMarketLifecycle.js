@@ -4,12 +4,12 @@ const {multiMarketTotals,cancelMarketReplayOrder,closeMarketReplayPosition}=requ
 const {advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder,closeRiskManagedMarketPosition,syncMarketRisk}=require('./multiMarketRisk');
 const {workingOrders}=require('./replayOrderQueue');
 const {replayPerformance:perf}=require('./replayPerformance');
-const {combineStatus,entryBlock,mustFlatten,entriesAllowed,MLL_EXIT,DLL_EXIT,CLOSE_EXIT}=require('./propCombineRules');
+const {propRulesStatus,entryBlock,mustFlatten,entriesAllowed,MLL_EXIT,DLL_EXIT,CLOSE_EXIT}=require('./propCombineRules');
 const {increasesExposure}=require('./personalRisk');
 const CAPITAL_EXIT='Account capital exhausted';
 // A prop Combine (session.prop) fails when equity at each open position's
 // worst price of the completed candle touches its Maximum Loss Limit.
-const propStatus=(state,session)=>session.prop?combineStatus(session.prop,session.prop.history??[],state.trades,state.books,state.clock):null;
+const propStatus=(state,session)=>session.prop?propRulesStatus(session.prop,session.prop.history??[],state.trades,state.books,state.clock):null;
 function capitalFailed(state,session){
  return state.capitalFailureClock!=null||multiMarketTotals(state,session.startingBalance).equity<=0||!!propStatus(state,session)?.breached;
 }

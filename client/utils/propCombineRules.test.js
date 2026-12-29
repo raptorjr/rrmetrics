@@ -130,3 +130,45 @@ test('engine: a wick through the MLL fails the Combine and liquidates with the M
  assert.ok(validateMarketExecution(createMarketExecutionCheckpoint(r.state,r.cursor),r.state.trades));
  assert.match((await submitLifecycleOrder(merged,r.state,r.cursor,'MNQ::',{type:'market',direction:'long',quantity:1},context)).error,/Maximum Loss Limit/);
 });
+
+const XFA_RULES={payoutMinimum:125,profitSplit:90,payoutPercent:50,standard:{winningDays:5,minDayProfit:150},consistency:{tradingDays:3,bestDayPercent:40}};
+const XFA_SIZE={scaling:[{from:0,minis:2},{from:1500,minis:3},{from:2000,minis:5}],payoutCaps:{standard:2000,standardWithDll:4000,consistency:3000,consistencyWithDll:6000}};
+const xfa=(over={})=>({...prop(over),stage:'xfa',rules:{...RULES,xfa:XFA_RULES},size:{...SIZE,xfa:XFA_SIZE},payoutPath:'standard',payouts:[],...over.xfa});
+
+test('XFA: balance starts at $0, the MLL trails to $0 and the Scaling Plan follows the last finished day',()=>{
+ const p=xfa();
+ const start=rules.propRulesStatus(p,[],[],[],at('2026-01-05T20:00:00Z'));
+ assert.equal(start.stage,'xfa');assert.equal(start.balance,0);assert.equal(start.mllLevel,-2000);assert.equal(start.maxContracts,2);assert.equal(start.passed,false);
+ const s1=rules.propRulesStatus(p,[],[trade('05',1600)],[],at('2026-01-05T20:30:00Z'));
+ assert.equal(s1.balance,1600);assert.equal(s1.maxContracts,2,'more contracts only from the next session');
+ const s2=rules.propRulesStatus(p,[trade('05',1600)],[],[],evening('05'));
+ assert.equal(s2.maxContracts,3);assert.equal(s2.mllLevel,-400);
+ const s3=rules.propRulesStatus(p,[trade('05',1600),trade('06',900)],[],[],evening('06'));
+ assert.equal(s3.maxContracts,5);assert.equal(s3.mllLevel,0,'locks at $0');
+ assert.match(rules.entryBlock(p,s1,[],'MNQ',21),/Max 2 contracts \(20 micros\) for this account today/);
+});
+
+test('XFA Standard payouts: five winning days of $150, half the balance up to the cap, then the MLL moves to $0',()=>{
+ const days=['05','06','07','08','09'].map(d=>trade(d,d==='07'?100:800));
+ const four=rules.propRulesStatus(xfa(),days,[],[],evening('09'));
+ assert.equal(four.payout.progress.winningDays,4,'a $100 day is not a winning day');assert.equal(four.payout.eligible,false);
+ const five=rules.propRulesStatus(xfa(),[...days,trade('12',800)],[],[],evening('12'));
+ assert.equal(five.payout.eligible,true);assert.equal(five.balance,4100);assert.equal(five.payout.max,2000,'capped');
+ assert.equal(rules.propRulesStatus(xfa({options:{dailyLossLimit:true}}),[...days,trade('12',800)],[],[],evening('12')).payout.max,2050,'with the Daily Loss Limit the cap doubles, so half the balance applies');
+ const paid=xfa({xfa:{payouts:[{clock:evening('12'),amount:2000}]}});
+ const after=rules.propRulesStatus(paid,[...days,trade('12',800)],[],[],evening('12')+60);
+ assert.equal(after.balance,2100);assert.equal(after.mllLevel,0);assert.equal(after.payout.progress.winningDays,0,'the count restarts');assert.equal(after.payout.count,1);
+ // The MLL at $0 after a payout: a realized loss to $0 is a breach the server catches.
+ assert.equal(rules.firstRealizedBreach(paid,[...days,trade('12',800),trade('13',-2100)]),6);
+ assert.equal(rules.firstRealizedBreach(xfa(),[...days,trade('12',800),trade('13',-2100)]),-1,'without the payout the balance stays above the MLL');
+});
+
+test('XFA Consistency payouts: three trading days and a best day at most 40% of the net profit',()=>{
+ const p=xfa({xfa:{payoutPath:'consistency'}});
+ const lopsided=rules.propRulesStatus(p,[trade('05',1000),trade('06',300),trade('07',300)],[],[],evening('07'));
+ assert.equal(lopsided.payout.progress.tradingDays,3);assert.equal(lopsided.payout.progress.bestDayPercent,62.5);assert.equal(lopsided.payout.eligible,false);
+ const even=rules.propRulesStatus(p,[trade('05',500),trade('06',400),trade('07',400)],[],[],evening('07'));
+ assert.equal(even.payout.eligible,true);assert.equal(even.payout.max,650);
+ const open={instrument:'MNQ',lastBar:{time:0,low:20000,high:20000,close:20000},position:{direction:'long',entryPrice:20000,quantity:1,realizedPnl:0},pendingOrders:[]};
+ assert.match(rules.propRulesStatus(p,[trade('05',500),trade('06',400),trade('07',400)],[],[open],evening('07')).payout.reason,/Close open positions/);
+});

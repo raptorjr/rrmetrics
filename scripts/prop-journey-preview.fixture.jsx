@@ -10,6 +10,9 @@ const rules={format:1,firm:'Topstep',product:'Trading Combine, Standard',checked
 const t=Date.parse('2026-01-07T19:00:00Z')/1000;
 const day=(d,pnl)=>({pnl,exitTime:Date.parse('2026-01-0'+d+'T19:59:00Z')/1000,revealedAt:Date.parse('2026-01-0'+d+'T20:00:00Z')/1000});
 const prop={stage:'combine',attempt:2,status:'active',rules,size:rules.sizes[0],options:{dailyLossLimit:true},history:[day(5,1500),day(6,2200)]};
+const xfaRules={...rules,xfa:{payoutMinimum:125,profitSplit:90,payoutPercent:50,standard:{winningDays:5,minDayProfit:150},consistency:{tradingDays:3,bestDayPercent:40}}};
+const xfaSize={...rules.sizes[0],xfa:{scaling:[{from:0,minis:2},{from:1500,minis:3},{from:2000,minis:5}],payoutCaps:{standard:2000,standardWithDll:4000,consistency:3000,consistencyWithDll:6000}}};
+const xfaProp={stage:'xfa',attempt:1,status:'active',rules:xfaRules,size:xfaSize,options:{dailyLossLimit:false},payoutPath:'standard',payouts:[],history:[day(1,800),day(2,600),day(5,500),day(6,400)]};
 const state={clock:t,trades:[day(7,-300)],books:[{key:'MNQ::',instrument:'MNQ',intervalSeconds:60,lastBar:{time:t-60,open:20010,high:20020,low:19990,close:20000},position:{direction:'long',entryPrice:19950,quantity:3,realizedPnl:0},pendingOrders:[]}]};
 function Fixture(){
  const [open,setOpen]=React.useState(true),[journeys,setJourneys]=React.useState([]),[created,setCreated]=React.useState(null);
@@ -20,6 +23,7 @@ function Fixture(){
   {created&&<p data-created>{created.session.name}</p>}
   <PropJourneyList journeys={journeys} onChanged={load} onOpened={s=>setCreated({session:s})}/>
   <div className="max-w-xs" data-rules><PropRulesCard prop={prop} state={state}/></div>
+  <div className="max-w-xs" data-xfa><PropRulesCard prop={xfaProp} state={{...state,books:[]}} onRequestPayout={s=>setCreated({session:{name:'Payout up to '+s.payout.max}})}/></div>
  </main>;
 }
 createRoot(document.getElementById('root')).render(<ConfirmationProvider><Fixture/></ConfirmationProvider>);

@@ -95,6 +95,7 @@ function PropJourneyDialog({availability,onCancel,onCreated}){
 const STATUS={active:'Active',passed:'Passed',failed:'Failed',closed:'Closed'};
 const statusTone={active:'text-text-secondary',passed:'text-positive',failed:'text-negative',closed:'text-text-muted'};
 function PropJourneyList({journeys,disabled,onOpened,onChanged}){
+ const [xfaFor,setXfaFor]=useState(null),[payoutPath,setPayoutPath]=useState('standard');
  const [deposit,setDeposit]=useState(null),[amount,setAmount]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const lock=useRef(false);
  const run=async(fn)=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');try{await fn();}catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}};
@@ -105,14 +106,22 @@ function PropJourneyList({journeys,disabled,onOpened,onChanged}){
   <div className="grid gap-2 lg:grid-cols-2">{journeys.map(j=><div key={j.id} className="rounded-xl border border-border bg-bg-surface p-3 space-y-2">
    <div className="flex items-start justify-between gap-2"><div className="min-w-0 flex-1"><div className="font-semibold truncate">{j.name}</div><div className="text-xs text-text-secondary">{j.rules.firm} · {j.size.label} · {j.rules.product}</div></div>
     <div className="shrink-0 text-right text-xs"><div className="tabular-nums text-text-primary">Budget {money(j.budgetLeft)}</div><div className={'tabular-nums '+(j.net<0?'text-negative':'text-positive')}>Net {money(j.net)}</div></div></div>
-   <ul className="text-xs space-y-0.5">{j.accounts.map(a=><li key={a.accountId} className="flex justify-between gap-2"><span>{a.stage==='combine'?'Combine':'XFA'} {a.attempt}</span><span className={statusTone[a.status]}>{STATUS[a.status]}</span></li>)}</ul>
+   <ul className="text-xs space-y-0.5">{j.accounts.map(a=><li key={a.accountId} className="flex justify-between gap-2"><span>{a.stage==='combine'?'Combine':'XFA'} {a.attempt}{a.stage==='xfa'&&<span className="text-text-muted"> · {a.payoutPath==='consistency'?'Consistency':'Standard'} payouts</span>}</span><span className={statusTone[a.status]}>{STATUS[a.status]}</span></li>)}</ul>
    <div className="flex flex-wrap items-center gap-2">
     {j.canReset&&<button type="button" className={primary} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/reset');onChanged();onOpened(r.session);})}>Reset · {money(j.fees.reset)}</button>}
-    {j.over&&<span className="text-xs text-negative">The budget cannot pay for a reset.</span>}
+    {j.xfaPending&&<button type="button" className={primary} disabled={disabled||busy||!j.canStartXfa} onClick={()=>{setPayoutPath('standard');setXfaFor(j);}}>Start XFA{j.fees.activation>0?' · '+money(j.fees.activation):''}</button>}
+    {j.xfaPending&&!j.canStartXfa&&<span className="text-xs text-negative">The budget cannot pay the activation fee.</span>}
+    {j.canNewCombine&&<button type="button" className={primary} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/new-combine');onChanged();onOpened(r.session);})}>New Combine · {money(j.fees.price)}</button>}
+    {j.over&&<span className="text-xs text-negative">The budget cannot pay for {j.accounts.at(-1)?.stage==='xfa'?'a new Combine':'a reset'}.</span>}
     <button type="button" className={secondary} disabled={disabled||busy} onClick={()=>{setAmount('');setDeposit(j);}}>Add money</button>
     <span className="text-xs text-text-muted ml-auto">Fees {money(j.feesPaid)} · Payouts {money(j.payoutsReceived)}</span>
    </div>
   </div>)}</div>
+  {xfaFor&&<AppModal title="Start the Express Funded Account" busy={busy} onCancel={()=>{if(!lock.current)setXfaFor(null);}}><form className="space-y-3" onSubmit={e=>{e.preventDefault();void run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(xfaFor.id)+'/xfa',{payoutPath});setXfaFor(null);onChanged();onOpened(r.session);});}}>
+   <p className="text-sm text-text-secondary">The XFA starts at a $0 balance with a {money(xfaFor.size.maxLossLimit)} Maximum Loss Limit and the Scaling Plan. Choose how you want to earn payouts; it is fixed for this XFA.</p>
+   <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Payout path">{[['standard','Standard',xfaFor.rules.xfa.standard.winningDays+' winning days of $'+xfaFor.rules.xfa.standard.minDayProfit+'+'],['consistency','Consistency',xfaFor.rules.xfa.consistency.tradingDays+' trading days, best day max '+xfaFor.rules.xfa.consistency.bestDayPercent+'%']].map(([key,label,hint])=>{const on=payoutPath===key,cap=xfaFor.size.xfa.payoutCaps[key+(xfaFor.options.dailyLossLimit?'WithDll':'')];return <button key={key} type="button" role="radio" aria-checked={on} disabled={busy} onClick={()=>setPayoutPath(key)} className={'rounded-lg border px-3 py-2 text-left disabled:opacity-40 '+(on?'border-accent bg-bg-input':'border-border')}><div className="text-sm font-semibold">{label}</div><div className="text-[11px] text-text-secondary">{hint}</div><div className="text-[11px] text-text-secondary">Up to {money(cap)} per payout</div></button>;})}</div>
+   <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setXfaFor(null)}>Cancel</button><button className={primary} disabled={busy}>{xfaFor.fees.activation>0?'Activate · '+money(xfaFor.fees.activation):'Start XFA'}</button></div>
+  </form></AppModal>}
   {deposit&&<AppModal title={'Add money to '+deposit.name} busy={busy} onCancel={()=>{if(!lock.current)setDeposit(null);}}><form className="space-y-3" onSubmit={e=>{e.preventDefault();void run(async()=>{await post('/api/prop/journeys/'+encodeURIComponent(deposit.id)+'/deposit',{amount:Number(amount)});setDeposit(null);onChanged();});}}>
    <p className="text-xs text-text-secondary">Shown in the journey's money as added budget, separate from fees and payouts.</p>
    <label className="block text-sm text-text-secondary">Amount ($)<input autoFocus type="number" min="0.01" step=".01" required className={input+' mt-1'} value={amount} onChange={e=>setAmount(e.target.value)}/></label>
