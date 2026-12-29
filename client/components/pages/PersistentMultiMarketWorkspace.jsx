@@ -2,7 +2,7 @@ const React=require('react');
 const {useState,useRef,useEffect,useMemo}=React;
 const {authFetch}=require('../../helper');
 const {PRESET_MAX,validPresets,choosePresets,loadTicketPreferences,saveTicketPreferences}=require('../../utils/orderTicketPreferences');
-const {useConfirm}=require('../shared/AppModal');
+const {useConfirm,AppModal}=require('../shared/AppModal');
 const ChartGrid=require('./ReplayTradeCanvasGrid').default;
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
@@ -28,7 +28,8 @@ const {hasCurrentActionMark,hasShortActionGap,sameActionBook,prepareReplayAction
 const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
 const {marketBook,changeMarketProtection,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
-const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalFailed,capitalExhausted}=require('../../utils/multiMarketLifecycle');
+const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalFailed,capitalExhausted,propStatus}=require('../../utils/multiMarketLifecycle');
+const {PropRulesCard}=require('../shared/PropRulesCard');
 const {syncMarketRisk}=require('../../utils/multiMarketRisk');
 const {workingOrders,validateQueuedOrderCapacity}=require('../../utils/replayOrderQueue');
 const {increasesExposure,overrideRisk,riskNotice}=require('../../utils/personalRisk');
@@ -54,6 +55,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const leaveFullscreen=async()=>{if(document.fullscreenElement===workspaceRef.current)try{await document.exitFullscreen();}catch{}};
  const toggleFullscreen=async()=>{try{if(document.fullscreenElement===workspaceRef.current)await document.exitFullscreen();else await workspaceRef.current.requestFullscreen();}catch{setError('Fullscreen is not available in this browser.');}};
  const [model,setModel]=useState(null),modelRef=useRef(null);
+ const [propNotice,setPropNotice]=useState(null);
  const [loadError,setLoadError]=useState(''),[loadRevision,setLoadRevision]=useState(0),[chartReady,setChartReady]=useState(false),chartReadyRef=useRef(false);
  const [jumpRevision,setJumpRevision]=useState(0),[chartGeneration,setChartGeneration]=useState(0),[seekDraft,setSeekDraft]=useState(null),seekDraftRef=useRef(null);
  const [goingTo,setGoingTo]=useState(false),stopGoTo=useRef(false),navigating=useRef(false),alignmentRequest=useRef(0);
@@ -584,6 +586,14 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
  const ready=!!m&&chartReady&&!busy&&!writer.current.conflict,finished=!!m&&done(m),flat=!!m&&!unsafe(state);
  const presentation=replayControlPresentation({loaded:!!m,chartReady,conflict:writer.current.conflict,busy,navigating:navigating.current,playing});
  const failed=!!state&&capitalFailed(state,session);
+ // Tell the trader once when a Combine fails or passes during this visit.
+ const propOutcome=!state||!session.prop?null:failed?'failed':propStatus(state,session)?.passed?'passed':'active';
+ const propOutcomeRef=useRef(null);
+ useEffect(()=>{
+  if(propOutcome==null)return;
+  if(propOutcomeRef.current==='active'&&propOutcome!=='active')setPropNotice(propOutcome);
+  propOutcomeRef.current=propOutcome;
+ },[propOutcome]);
  const displayReady=presentation.ready&&!finished;
  const books=useMemo(()=>!loaded||!state?null:Object.fromEntries(loaded.markets.map(x=>{const b=marketBook(state,x.key);return [replayMarketSymbol(x),{...b,spec:INSTRUMENT_SPECS[b.instrument],currentPrice:b.lastBar?.close||0,closedTrades:state.trades.filter(t=>t.marketKey===x.key)}];})),[loaded,state]);
  const positions=state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:failed||!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))})):[];
@@ -634,13 +644,14 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
       </div>
       {maySeek(m)?<input type="range" disabled={!canSeek} min={loaded.merged.firstClock} max={loaded.merged.endClock} step={1} value={seekDraft??state.clock} aria-label="Replay progress" aria-valuetext={practiceTimeLabel(seekDraft??state.clock,session)} className="w-full accent-accent" onChange={e=>{alignmentRequest.current++;setPlay(false);const value=Number(e.target.value);seekDraftRef.current=value;setSeekDraft(value);}} onPointerUp={finishSeek} onKeyUp={finishSeek} onBlur={finishSeek} onPointerCancel={()=>{seekDraftRef.current=null;setSeekDraft(null);}}/>:<div className="h-1.5 rounded-full bg-bg-input" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}><div className="h-full bg-accent rounded-full" style={{width:progress+'%'}}/></div>}
       <div className="flex justify-between text-xs text-text-secondary"><span>{practiceTimeLabel(loaded.merged.firstClock,session)}</span><span>{practiceTimeLabel(loaded.merged.endClock,session)}</span></div>
-      <p className="text-xs text-text-secondary">{failed?(finished?'Account failed: capital exhausted. All positions closed and orders cancelled.':'Account failed: resume playback to liquidate remaining positions at their next completed candle.'):finished?'Period complete. All markets settled.':session.mode==='practice'?'Virtual practice is forward-only.':canSeek?'Seek to any frame before trading.':'Rewind and seeking are disabled after execution or risk evidence.'}</p>
+      <p className="text-xs text-text-secondary">{failed?(finished?(session.prop?'Combine failed: Maximum Loss Limit reached. All positions closed and orders cancelled.':'Account failed: capital exhausted. All positions closed and orders cancelled.'):'Account failed: resume playback to liquidate remaining positions at their next completed candle.'):finished?'Period complete. All markets settled.':session.mode==='practice'?'Virtual practice is forward-only.':canSeek?'Seek to any frame before trading.':'Rewind and seeking are disabled after execution or risk evidence.'}</p>
       {(m.selectionDirty||m.overridePending)&&<p className="text-xs text-warning">Save the pending strategy or risk decision before continuing.</p>}
      </div>
      {goingTo&&<div role="status" className="absolute z-40 top-12 right-3 max-w-[90%] flex items-center gap-3 rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary shadow-lg">Preparing scheduled jump… <button type="button" className="text-accent underline whitespace-nowrap" onClick={()=>{stopGoTo.current=true;}}>Stop Go to</button></div>}
     </>} sidebar={<>
      <TradingOrderPanel {...ticketProps}/>
      <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel} compactMarkDetails/>
+     <PropRulesCard prop={session.prop} state={state} failed={failed}/>
      {/* An intermediate merged frame can belong to another market. This is
           normal during playback; only show the actionable hint when paused. */}
      {!playing&&!busy&&!finished&&!failed&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p className="text-xs text-warning px-2">No new candle for the selected market at this replay time. Advance to its next candle to trade.</p>}
@@ -653,6 +664,10 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
    <TradingWorkspaceHistory title={'Trade history · '+state.trades.length+' closed'}><ReplayTradeHistory trades={state.trades} session={session} showMarket onReview={reviewTrade} reviewDisabled={!ready||!flat} reviewRefresh={reviewRefresh}/></TradingWorkspaceHistory>
   </>}
   <ReplayRiskNotice notice={notice} onAcknowledge={()=>{noticeRef.current=null;setNotice(null);}} modalReady={visible&&!busy&&!review}/>
+  {visible&&propNotice&&<AppModal title={propNotice==='failed'?'Combine failed':'Combine passed'} onCancel={()=>setPropNotice(null)}><div className="space-y-3 text-sm">
+   <p>{propNotice==='failed'?'Your equity touched the Maximum Loss Limit. Open positions were closed and working orders cancelled. This Combine is now read-only; you can reset from the journey on the Virtual Trading page.':'You reached the Profit Target with the minimum trading days. This Combine is now read-only.'}</p>
+   <div className="flex justify-end gap-2"><button type="button" className="rounded-lg bg-bg-input border border-border px-3 py-2 text-sm" onClick={()=>setPropNotice(null)}>Stay here</button><button type="button" autoFocus className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold" disabled={savingExit} onClick={()=>{setPropNotice(null);void exit();}}>Save &amp; exit</button></div>
+  </div></AppModal>}
   {visible&&review&&<ReplayTradeReview trade={review} session={session} queue={state.trades} onClose={()=>{setReview(null);setReviewRefresh(n=>n+1);}}/>}
  </div>;
 }

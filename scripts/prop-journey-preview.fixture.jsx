@@ -1,0 +1,25 @@
+// Test-only host for the prop journey dialog, journey list and rules card.
+const React=require('react');
+const {createRoot}=require('react-dom/client');
+const {ConfirmationProvider}=require('../client/components/shared/AppModal');
+const {PropJourneyDialog,PropJourneyList}=require('../client/components/pages/PropJourneys');
+const {PropRulesCard}=require('../client/components/shared/PropRulesCard');
+require('../client/styles/globals.css');
+const rules={format:1,firm:'Topstep',product:'Trading Combine, Standard path',checkedOn:'2026-12-28',mllType:'trailing_eod',consistencyPercent:55,minTradingDays:2,microsPerMini:10,timeZone:'America/Chicago',lastEntryTime:'15:08',closeTime:'15:10',priceModel:'monthly',resetsAllowed:true,
+ sizes:[{key:'50k',label:'50K',startingBalance:50000,profitTarget:3000,maxLossLimit:2000,maxMinis:5,dailyLossLimit:1000,fees:{price:49,reset:49,activation:149}}]};
+const t=Date.parse('2026-01-07T19:00:00Z')/1000;
+const day=(d,pnl)=>({pnl,exitTime:Date.parse('2026-01-0'+d+'T19:59:00Z')/1000,revealedAt:Date.parse('2026-01-0'+d+'T20:00:00Z')/1000});
+const prop={stage:'combine',attempt:2,status:'active',rules,size:rules.sizes[0],options:{dailyLossLimit:true},history:[day(5,1500),day(6,2200)]};
+const state={clock:t,trades:[day(7,-300)],books:[{key:'MNQ::',instrument:'MNQ',intervalSeconds:60,lastBar:{time:t-60,open:20010,high:20020,low:19990,close:20000},position:{direction:'long',entryPrice:19950,quantity:3,realizedPnl:0},pendingOrders:[]}]};
+function Fixture(){
+ const [open,setOpen]=React.useState(true),[journeys,setJourneys]=React.useState([]),[created,setCreated]=React.useState(null);
+ const load=React.useCallback(async()=>{const r=await fetch('/api/prop/journeys');setJourneys((await r.json()).journeys);},[]);
+ React.useEffect(()=>{void load();},[load]);
+ return <main className="p-4 space-y-4 max-w-3xl">
+  {open&&<PropJourneyDialog availability={{ready:true,testReady:true,automaticMarkets:['MNQ'],marketChoices:[]}} onCancel={()=>setOpen(false)} onCreated={r=>{setCreated(r);setOpen(false);void load();}}/>}
+  {created&&<p data-created>{created.session.name}</p>}
+  <PropJourneyList journeys={journeys} onChanged={load} onOpened={s=>setCreated({session:s})}/>
+  <div className="max-w-xs" data-rules><PropRulesCard prop={prop} state={state}/></div>
+ </main>;
+}
+createRoot(document.getElementById('root')).render(<ConfirmationProvider><Fixture/></ConfirmationProvider>);

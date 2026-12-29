@@ -136,7 +136,7 @@ export function deletePropRuleSet(db: Db, owner: string, id: string, raw: unknow
 type JourneyRow = { id: string; name: string; rule_set_id: string; rule_set_version: number; rules_json: string; size_key: string;
   budget_cents: number; fees_json: string; options_json: string; created_at: string; ended_at: string | null };
 type Fees = { price: number; reset: number | null; activation: number };
-type Options = { dailyLossLimit: boolean };
+type Options = { dailyLossLimit: boolean; practice?: Json };
 function journeyView(db: Db, row: JourneyRow) {
   const rules = JSON.parse(row.rules_json) as PropRules;
   const ledger = (db.prepare('SELECT id,account_id,kind,amount_cents,note,created_at FROM prop_ledger WHERE journey_id=? ORDER BY id').all(row.id) as
@@ -149,8 +149,12 @@ function journeyView(db: Db, row: JourneyRow) {
   const spent = ledger.filter(l => l.amount < 0).reduce((s, l) => s + cents(-l.amount), 0);
   const received = ledger.filter(l => l.kind === 'payout').reduce((s, l) => s + cents(l.amount), 0);
   const balance = row.budget_cents + ledger.reduce((s, l) => s + cents(l.amount), 0);
-  return { id: row.id, name: row.name, ruleSet: { id: row.rule_set_id, version: row.rule_set_version }, rules,
-    size: rules.sizes.find(s => s.key === row.size_key)!, fees: JSON.parse(row.fees_json) as Fees, options: JSON.parse(row.options_json) as Options,
+  const latest = accounts.filter(a => a.stage === 'combine').at(-1);
+  const fees = JSON.parse(row.fees_json) as Fees;
+  const canReset = !!latest && latest.status === 'failed' && rules.resetsAllowed && fees.reset != null && balance >= cents(fees.reset);
+  const over = !!latest && latest.status === 'failed' && !canReset;
+  return { id: row.id, name: row.name, ruleSet: { id: row.rule_set_id, version: row.rule_set_version }, rules, canReset, over,
+    size: rules.sizes.find(s => s.key === row.size_key)!, fees, options: JSON.parse(row.options_json) as Options,
     budget: row.budget_cents / 100, budgetLeft: balance / 100, feesPaid: spent / 100, payoutsReceived: received / 100,
     net: (received - spent) / 100, createdAt: row.created_at, endedAt: row.ended_at, accounts, ledger };
 }
@@ -185,8 +189,9 @@ export function createPropJourney(db: Db, owner: string, raw: unknown) {
   const fees: Fees = { price: raw.fees.price, reset: ruleSet.rules.resetsAllowed ? raw.fees.reset : null, activation: raw.fees.activation };
   if (cents(fees.price) > cents(raw.budget)) return { error: 'The budget does not cover the first Combine.', status: 400 } as const;
   if (raw.dailyLossLimit === true && size.dailyLossLimit == null) return { error: 'This size has no Daily Loss Limit.', status: 400 } as const;
-  const options: Options = { dailyLossLimit: raw.dailyLossLimit === true };
   const practice = (raw.practice ?? {}) as Json;
+  // Kept so a reset opens the next Combine with the same markets and masking.
+  const options: Options = { dailyLossLimit: raw.dailyLossLimit === true, practice };
   // Only the practice-account options pass through; balance and mode are the journey's.
   const allowed = ['requiredMarkets', 'mask', 'riskProfile', 'developmentTest'];
   if (Object.keys(practice).some(k => !allowed.includes(k))) return { error: 'Invalid practice account options.', status: 400 } as const;
@@ -213,4 +218,42 @@ export function createPropJourneySafely(db: Db, owner: string, raw: unknown) {
     if (e instanceof NoPracticeData) return { error: 'Not enough historical data for a practice account with these markets.', status: 409 } as const;
     throw e;
   }
+}
+
+// After a failed Combine: pay the reset fee and open the next attempt with
+// the journey's practice options and the size's starting balance.
+export function resetPropCombine(db: Db, owner: string, journeyId: string) {
+  return db.transaction(() => {
+    const journey = getPropJourney(db, owner, journeyId);
+    if (!journey) return { error: 'Journey not found.', status: 404 } as const;
+    const combines = journey.accounts.filter(a => a.stage === 'combine');
+    if (combines.at(-1)?.status !== 'failed') return { error: 'Only a failed Combine can be reset.', status: 409 } as const;
+    if (!journey.rules.resetsAllowed || journey.fees.reset == null) return { error: 'This rule set has no resets.', status: 409 } as const;
+    if (!journey.canReset) return { error: 'The budget does not cover the reset.', status: 409 } as const;
+    const attempt = Math.max(...db.prepare("SELECT attempt FROM prop_accounts WHERE journey_id=? AND stage='combine'").all(journeyId).map((r: any) => r.attempt as number), 0) + 1;
+    const label = journey.name + ' · Combine ' + attempt;
+    const session = createReplaySession(db, owner, { ...(journey.options.practice ?? {}), name: label, accountName: label, mode: 'practice', startingBalance: journey.size.startingBalance });
+    if (!session) throw new NoPracticeData();
+    const now = new Date().toISOString();
+    db.prepare(`INSERT INTO prop_accounts(account_id,journey_id,stage,attempt,parent_account_id,status,started_at) VALUES(?,?,'combine',?,NULL,'active',?)`).run(session.accountId, journeyId, attempt, now);
+    if (journey.fees.reset > 0) db.prepare('INSERT INTO prop_ledger(journey_id,account_id,kind,amount_cents,note,created_at) VALUES(?,?,?,?,?,?)')
+      .run(journeyId, session.accountId, 'reset', -cents(journey.fees.reset), 'Reset: Combine ' + attempt, now);
+    return { journey: getPropJourney(db, owner, journeyId)!, session };
+  })();
+}
+export function resetPropCombineSafely(db: Db, owner: string, journeyId: string) {
+  try { return resetPropCombine(db, owner, journeyId); }
+  catch (e) {
+    if (e instanceof NoPracticeData) return { error: 'Not enough historical data for a practice account with these markets.', status: 409 } as const;
+    throw e;
+  }
+}
+// The trader may add money to a journey's budget; it shows in the ledger.
+export function depositPropBudget(db: Db, owner: string, journeyId: string, raw: unknown) {
+  if (!record(raw) || !positiveMoney(raw.amount)) return { error: 'Enter an amount.', status: 400 } as const;
+  const journey = getPropJourney(db, owner, journeyId);
+  if (!journey) return { error: 'Journey not found.', status: 404 } as const;
+  db.prepare("INSERT INTO prop_ledger(journey_id,account_id,kind,amount_cents,note,created_at) VALUES(?,NULL,'deposit',?,'Added to budget',?)")
+    .run(journeyId, cents(raw.amount as number), new Date().toISOString());
+  return { journey: getPropJourney(db, owner, journeyId)! };
 }

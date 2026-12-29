@@ -72,6 +72,12 @@ function propLink(db:Db,owner:string,accountId:string){
   const rules=JSON.parse(row.rules_json);
   return {journeyId:row.journey_id,stage:row.stage,attempt:row.attempt,status:row.status,rules,size:rules.sizes.find((z:Json)=>z.key===row.size_key),options:JSON.parse(row.options_json)};
 }
+function propMonthlyCharge(db:Db,owner:string,accountId:string){
+  const row=db.prepare(`SELECT p.journey_id,p.attempt,j.rules_json,j.fees_json,j.budget_cents,(SELECT COALESCE(SUM(amount_cents),0) FROM prop_ledger WHERE journey_id=j.id) AS ledger
+    FROM prop_accounts p JOIN prop_journeys j ON j.id=p.journey_id WHERE p.account_id=? AND j.user_id=? AND p.stage='combine'`).get(accountId,owner) as {journey_id:string;attempt:number;rules_json:string;fees_json:string;budget_cents:number;ledger:number}|undefined;
+  if(!row||JSON.parse(row.rules_json).priceModel!=='monthly')return null;
+  return {journeyId:row.journey_id,attempt:row.attempt,price:Math.round(JSON.parse(row.fees_json).price*100),left:row.budget_cents+row.ledger};
+}
 function propHistory(db:Db,owner:string,accountId:string,sessionId:string){
   const rows=accountRows(db,owner,accountId);
   const before=rows.slice(0,rows.findIndex(r=>r.id===sessionId));
@@ -243,6 +249,7 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
   const session = randomUUID(), now = new Date().toISOString();
   return db.transaction(()=>{
     let accountId=session,sequence=1,cents=0;
+    let monthlyCharge:{journeyId:string;price:number;left:number;attempt:number}|null=null;
     const mode=input.accountId!=null?'practice':(input.mode??'backtest');
     let monthPool:PracticeMonth[]|null=null;
     let range:PracticeMonth|null=null;
@@ -261,6 +268,10 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
       range=pickPracticeMonth(monthPool,members.map(row=>row.start_time));
       if(!range)return null;
       cents=Math.round(summary.balance*100);sequence=members.length+1;
+      // A prop Combine on a monthly price pays each new virtual month from
+      // its journey budget; without enough budget it cannot continue.
+      monthlyCharge=propMonthlyCharge(db,owner,accountId);
+      if(monthlyCharge&&monthlyCharge.left<monthlyCharge.price)return null;
     }else{
       cents=Math.round(input.startingBalance*100);
       if(mode==='practice'){
@@ -310,6 +321,8 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
     db.prepare(`INSERT INTO replay_sessions (id,user_id,name,description,start_time,end_time,starting_balance_cents,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?)`).run(session,owner,sessionName,String(input.description ?? '').trim(),range.startTime,range.endTime,cents,now,now);
     db.prepare('INSERT INTO replay_account_sessions(account_id,session_id,sequence) VALUES(?,?,?)').run(accountId,session,sequence);
+    if(monthlyCharge&&monthlyCharge.price>0)db.prepare("INSERT INTO prop_ledger(journey_id,account_id,kind,amount_cents,note,created_at) VALUES(?,?,'subscription',?,?,?)")
+      .run(monthlyCharge.journeyId,accountId,-monthlyCharge.price,'Combine '+monthlyCharge.attempt+', month '+sequence,now);
     const inheritedRisk=chosenRisk??readRiskAssignment(db,owner,accountId);
     if(inheritedRisk.id!=='unrestricted')recordRiskAssignment(db,accountId,session,inheritedRisk,null,0);
     return getReplaySession(db,owner,session);

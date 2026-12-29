@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import { requiresLogin } from '../middleware/auth';
-import { listPropRuleSets, writePropRuleSet, deletePropRuleSet, listPropJourneys, getPropJourney, createPropJourneySafely } from '../db/prop-accounts';
+import { listPropRuleSets, writePropRuleSet, deletePropRuleSet, listPropJourneys, getPropJourney, createPropJourneySafely, resetPropCombineSafely, depositPropBudget } from '../db/prop-accounts';
 
 // Simulated prop firm accounts for Virtual Trading. Owner-scoped; no broker access.
 const prop = new Hono<{ Bindings: Env; Variables: AuthContext }>();
@@ -28,6 +28,14 @@ prop.get('/api/prop/journeys/:id', requiresLogin, c => {
 prop.post('/api/prop/journeys', requiresLogin, async c => {
   const result = createPropJourneySafely(c.get('db'), c.get('user').id, await body(c));
   return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result, 201);
+});
+prop.post('/api/prop/journeys/:id/reset', requiresLogin, c => {
+  const result = resetPropCombineSafely(c.get('db'), c.get('user').id, c.req.param('id'));
+  return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result, 201);
+});
+prop.post('/api/prop/journeys/:id/deposit', requiresLogin, async c => {
+  const result = depositPropBudget(c.get('db'), c.get('user').id, c.req.param('id'), await body(c));
+  return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result);
 });
 
 export default prop;
