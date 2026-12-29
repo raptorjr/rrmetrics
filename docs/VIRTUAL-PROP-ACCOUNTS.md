@@ -1,0 +1,127 @@
+# Simulated prop firm accounts in Virtual Trading — design
+
+Status: **proposal, 2026-12-28; all open questions answered 2026-12-29, waiting for the owner's approval.** Nothing is built. This is roadmap item 4 in [VIRTUAL-TRADING-ROADMAP.md](VIRTUAL-TRADING-ROADMAP.md). Development happens on `feature/virtual-prop-accounts`, which the owner runs on an isolated test instance. Only when he has accepted the feature does it go into `development` in one PR.
+
+## Goal
+
+Practise the whole prop firm path on historical data: buy a Combine, pass or fail it, reset, trade the Express Funded Account (XFA), take payouts, and see what it all cost. The same rules apply as at the firm, so a trader learns how the rules feel before risking real fees.
+
+What it answers for the trader:
+
+- Do I pass, and how many days and resets does it take?
+- Which rule fails me: the Maximum Loss Limit, consistency, the close time, or size?
+- What did the path cost in fees, and what did it pay back in payouts?
+- How long do my XFAs survive?
+
+## Idea in one picture
+
+```
+Prop journey "Topstep 50K practice"   (own budget: fees out, payouts in)
+ ├─ Combine #1   failed day 6 (MLL)            -$49 subscription
+ ├─ Combine #2   reset                          -$49 reset
+ │   └─ passed day 9  →  XFA #1                 -$0 activation (as entered)
+ │                         ├─ payout 1  +$900
+ │                         └─ lost day 31 (MLL)
+ └─ Combine #3   active, day 3
+```
+
+A **journey** groups attempts against one rule set. Each Combine and XFA is an ordinary virtual practice account underneath, so charts, orders, Dynamic OCO, statistics, Dashboard, Analytics and Calendar all work the same as today. What is new is a rules layer that the engine checks, and a ledger for money that is not trading P/L.
+
+## Rule sets: firm rules entered as data
+
+Firm rules change often. On 2026-12-28 Topstep's own help pages disagreed with each other on the Consistency Target (50% or 55%) and the Daily Loss Limit (on or off for TopstepX). So rules are never hard-coded.
+
+- A **rule set** is a versioned, editable record, like personal risk profiles: edits create a new immutable version.
+- RR ships one **built-in template, "Topstep as checked 2026-12-28"**, with the numbers below and a link to Topstep's rule pages. A trader who just wants to start picks it and goes. To change anything, he copies it into his own rule set, or creates one from scratch. The template itself cannot be edited.
+- Fees are always the trader's own numbers. The template leaves them empty.
+- A Combine or XFA **pins the exact rule set version** when it starts. Editing the rule set later never changes an attempt in progress.
+- Within an attempt the firm rules **cannot be overridden**, unlike personal risk lockouts. That is the point of the exercise. The trader may still take any risky trade the rules allow.
+
+Fields per account size (Topstep values as read on 2026-12-28, 50K / 100K / 150K):
+
+| Field | Combine | XFA |
+| --- | --- | --- |
+| Starting balance | 50,000 / 100,000 / 150,000 | 0 |
+| Profit Target | 3,000 / 6,000 / 9,000 | none |
+| Maximum Loss Limit (MLL) amount | 2,000 / 3,000 / 4,500 | same |
+| MLL trails end-of-day balance, locks at | starting balance | 0 |
+| Consistency Target | best day at or below 55% of Profit Target | per payout type |
+| Minimum trading days | 2 | per payout type |
+| Max contracts | 5 / 10 / 15 minis, micros at 10:1 | Scaling Plan tiers |
+| Optional Daily Loss Limit | off, or 1,000 / 2,000 / 3,000 | carried from the Combine |
+| Close time | 15:10 CT, no new positions after 15:08 | same |
+| Payouts | none | Standard: 5 winning days of at least $150, up to 50% of balance, max $5,000, 90% to trader. Consistency: 3 days, best day at most 40% of net profit, max $6,000, resets after each payout |
+| Fees | monthly subscription, reset | activation, Back2Funded reactivation |
+
+Topstep sells several Combine products with different rules, so a rule set describes one product and the template holds more than one:
+
+- **Standard path** and **No Activation Fee path:** same rules; the Standard path has a lower monthly price plus an activation fee on passing, the other a higher monthly price and no activation fee. Both ship in the template, with prices left for the trader to enter.
+- **Limited "Labs" products** (for example the Best Trading Combine, December 2026): static instead of trailing MLL, a one-time price instead of a subscription, 90-day expiry, no resets, no consistency, other payout rules. Not shipped, but the fields allow entering one.
+
+So the rule fields also include: MLL type (trailing end-of-day or static), price model (monthly or one-time), expiry and inactivity days, resets allowed, payout rules per path (minimum, caps per payout and lifetime, profit split, winning-day or consistency requirement), and whether the MLL moves after a payout.
+
+The Scaling Plan tiers are a table the trader enters (balance from → max contracts), because Topstep publishes them only as an image.
+
+## How the rules are checked
+
+Virtual Trading is bar-based: it knows completed candles, not every tick. Every check below runs at the same completed execution marks the engine already uses for its cash capital failure, and the server verifies the result from the original data as it does today.
+
+- **MLL:** the MLL level starts at starting balance minus the MLL amount. After each trading day it rises to end-of-day balance minus the MLL amount, never moves down, and stops at the lock level. If equity, including open P/L at the candle's worst price, touches the level, the account fails: working orders are cancelled, positions close, the failure is final and survives save and reopen. This reuses the existing liquidation path with the MLL level in place of zero.
+- **Daily Loss Limit (if set):** when the day's P/L including open positions reaches it, positions close, orders cancel and trading is paused until the next trading day. Not a failure.
+- **Max contracts:** an order that would take open contracts above the limit is refused with a short reason in the order ticket. Reducing and closing always work. In an XFA the limit comes from the Scaling Plan tier of the start-of-day balance.
+- **Close time:** at 15:08 CT new entries are refused; at 15:10 CT RR closes any open position and cancels working entries. This matches what Topstep's risk desk does.
+- **Consistency:** RR tracks the best trading day. The effective Profit Target is the larger of the Profit Target and best day ÷ consistency %. This is Topstep's own formula (best day ÷ 0.55), from its Consistency article: a $1,800 best day on a 50K gives $3,273.
+- **Passing a Combine:** checked at the end of a trading day: balance at or above start + effective target, minimum days met, MLL not touched. RR then offers the XFA, as the firm does.
+- **Trading day:** 17:00 CT to 15:10 CT, which matches the existing 18:00 New York day boundary.
+
+Personal risk profiles still work on top. Whichever limit is stricter applies first.
+
+## Money: the journey ledger
+
+Trading P/L stays in each account, as today. The journey has its own **budget**, entered when it is created. Everything else goes into an append-only ledger on the journey and is paid from or into that budget: subscription, reset, activation, reactivation and payouts. The subscription is charged at the start of each virtual month while a Combine is active, using the virtual calendar Practice already has. A payout lowers the XFA balance by the full amount and adds the trader's share to the ledger.
+
+A fee the budget cannot pay is not charged: no new Combine or reset can start, and the journey ends there unless the trader adds money to the budget, which is recorded in the ledger. The journey summary shows: budget left, fees paid, payouts received, net result, attempts, pass rate, average days to pass or fail, the rule behind each failure, and XFA lifetime.
+
+## What the trader sees
+
+- Virtual Trading gets a third creation action, **New prop journey**: pick a rule set, account size and budget. The first Combine starts at once, with the same month pool, market choice and blind-practice options as a practice account.
+- The workspace shows a compact **rules card** in the statistics area: balance, distance to MLL, distance to target (including consistency), days traded, contracts allowed. It is status, not warnings. A warning when close to the MLL is optional, off by default, with the trader's own distance.
+- Failing, passing, a Daily Loss Limit pause and payout eligibility are shown with the app's own dialog. Nothing pops up for normal in-between states.
+- After a failure the account turns read-only and the dialog offers **Reset** (a new Combine, reset fee to the ledger) or **Back to journey**.
+- In the Virtual account list, a journey expands into its attempts, like practice accounts expand into months.
+
+## Data (additive only)
+
+The existing `replay_account_modes` check allows only `backtest` and `practice`, so each Combine and XFA stays a `practice` account and gets its prop data in new tables:
+
+- `prop_rule_sets`, `prop_rule_set_versions`: same pattern as the risk profile tables.
+- `prop_journeys`: owner, name, rule set id and version, account size, starting budget in cents, created.
+- `prop_accounts`: replay account id, journey, stage (`combine` or `xfa`), attempt number, parent Combine for an XFA, status (`active`, `passed`, `failed`, `closed`), started and ended.
+- `prop_ledger`: journey, optional account, kind, amount in cents, virtual time, created. Append-only.
+- MLL level, best day, days traded and payout counters go into the account's existing checkpoint, so the server verifies them with everything else, and rule events (failure, pass, pause, payout) go next to the existing risk events.
+
+Nothing existing is changed or deleted. Deleting a journey cascades to its accounts, as deleting a practice account does today.
+
+## Stages
+
+1. **Combine:** rule sets with the built-in template, journeys, one Combine at a time, MLL with trailing and lock, Profit Target with consistency, minimum days, max contracts, close time, pass and fail, reset, and the rules card.
+2. **XFA:** XFA from a passed Combine, Scaling Plan, Standard and Consistency payouts, Back2Funded.
+3. **Money and review:** fees, ledger, journey summary, and failure reasons in Analytics.
+
+Each stage is a set of small PRs into `feature/virtual-prop-accounts`, tested on the isolated instance.
+
+## Not in scope now
+
+- Several XFAs trading at once (Topstep allows five). Later, one journey could hold several XFAs that copy the same trades.
+- Commissions and fees per contract. RR's Virtual Trading is gross today. Adding costs per trade affects all Virtual accounts, so it is a separate decision.
+- Tick-level touches. Within a candle RR cannot know whether the MLL was touched before the target, so it decides at the completed candle, using the candle's worst price for open positions.
+- Virtual Trading on the phone. Today Virtual is desktop only and the phone has Live only. Journeys follow Virtual; bringing Virtual to the phone is its own feature.
+- Other firms. The rule set fields are general enough that another firm can be entered by hand, but RR ships only the Topstep template for now.
+
+## Questions answered by the owner
+
+1. ~~MLL touch within a candle.~~ **Decided 2026-12-28:** use the candle's worst price for open positions, so a wick through the MLL fails the account, as Topstep's "touching it at any point" does.
+2. ~~Built-in template.~~ **Decided 2026-12-28:** ship the Topstep template and let a trader start with it directly; copying or creating an own rule set is for those who want to change something.
+3. ~~Consistency percentage.~~ **Resolved 2026-12-28:** Topstep's Consistency article gives 55% for the Combine, with the target raised to best day ÷ 0.55. Some other Topstep pages still say 50%; the Consistency article is the specific source, so the template follows it.
+4. ~~Wallet.~~ **Decided 2026-12-28:** each journey has its own budget, chosen at the start ("I have $1,000 for this"). Fees are paid from it, payouts go into it, and when it cannot pay for another reset the journey ends. The owner's reason: a real budget makes it feel like real money. Normal practice accounts are not touched.
+5. ~~Payout requests.~~ **Decided 2026-12-29:** the trader requests payouts himself, as at the firm. The rules card shows when an XFA is eligible and how much can be taken; RR never takes a payout on its own.
