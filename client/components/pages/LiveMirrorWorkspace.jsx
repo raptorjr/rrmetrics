@@ -239,7 +239,7 @@ function LiveMirrorWorkspace({onTradingAccounts,restoring=false,onStartup,snapsh
  // A lost chart or lock brings the header back; it holds the way to recover.
  const chartFull=mobile&&chartFullWanted&&visible&&!locked&&chartReady;
  const toggleChartFull=React.useCallback(()=>setChartFullWanted(v=>!v),[]),leaveChartFull=React.useCallback(()=>setChartFullWanted(false),[]),closeTicketMessage=React.useCallback(()=>setTicketMessage(null),[]);
- const fullStatusInfo=chartFull?<ChartStatusInfo account={account&&!practiceProviderName(account.name)?account.displayName??account.name:null} currencyCode={account?.currencyCode??'USD'} info={chartStatusInfo({available:displayReady,locked:ticketState?.locked,paused:ticketState?.paused,position,orderCount:orders.length,elsewhere:Math.max(0,view.positions.length-positions.length)})}/>:null;
+ const fullStatusInfo=chartFull?<ChartStatusInfo currencyCode={account?.currencyCode??'USD'} info={chartStatusInfo({available:displayReady,locked:ticketState?.locked,paused:ticketState?.paused,position,orderCount:orders.length,elsewhere:Math.max(0,view.positions.length-positions.length)})}/>:null;
  const deviceAuth=useMemo(()=>createPracticeBrowserAuth(connectionId,{trackTraffic:true}),[connectionId,locked,chartEnabled]);
  React.useLayoutEffect(()=>()=>deviceAuth.clear(),[deviceAuth]);
  const practiceKey=JSON.stringify([connectionId,selectedKey,activeMarket?.key]);
