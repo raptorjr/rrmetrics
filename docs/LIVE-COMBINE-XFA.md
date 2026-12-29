@@ -1,6 +1,6 @@
 # Trading Combine and XFA accounts in Live
 
-Status: **proposed 2026-12-29. Nothing here is built.** Checked against `development` at 1663bf3. This is about real Combine and Express Funded accounts at TopstepX. The simulated ones in Virtual Trading are a separate feature.
+Status: **plan agreed with the owner 2026-12-29. Nothing here is built.** Checked against `development` at 1663bf3. This is about real Combine and Express Funded accounts at TopstepX. The simulated ones in Virtual Trading are a separate feature.
 
 ## Goal
 
@@ -40,19 +40,17 @@ Steps 1–4 are tested offline with the fake provider: wrong type, Live Funded, 
 
 ## First real use
 
-The owner does this; agents never place live orders. On a flat account with one micro contract: market entry with SL and TP, move both, close with X. Then a limit entry that is cancelled, one that fills, and Close all. An XFA has no undo, so a Combine is the better first account if one is available.
+The owner does this; agents never place live orders. First the whole sequence on Practice with the new code, then on a flat XFA with one micro contract: market entry with SL and TP, move both, close with X. Then a limit entry that is cancelled, one that fills, and Close all. An XFA has no undo, so nothing is tried there that has not passed on Practice.
 
 ## Decisions
-
-Open:
-
-1. **First account:** XFA or a new Combine?
 
 Decided:
 
 - **Size limit (owner, 2026-12-29): entered by hand.** One number per account, in minis. RR counts open contracts and waiting entries in all markets and does not send an entry above it. Closing is never stopped. RR does not calculate Topstep's Scaling Plan; the trader raises the number himself.
 
-- **Opposite positions (working choice 2026-12-29, after the owner questioned a warning for related markets):** RR does not send an entry that would be opposite to a position or waiting entry in another Combine or XFA in the same market; a mini and its micro are the same market. Closing and reducing are never stopped. Practice accounts do not count, as Topstep leaves them out of its detection. No block or warning for different markets such as NQ and ES: Topstep's rule says "correlated" and one version of its page names NQ and ES, another only MES/ES and MNQ/NQ. Whether its detection acts on NQ against ES is not known. The ? beside the message can mention it.
+- **Opposite positions (owner, 2026-12-29):** RR does not send an entry that would be opposite to a position or waiting entry in another Combine or XFA in the same market; a mini and its micro are the same market, and a product without a micro is the same market as itself. Closing and reducing are never stopped. Practice accounts do not count, as Topstep leaves them out of its detection. No block or warning for different markets such as NQ and ES: Topstep's rule says "correlated" and one version of its page names NQ and ES, another only MES/ES and MNQ/NQ. Whether its detection acts on NQ against ES is not known. The ? beside the message can mention it.
+
+- **First account (owner, 2026-12-29):** one of the owner's XFAs.
 
 Decided earlier: the trader is responsible for what is done in TopstepX beside RR; no broker rules that need constant updating; leftover messages are on while splits are used.
 

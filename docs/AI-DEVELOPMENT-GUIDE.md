@@ -139,7 +139,7 @@ Read the row for the area you are changing. "Notes" means a section in [AI-GUIDE
 | Area | Read |
 | --- | --- |
 | Live connection, streams and accounts | [LIVE-COMMUNICATION.md](LIVE-COMMUNICATION.md), [LIVE-TRADING-ROADMAP.md](LIVE-TRADING-ROADMAP.md) by section; Notes: "Live workspace", "Multi-market execution priority" |
-| Combine and XFA in Live (proposed) | [LIVE-COMBINE-XFA.md](LIVE-COMBINE-XFA.md) |
+| Combine and XFA in Live (planned, not built) | [LIVE-COMBINE-XFA.md](LIVE-COMBINE-XFA.md) |
 | Dynamic OCO and orders | [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md) (current design); evidence by ID in [DYNAMIC-OCO-ACCEPTANCE.md](DYNAMIC-OCO-ACCEPTANCE.md) |
 | Virtual Trading and replay | [MULTI-MARKET-EXECUTION.md](MULTI-MARKET-EXECUTION.md); Notes: "Manual Backtesting", "Immutable practice masking", "Low-friction product defaults" |
 | Phone layout, recovery and resume | "Phone menus and naming" below, [MOBILE-RECOVERY.md](MOBILE-RECOVERY.md), [LIVE-RESUME-CONTINUITY.md](LIVE-RESUME-CONTINUITY.md); Notes: headings with "mobile" or "phone" |
