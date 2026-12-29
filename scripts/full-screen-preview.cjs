@@ -52,28 +52,38 @@ module.exports = async function checkFullScreen(browser, output) {
         assert.deepEqual(errors, []);
         continue;
       }
-      // A timeframe change keeps the moment on screen, and each timeframe its zoom.
+      // Each timeframe comes back as it was left: zoom, and the latest bar's
+      // distance from the right edge or the moment in the past.
       const view = () => page.evaluate(() => {
         const w = window.mobilePersistenceWidget(), c = w.getChart(), v = c.viewport.getState(), d = c.getData();
         const u = v.barWidth + v.barSpacing, p = (v.offset + v.chartRect.width / 2) / u, i = Math.max(0, Math.min(d.length - 2, Math.floor(p)));
-        return { timeframe: w.getTimeframe(), unit: u, centre: d[i].time + (p - i) * (d[i + 1].time - d[i].time) };
+        const lastX = (d.length - 1) * u + v.barWidth / 2 - v.offset;
+        return { timeframe: w.getTimeframe(), unit: u, gap: v.chartRect.width - lastX, centre: d[i].time + (p - i) * (d[i + 1].time - d[i].time) };
       });
+      const scroll = bars => page.evaluate(n => { const c = window.mobilePersistenceWidget().getChart(), v = c.viewport.getState(); c.viewport.scrollBy(n * (v.barWidth + v.barSpacing)); c.updateViewportAndRender(); }, bars);
       const switchTo = async timeframe => {
         await page.evaluate(tf => window.mobilePersistenceWidget().setTimeframe(tf), timeframe);
         await page.waitForFunction(tf => { const w = window.mobilePersistenceWidget(); return w.getTimeframe() === tf && w.getChart().getData().length > 20; }, timeframe);
         await page.waitForTimeout(600);
       };
-      await page.evaluate(() => { const c = window.mobilePersistenceWidget().getChart(), v = c.viewport.getState(); c.viewport.scrollBy(-40 * (v.barWidth + v.barSpacing)); c.updateViewportAndRender(); });
+      await page.evaluate(() => window.mobilePersistenceWidget().getChart().scrollToEnd());
+      await scroll(-8);
       const minute = await view();
+      assert.ok(minute.gap > 0 && minute.gap < 300, 'the 1m latest bar is on screen: ' + minute.gap);
       await switchTo('5m');
-      assert.ok(Math.abs((await view()).centre - minute.centre) < 5 * 60000, 'the 5m chart opens at the moment the 1m chart showed');
+      assert.ok(Math.abs((await view()).gap - minute.gap) < 2, 'the 5m chart, not shown before, opens like the 1m one');
       await page.evaluate(() => { const c = window.mobilePersistenceWidget().getChart(); c.zoomIn(); c.zoomIn(); });
-      const fiveZoom = (await view()).unit;
+      await scroll(-120);
+      const five = await view();
+      assert.ok(five.gap < 0, 'the 5m latest bar is off screen');
       await switchTo('1m');
-      const back = await view();
-      assert.ok(Math.abs(back.unit - minute.unit) < 0.01, 'the 1m chart keeps its own zoom');
+      const minuteBack = await view();
+      assert.ok(Math.abs(minuteBack.unit - minute.unit) < 0.01, 'the 1m chart keeps its own zoom');
+      assert.ok(Math.abs(minuteBack.gap - minute.gap) < 2, 'the 1m latest bar is back where it was: ' + minuteBack.gap + ' vs ' + minute.gap);
       await switchTo('5m');
-      assert.ok(Math.abs((await view()).unit - fiveZoom) < 0.01, 'the 5m chart keeps its own zoom');
+      const fiveBack = await view();
+      assert.ok(Math.abs(fiveBack.unit - five.unit) < 0.01, 'the 5m chart keeps its own zoom');
+      assert.ok(Math.abs(fiveBack.centre - five.centre) < 5 * 60000, 'the 5m chart is back at its own moment');
       await switchTo('1m');
       console.log('Timeframe views kept on the phone chart');
       await page.evaluate(() => { window.mobilePersistenceWidget().getChart().rrFullProbe = true; });

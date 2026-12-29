@@ -1,3 +1,9 @@
+## Each timeframe comes back to its own view (2026-12-29)
+
+- A timeframe you have already looked at now comes back exactly as you left it: its own zoom, and either the latest bar at the same distance from the right edge (it keeps following new bars) or the same moment in the past. Before, it opened where the previous timeframe was looking, so a 5m chart set up at the latest bar could come back with the latest bar off screen after looking at 1h.
+- A timeframe you have not opened yet still opens where the last one was looking.
+- TradeCanvas fork commit 243e44a.
+
 ## Order ticket ready at once after a wake: the server's newest price (2026-12-29)
 
 - After a wake or a new page load the order ticket waited for the next price change before it allowed trading, because a quote heard before the connection opened was never used. In a quiet market this took 3–14 s although the server's price stream was running the whole time.
