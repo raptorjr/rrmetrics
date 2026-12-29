@@ -22,7 +22,7 @@ The rest of the order engine works on account and contract IDs, not on the accou
 1. **Permission.** A name must not decide that an account may trade (existing rule). Proposed: TopstepX reports it as simulated, tradable and visible, its saved type is Combine or XFA, and the trader has turned trading on for that account. A missing or different answer means no trading. The switch is stored on the server and is off for new accounts.
 2. **Remembered size.** The ticket remembers contracts, SL and TP per market, not per account. 10 contracts used on Practice would be filled in on an XFA. Remember them per account and market; a new account starts at 1.
 3. **Size limit.** RR's ceiling is the same for every account: 15, or 150 standard micros (Dynamic OCO 20). An XFA's limit can be much lower and grows with its balance. Topstep counts all markets together, 10 micros as 1 mini (Micro Silver 5 to 1; Micro Bitcoin and Micro Ether have no micro discount), and may review an account that stays over for 10 seconds or more. See Decisions below.
-4. **Opposite positions.** Topstep prohibits being long in one account and short in another in the same or a related market. RR has no check. With several tradable accounts this can happen by accident, also through a waiting order that fills later.
+4. **Opposite positions.** Topstep prohibits being long in one account and short in another in the same or a related market. Practice accounts are not included. RR has no check. With several tradable accounts this can happen by accident, also through a waiting order that fills later.
 5. **Which account am I in.** The selected account must be unmistakable next to Buy and Sell, on the phone too. No extra confirmation.
 6. **Position & Order Monitor.** Must be tried with a real phone before split SL/TP is allowed here (owner decision 2026-12-23).
 7. **TopstepX's Position Bracket setting** cannot be read. The existing message after a fill covers a wrong setting, but by then a position is open. The first-use step should name the setting to check for that account.
@@ -32,7 +32,7 @@ The rest of the order engine works on account and contract IDs, not on the accou
 1. **Read-only check.** Show, for each account, what TopstepX reports: simulated, tradable, complete orders. Confirms on a real XFA what is only assumed here. No orders.
 2. **Account permission.** One shared rule for browser and server in place of the name checks, the switch per account, complete order reads for enabled accounts. Developer test panels stay Practice only.
 3. **Per-account ticket and size limit,** and the clear account label.
-4. **Opposite positions.** Before an entry, compare with positions and waiting entries in the other accounts RR can see. Never stop an order that closes or reduces.
+4. **Opposite positions.** Before an entry, compare with positions and waiting entries in the other Combine and XFA accounts RR can see. Never stop an order that closes or reduces.
 5. **First real use,** below. Split SL/TP follows when the monitor has been accepted.
 6. **Names.** "Practice" goes from texts the trader sees where it no longer fits. Internal file names can wait.
 
@@ -46,12 +46,13 @@ The owner does this; agents never place live orders. On a flat account with one 
 
 Open:
 
-1. **Opposite positions:** block the entry, or only warn? Which markets count as related beyond mini and micro of the same product?
-2. **First account:** XFA or a new Combine?
+1. **First account:** XFA or a new Combine?
 
 Decided:
 
 - **Size limit (owner, 2026-12-29): entered by hand.** One number per account, in minis. RR counts open contracts and waiting entries in all markets and does not send an entry above it. Closing is never stopped. RR does not calculate Topstep's Scaling Plan; the trader raises the number himself.
+
+- **Opposite positions (working choice 2026-12-29, after the owner questioned a warning for related markets):** RR does not send an entry that would be opposite to a position or waiting entry in another Combine or XFA in the same market; a mini and its micro are the same market. Closing and reducing are never stopped. Practice accounts do not count, as Topstep leaves them out of its detection. No block or warning for different markets such as NQ and ES: Topstep's rule says "correlated" and one version of its page names NQ and ES, another only MES/ES and MNQ/NQ. Whether its detection acts on NQ against ES is not known. The ? beside the message can mention it.
 
 Decided earlier: the trader is responsible for what is done in TopstepX beside RR; no broker rules that need constant updating; leftover messages are on while splits are used.
 
