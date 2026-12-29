@@ -20,7 +20,7 @@ function createPracticeDirectIo({accountId,getToken,authorize,fetcher=fetch}){
  // Always the provider's own account list: refuses anything but Practice.
  async function verifyPractice(){
   const token=await getToken(),r=await post('Account/search',{onlyActiveAccounts:true},token,null,fetcher);
-  if(!practiceEligibility(r?.accounts,accountId))throw Error('Not a verified Practice account.');
+  if(!practiceEligibility(r?.accounts,accountId))throw Error('Not a verified trading account.');
  }
  // Whole account, minimal validation: unusual rows must not block closing.
  // Rows that cannot be identified make the read fail instead of looking flat.
@@ -57,7 +57,7 @@ function createPracticeCloseAll({io,delay=wait,clock=()=>Date.now()}){
   const send=async(route,body)=>{try{const r=await io.send(route,body);if(r?.success===true&&r.errorCode===0)return true;refused++;return false;}catch(e){refused++;if(limited(e))await delay(5000);return false;}};
   try{
    for(let i=0;;i++){try{await io.verifyPractice();break;}catch(e){if(i>=2||/Not a verified/.test(e?.message??''))throw e;await delay(limited(e)?5000*(i+1):1000);}}
-  }catch{return done('refused','Nothing was sent: RR could not verify this as a Practice account. Use TopstepX.');}
+  }catch{return done('refused','Nothing was sent: RR could not verify that it may trade this account. Use TopstepX.');}
   try{
    await read();
    while(!flat(book)&&rounds<MAX_ROUNDS){

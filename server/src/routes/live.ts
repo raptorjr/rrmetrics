@@ -18,6 +18,7 @@ import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
 import {projectXGeneralBudget,ProjectXBudgetError,mirrorProjectXFetch,foregroundProjectXFetch,backgroundProjectXFetch} from '../services/ProjectXRequestBudget';
+import {mayTradeAccount,parseTradingChoice,readTradingChoices,saveTradingChoice,tradingType} from '../services/live-trading-accounts';
 import {checkProjectXAccounts} from '../services/ProjectXAccountCheck';
 import { MirrorError, readProjectXMirror, validMirrorTokenExpiry, MIRROR_REQUEST_TIMEOUT_MS } from '../services/ProjectXAccountMirror';
 import {refreshManagementAnchors,publicManagementAnchor,MANAGEMENT_MAX_AGE,type ManagementAnchor} from '../services/ProjectXManagementAnchors';
@@ -399,6 +400,24 @@ live.post('/api/live/mirror-settings',async c=>{
  db.prepare('INSERT INTO projectx_monitor_settings(broker_connection_id,account_ids_json) VALUES(?,?) ON CONFLICT(broker_connection_id) DO UPDATE SET account_ids_json=excluded.account_ids_json').run(id,JSON.stringify(ids));
  return c.json({accountIds:ids});
 });
+// The trader's own switch per Combine or XFA (docs/LIVE-COMBINE-XFA.md). It
+// sends nothing to TopstepX; orders still leave only the trader's device.
+live.post('/api/live/trading-accounts',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a TopstepX connection.'},400);
+ const choice=parseTradingChoice(body);
+ if(!choice)return c.json({error:'Enter the largest size in minis, from 0.1 to 150.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'TopstepX connection not found.'},404);
+ const known=mirrorAccounts.get(id),account=(mirrorResponses.get(id)?.response.accounts as {id:number;tradingType:string|null}[]|undefined)?.find(a=>a.id===choice.accountId);
+ if(!known||known.owner!==user.id||Date.now()-known.at>120_000||!known.ids.includes(choice.accountId)||!account)return c.json({error:'Refresh the account list first.'},409);
+ if(choice.enabled&&account.tradingType===null)return c.json({error:'Only Combine and XFA accounts can be turned on.'},409);
+ saveTradingChoice(db,id,choice);
+ // Off counts at once; on needs a new, complete account read.
+ if(!choice.enabled)known.practiceEvidenceAccountIds=known.practiceEvidenceAccountIds.filter(a=>a!==choice.accountId);
+ wantMirror(db,c.env.ENCRYPTION_KEY,user.id,id,'trading-changed');
+ return c.json({accountId:choice.accountId,enabled:choice.enabled,maxMinis:choice.maxTenths===null?null:choice.maxTenths/10});
+});
 // WebSockets are an explicit read-only test mode. Never open either hub
 // for REST connections or silently re-authenticate on a stream failure.
 live.post('/api/live/mirror-events',async c=>{
@@ -494,7 +513,9 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
     const rows=latestRows(id,owner,encryptedToken,monitorKey).filter(r=>typeof r.receivedAt==='number'&&r.receivedAt>=since),projected=(hubAtStart?.model.project()?.snapshots??rows) as PlanRow[];
     return accountReadPlan.carry(id,ids.filter(a=>hubAtStart?.accounts.includes(a)),rows,projected,healthy,mirrorSchedule.cadence(id,STREAM_POLL_MS)) as Map<number,Record<string,unknown>>;
    };
-   const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),authorizedFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null,carry);
+   // Read when the accounts arrive, so a switch turned off meanwhile counts.
+   const mayTrade=(accountId:number,name:string)=>mayTradeAccount(readTradingChoices(db,id),px.account_settings,accountId,name);
+   const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),authorizedFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null,carry,mayTrade);
    // Same cadence while a browser is connected; slower only when none is.
    delay=mirrorSchedule.cadence(id,result.minPollMs);
    const current=await brokerDb.findById(db,id);
@@ -502,9 +523,9 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    if(liveStoredTokenState(db,id,encryptedToken)!=='current'||JSON.stringify(monitorIds(db,id))!==monitorKey)return {status:409,error:'Provider account scope changed; refresh again.'};
    const managementAnchors=refreshManagementAnchors(mirrorAccounts.get(id)?.managementAnchors??[],result.history,result.snapshots,result.practiceEvidenceAccountIds,Date.now());
    mirrorAccounts.set(id,{owner,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),practiceEvidenceAccountIds:result.practiceEvidenceAccountIds,managementAnchors,at:Date.now(),historyAfter:result.history?.accountId??null});
-   const accounts=result.accounts.map(a=>{
-    const setting=px.account_settings?.[String(a.id)];
-    return {...a,practiceEligible:result.practiceEvidenceAccountIds.includes(a.id),displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
+   const choices=readTradingChoices(db,id),accounts=result.accounts.map(a=>{
+    const setting=px.account_settings?.[String(a.id)],type=tradingType(a.name,px.account_settings,a.id),choice=choices.get(a.id);
+    return {...a,tradingType:type,tradingEnabled:type!==null&&choice?.enabled===true,maxMinis:choice?.maxMinis??null,practiceEligible:result.practiceEvidenceAccountIds.includes(a.id),displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
    });
    const {practiceEvidenceAccountIds:_practiceEvidenceAccountIds,...publicResult}=result;
    const previous=mirrorResponses.get(id),allowedAccounts=new Set(result.accounts.filter(a=>a.monitored).map(a=>a.id));

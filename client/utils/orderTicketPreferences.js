@@ -44,4 +44,8 @@ function createOrderTicketPreferencesClient(){
  };
 }
 const client=createOrderTicketPreferencesClient();
-module.exports={restoredBracketEntry,restoredPracticeScenario,restoredNativeEntry,PRESET_MAX,validPresets,restoredLiveTicket,choosePresets,createOrderTicketPreferencesClient,loadTicketPreferences:client.load,saveTicketPreferences:client.save};
+// A Combine or XFA has its own ticket values, so a size used on Practice never
+// turns up there. Practice accounts share theirs per market. accountId: null
+// for Practice.
+const ticketSettings=(settings,accountId)=>accountId===null?settings:{...settings,live:settings?.liveAccounts?.[accountId]??{}};
+module.exports={ticketSettings,restoredBracketEntry,restoredPracticeScenario,restoredNativeEntry,PRESET_MAX,validPresets,restoredLiveTicket,choosePresets,createOrderTicketPreferencesClient,loadTicketPreferences:client.load,saveTicketPreferences:client.save};

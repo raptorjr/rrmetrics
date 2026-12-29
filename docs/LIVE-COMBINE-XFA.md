@@ -1,12 +1,12 @@
 # Trading Combine and XFA accounts in Live
 
-Status: **plan agreed with the owner 2026-12-29. Step 1 (the read-only check) is built; no Combine or XFA can be traded yet.** Checked against `development` at 1663bf3. This is about real Combine and Express Funded accounts at TopstepX. The simulated ones in Virtual Trading are a separate feature.
+Status: **steps 1–4 are built (2026-12-29), off for every account until the trader turns it on. Not yet used on a real Combine or XFA.** Checked against `development` at 1663bf3. This is about real Combine and Express Funded accounts at TopstepX. The simulated ones in Virtual Trading are a separate feature.
 
 ## Goal
 
 Trade a Combine or XFA in Live with the same ticket, chart gestures and Dynamic OCO as Practice. Orders are still sent only from the trader's own device. Live Funded accounts stay read-only, because TopstepX does not allow API trading there.
 
-## What stops it today
+## What stopped it before
 
 | Where | Now |
 | --- | --- |
@@ -29,7 +29,7 @@ The rest of the order engine works on account and contract IDs, not on the accou
 
 ## Build order
 
-1. **Read-only check (built 2026-12-29, not yet run on real accounts).** Trading Diagnostics → Account check, only when pressed. Code: `server/src/services/ProjectXAccountCheck.ts`, `POST /api/live/account-check`, `client/utils/accountCheck.js`. Show, for each account, what TopstepX reports: simulated, tradable, complete orders. Confirms on a real XFA what is only assumed here. No orders.
+1. **Read-only check (built and run on two real XFAs 2026-12-29: simulated, tradable, visible, complete orders).** Trading Diagnostics → Account check, only when pressed. Code: `server/src/services/ProjectXAccountCheck.ts`, `POST /api/live/account-check`, `client/utils/accountCheck.js`. Show, for each account, what TopstepX reports: simulated, tradable, complete orders. Confirms on a real XFA what is only assumed here. No orders.
 2. **Account permission.** One shared rule for browser and server in place of the name checks, the switch per account, complete order reads for enabled accounts. Developer test panels stay Practice only.
 3. **Per-account ticket and size limit,** and the clear account label.
 4. **Opposite positions.** Before an entry, compare with positions and waiting entries in the other Combine and XFA accounts RR can see. Never stop an order that closes or reduces.
@@ -37,6 +37,22 @@ The rest of the order engine works on account and contract IDs, not on the accou
 6. **Names.** "Practice" goes from texts the trader sees where it no longer fits. Internal file names can wait.
 
 Steps 1–4 are tested offline with the fake provider: wrong type, Live Funded, a changed answer from TopstepX, switching account during an order, limits across several markets, and opposite waiting orders. Practice must behave as before.
+
+## How it works
+
+- **Switch.** Connections → Trading in Combine and XFA, or the link in the ticket of a read-only account. One switch and one largest size per account, table `live_trading_accounts`, `server/src/services/live-trading-accounts.ts`, `POST /api/live/trading-accounts`. The server only stores the choice and then reads all orders of that account. It cannot be turned off while the account has a position or order: RR would no longer look after it.
+- **Permission.** `client/utils/tradingAccounts.js`. The order engine reads the account list from TopstepX itself and trades only a Practice name, or an account the server reported as turned on under exactly that name, and only if it is simulated, tradable and visible.
+- **Before every entry** (`createEntryCheck`): largest size over all markets, from a fresh read of the account; then opposite positions and waiting entries in every other account that is not Practice, from the live account data. TopstepX is asked when that data is missing or old, and once more before an entry is refused. If that read fails, nothing is sent. Closing, reducing and moving SL or TP are never checked.
+- **An order against a position, no larger than it, counts as an exit** unless RR placed it as an entry.
+- **Ticket.** Own contracts, SL, TP and order type per account and market (`liveAccounts` in the ticket preferences), starting at 1 contract without SL or TP. The account name stands in the ticket and in the phone's full-screen chart.
+- **Not here:** splitting SL and TP (`allowSplit`), the test tools and the older order path. Making a waiting order larger goes through the same check.
+
+Known limits:
+
+- RR sets the SL and TP of a waiting entry when it fills only while RR is open with that account selected, as on Practice. Until then TopstepX's own bracket applies.
+- The check happens when the entry is sent. A position opened in TopstepX afterwards is not stopped.
+- Accounts under another TopstepX login are not compared.
+- A server version from before this change cannot read ticket preferences saved for a Combine or XFA.
 
 ## First real use
 
@@ -56,7 +72,7 @@ Decided earlier: the trader is responsible for what is done in TopstepX beside R
 
 ## Not known yet
 
-- Whether TopstepX reports Combine and XFA as `simulated` through the API. Step 1 answers this; if not, the permission rule must change.
+- Whether a Combine reports the same as the XFAs did in step 1. If not, it stays read-only.
 - Whether TopstepX refuses an entry above the Scaling Plan or accepts it.
 - Whether Position Brackets behave the same as on Practice.
 

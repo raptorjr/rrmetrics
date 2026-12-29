@@ -303,7 +303,7 @@ test('ticket: messages float or cover the Buy/Sell row instead of pushing contro
  assert.match(p,/ notice=\{ticketNotice\} toast=\{ticketToast\}/);
  assert.match(p,/<OpenTradingPositions [^\n]*orders=\{orders\.filter\(o=>!bracketHidden\(o\)\)\.map\(/);
  // Success receipts, the Close all note and the working-orders help line are gone.
- for(const gone of [/'hidden · no '/,/headerNote=/,/Closes every position and cancels every order/,/Edit working orders using the chart context menu/,/\{result&&!ownedTarget&&!blocked&&<p/,/\{trailWarning&&<p/,/\{drawingWarning&&<p/,/\{settling&&settlingSlow&&<p/])assert.doesNotMatch(p,gone);
+ for(const gone of [/'hidden · no '/,/headerNote=(?!\{practiceAccount\?null:<p data-rr-ticket-account)/,/Closes every position and cancels every order/,/Edit working orders using the chart context menu/,/\{result&&!ownedTarget&&!blocked&&<p/,/\{trailWarning&&<p/,/\{drawingWarning&&<p/,/\{settling&&settlingSlow&&<p/])assert.doesNotMatch(p,gone);
  const panel=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/shared/TradingOrderPanel.jsx'),'utf8');
  assert.match(panel,/const covered=!!notice&&sides\.every\(side=>side\.disabled\);/);
  assert.match(panel,/absolute left-0 right-0 bottom-full/);

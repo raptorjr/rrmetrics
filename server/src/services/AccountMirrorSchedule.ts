@@ -21,7 +21,7 @@ export const MIRROR_TRIGGER_SPACING_MS=5_000;
 // At most this many triggered reads per minute per connection (each is 3-4
 // provider calls), on top of the unchanged scheduled cadence.
 export const MIRROR_TRIGGER_MAX_PER_MINUTE=6;
-export type MirrorTrigger='baseline'|'viewer-returned'|'hub-ready'|'stream-unsafe'|'monitor-check'|'account-active';
+export type MirrorTrigger='baseline'|'viewer-returned'|'hub-ready'|'stream-unsafe'|'monitor-check'|'account-active'|'trading-changed';
 type Viewer={streams:number;seenAt:number};
 type Next={until:number;source:'local'|'provider';endpoint?:string;backoff?:boolean};
 export class AccountMirrorSchedule{
@@ -48,7 +48,9 @@ export class AccountMirrorSchedule{
   */
  request(id:string,reason:MirrorTrigger,next:Next|undefined,running:boolean):number|null{
   const now=this.now(),key=id+'\n'+reason,lastTrigger=this.lastTrigger.get(key)??-Infinity;
-  if(now-lastTrigger<(this.options.spacingMs??MIRROR_TRIGGER_SPACING_MS))return null;
+  // A trader who enters a size and then turns trading on saves twice in a row;
+  // the second one is the one that matters.
+  if(reason!=='trading-changed'&&now-lastTrigger<(this.options.spacingMs??MIRROR_TRIGGER_SPACING_MS))return null;
   if(next?.backoff||next?.source==='provider')return null;
   const recent=(this.recent.get(id)??[]).filter(t=>now-t<60_000);
   if(recent.length>=(this.options.maxPerMinute??MIRROR_TRIGGER_MAX_PER_MINUTE)){this.recent.set(id,recent);return null;}
