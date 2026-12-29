@@ -2,6 +2,12 @@
 
 - On an iPhone the whole page could slide up in the normal phone view, hiding the header and leaving an empty gap below. Only full screen was protected (2026-12-25). The workspace is now pinned and the page locked whenever phone Live or Demo is shown; the ticket and history still scroll inside it. Other pages scroll as before, also while Live stays open in the background.
 
+## Account check in Trading Diagnostics (2026-12-29)
+
+- Trading Diagnostics has an **Account check**: press it to see what TopstepX reports for each account (simulated, can trade, visible, complete order list). Step 1 of trading Combine and XFA accounts in Live; see `docs/LIVE-COMBINE-XFA.md`.
+- Read-only. It sends no order, stores nothing and gives no permission to trade. One account list and at most 10 order reads per press, inside the shared request budget, at most once every 15 s.
+- A value TopstepX leaves out is shown as "Not reported", never as no.
+
 ## Each timeframe keeps its own price scale (2026-12-29)
 
 - The price scale now belongs to the timeframe too. If you dragged the price axis on 1h, that range no longer follows you to 5m; going back to 1h brings it back, and a timeframe left fitted comes back fitted.

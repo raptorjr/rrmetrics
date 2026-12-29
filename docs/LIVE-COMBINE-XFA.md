@@ -1,6 +1,6 @@
 # Trading Combine and XFA accounts in Live
 
-Status: **plan agreed with the owner 2026-12-29. Nothing here is built.** Checked against `development` at 1663bf3. This is about real Combine and Express Funded accounts at TopstepX. The simulated ones in Virtual Trading are a separate feature.
+Status: **plan agreed with the owner 2026-12-29. Step 1 (the read-only check) is built; no Combine or XFA can be traded yet.** Checked against `development` at 1663bf3. This is about real Combine and Express Funded accounts at TopstepX. The simulated ones in Virtual Trading are a separate feature.
 
 ## Goal
 
@@ -29,7 +29,7 @@ The rest of the order engine works on account and contract IDs, not on the accou
 
 ## Build order
 
-1. **Read-only check.** Show, for each account, what TopstepX reports: simulated, tradable, complete orders. Confirms on a real XFA what is only assumed here. No orders.
+1. **Read-only check (built 2026-12-29, not yet run on real accounts).** Trading Diagnostics → Account check, only when pressed. Code: `server/src/services/ProjectXAccountCheck.ts`, `POST /api/live/account-check`, `client/utils/accountCheck.js`. Show, for each account, what TopstepX reports: simulated, tradable, complete orders. Confirms on a real XFA what is only assumed here. No orders.
 2. **Account permission.** One shared rule for browser and server in place of the name checks, the switch per account, complete order reads for enabled accounts. Developer test panels stay Practice only.
 3. **Per-account ticket and size limit,** and the clear account label.
 4. **Opposite positions.** Before an entry, compare with positions and waiting entries in the other Combine and XFA accounts RR can see. Never stop an order that closes or reduces.

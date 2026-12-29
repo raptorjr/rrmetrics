@@ -18,6 +18,7 @@ import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
 import {projectXGeneralBudget,ProjectXBudgetError,mirrorProjectXFetch,foregroundProjectXFetch,backgroundProjectXFetch} from '../services/ProjectXRequestBudget';
+import {checkProjectXAccounts} from '../services/ProjectXAccountCheck';
 import { MirrorError, readProjectXMirror, validMirrorTokenExpiry, MIRROR_REQUEST_TIMEOUT_MS } from '../services/ProjectXAccountMirror';
 import {refreshManagementAnchors,publicManagementAnchor,MANAGEMENT_MAX_AGE,type ManagementAnchor} from '../services/ProjectXManagementAnchors';
 import {validateManagementObservation,saveLiveManagementObservation} from '../db/live-management-evidence';
@@ -622,6 +623,31 @@ export function positionMonitorSource(db:Db,encryptionKey:string):AccountSource{
 }
 // Stream reliability measurement for Trading Diagnostics (own data, read-only).
 live.post('/api/live/stream-shadow',c=>c.json(readStreamShadow(c.get('db'),c.get('user').id)));
+// Asked for by the trader in Trading Diagnostics: what TopstepX reports about
+// each account. Read-only, nothing is stored and it grants no permission.
+const accountChecks=new Map<string,number>();
+live.post('/api/live/account-check',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a TopstepX connection.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'TopstepX connection not found.'},404);
+ const px=await pxConnDb.findByBrokerConnectionId(db,id);
+ if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
+ const limited=(ms:number)=>{c.header('Retry-After',String(Math.ceil(ms/1000)));return c.json({error:'Wait a moment before checking again.'},429);};
+ const wait=(accountChecks.get(id)??0)-Date.now();
+ if(wait>0)return limited(wait);
+ accountChecks.set(id,Date.now()+15000);
+ try{
+  const accounts=await checkProjectXAccounts(await decrypt(px.access_token,c.env.ENCRYPTION_KEY),px.account_settings??{},AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]));
+  if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
+  return c.json({checkedAt:Date.now(),accounts:accounts.map(a=>({...a,displayName:px.account_settings?.[String(a.id)]?.displayName?.trim()||a.name}))});
+ }catch(e){
+  if(e instanceof ProjectXBudgetError)return limited(e.retryAfterMs);
+  if(e instanceof MirrorError&&e.status===429)return limited(e.retryAfterMs??60_000);
+  if(e instanceof MirrorError&&e.status===401)return c.json({error:'Stored journal session rejected.'},401);
+  return c.json({error:'Could not read TopstepX accounts.'},502);
+ }
+});
 live.post('/api/live/mirror-disconnect',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,owner=c.get('user').id,device=accountDevice(c);
  if(typeof id!=='string'||!id||id.length>128||!device)return c.json({error:'Invalid account demand.'},400);
