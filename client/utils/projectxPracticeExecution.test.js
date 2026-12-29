@@ -257,7 +257,7 @@ test('verified device preflight overlaps all four reads, still validates fresh e
  pending.get('Order/searchOpen')({orders:[]});
  pending.get('Position/searchOpen')({positions:[]});
  pending.get('Account/search')({accounts:[{...account,canTrade:false}]});
- await assert.rejects(result,/Practice account unavailable/);
+ await assert.rejects(result,e=>/Practice account unavailable/.test(e.message)&&e.accountState?.canTrade===false&&e.accountState.simulated===true);
 });
 test('first contact waits for the Practice identity before requesting open state',async()=>{
  const calls=[];

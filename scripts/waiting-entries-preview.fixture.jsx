@@ -45,10 +45,10 @@ const noop=()=>{};
 require('../client/utils/developerTools').setDeveloperTools(true);
 function App(){
  const [s,set]=React.useState(snap);React.useEffect(()=>{const f=()=>set(snap());listeners.add(f);const t=setInterval(f,4000);return()=>{listeners.delete(f);clearInterval(t);};},[]);
- const request=React.useCallback(async(action,body)=>{const end=Math.floor(Date.now()/60000)*60,bar=(time,i,n)=>{const p=i===n-1?3642.4:r(3642.4+Math.sin(i/6)*7),o=i?r(p-.8*Math.cos(i/6)):p;return {time,open:o,high:r(Math.max(o,p)+1.2),low:r(Math.min(o,p)-1.2),close:p,volume:10};};
+ const request=React.useCallback(async(action,body)=>{const end=Math.floor(Date.now()/60000)*60,bar=(time,i,n)=>{const p=i===n-1?(window.T.live?window.T.mark:3642.4):r(3642.4+Math.sin(i/6)*7),o=i?r(p-.8*Math.cos(i/6)):p;return {time,open:o,high:r(Math.max(o,p)+1.2),low:r(Math.min(o,p)-1.2),close:p,volume:10};};
   if(action==='market-catalogue')return {contracts:[{id:contractId,name:'MGC',description:'Micro Gold',tickSize:.1,tickValue:1,activeContract:true}]};
   if(action==='market-bars'){if(body.history)return {contractId,timeframe:body.history.timeframe,before:body.history.before,receivedAt:Date.now(),bars:[],searchedFrom:0,nextBefore:null};return {contractId,receivedAt:Date.now(),requestedEndAt:Date.now(),bars:Array.from({length:120},(_,i)=>bar(end-(119-i)*60,i,120))};}
   throw Error('no '+action);},[]);
- return <ConfirmationProvider><div style={{height:'100dvh',display:'flex',flexDirection:'column'}}><LiveMirrorWorkspace mobile visible chartEnabled locked={false} connectionId="c1" requestMarket={request} accountGroups={[]} selected="7" selectedKey="c1:7" snapshot={s} refresh={changed} onAdvisory={noop} left={null} right={null}/></div></ConfirmationProvider>;
+ return <ConfirmationProvider><div style={{height:'100dvh',display:'flex',flexDirection:'column'}}><LiveMirrorWorkspace mobile={window.innerWidth<768} visible chartEnabled locked={false} connectionId="c1" requestMarket={request} accountGroups={[]} selected="7" selectedKey="c1:7" snapshot={s} refresh={changed} onAdvisory={noop} left={null} right={null}/></div></ConfirmationProvider>;
 }
 createRoot(document.getElementById('root')).render(<App/>);

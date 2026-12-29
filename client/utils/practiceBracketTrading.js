@@ -265,6 +265,11 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   const tag=makeEntryTag();if(!ENTRY_TAG.test(tag))return outcome('blocked','Order identity unavailable. Nothing was sent.');
   const plan={tag,accountId:io.accountId,contractId,orderId:null,side:direction,type,size:quantity,stop:stopTicks===null?null:{ticks:stopTicks},target:targetTicks===null?null:{ticks:targetTicks},seen:before.position?'same':null,applied:false,placedAt:Date.now()};
   try{await plans.save(plan);}catch{return outcome('blocked','RR could not save your SL and TP for this order. Nothing was sent.');}
+  return sendEntry(plan,level,before,onSent);
+ }
+ // Places a waiting entry whose plan is already saved, and records its id.
+ async function sendEntry(plan,level,before,onSent){
+  const {tag,side:direction,type,size:quantity}=plan;
   const sent=await send('Order/place',{contractId,type:type==='limit'?1:4,side:entrySide(direction),size:quantity,limitPrice:type==='limit'?level:null,stopPrice:type==='stop'?level:null,trailPrice:null,customTag:tag});
   if(sent.result==='locked'||sent.result==='refused'){try{await plans.remove(tag);}catch{/* settle removes it later */}return sent.result==='locked'?LOCKED:outcome('refused','TopstepX refused the order. Nothing was placed.');}
   if(sent.orderId){onSent?.({acknowledged:true,orderId:sent.orderId});try{await plans.save({...plan,orderId:sent.orderId});}catch{/* found by its tag */}}
@@ -282,11 +287,31 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   if((row.fillVolume??0)>0)return outcome('blocked','That order is partly filled. Cancel the rest instead of moving it.');
   const direction=row.side===0?'long':'short',type=row.type===1?'limit':'stop',field=type==='limit'?'limitPrice':'stopPrice';
   if(!positive(m))return outcome('blocked','No fresh market price. Nothing was sent.');
-  if(!entryPlaced(direction,type,level,m))return outcome('blocked',(direction==='long'?'A buy ':'A sell ')+type+' goes '+((type==='limit')===(direction==='long')?'below':'above')+' the current price. Nothing was sent.',{code:'wrong-side'});
   for(const kind of kinds)if(plan?.[kind]?.price!==undefined&&!beyondEntry(direction,kind,plan[kind].price,level))return outcome('blocked','Your planned '+labelOf[kind]+' would be on the wrong side of the order. Move that first. Nothing was sent.',{code:'wrong-side'});
+  // Dropped across the price: the same order of the other type, which waits
+  // there (owner decision 2026-12-28: a buy limit above the price becomes a
+  // buy stop, never an entry now).
+  if(!entryPlaced(direction,type,level,m))return entryPlaced(direction,type==='limit'?'stop':'limit',level,m)?retype(view,row,plan,direction,type==='limit'?'stop':'limit',level):outcome('blocked','That price is the current price. Nothing was sent.',{code:'wrong-side'});
   if(row[field]===level)return outcome('done');
   const r=await group([{route:'Order/modify',body:{orderId,[field]:level},orderId,check:v=>v.entries.some(o=>o.id===orderId&&o[field]===level),what:'move the order'}]);
   return r.locked?LOCKED:r.problems.length?outcome('partial',r.problems.join(' '),r.refusal?{refusal:r.refusal}:{}):outcome('done');
+ }
+ // TopstepX cannot change an order's type, so the order is cancelled and
+ // the new one placed, in that order, so two never wait at once. Its SL/TP
+ // plan goes with it under a new tag.
+ async function retype(view,row,plan,direction,type,level){
+  const tag=makeEntryTag();if(!ENTRY_TAG.test(tag))return outcome('blocked','Order identity unavailable. Nothing was sent.');
+  const next={...(plan??{accountId:io.accountId,contractId,side:direction,stop:null,target:null,seen:view.position?'same':null,applied:false}),tag,orderId:null,type,size:row.size,placedAt:Date.now()};
+  try{await plans.save(next);}catch{return outcome('blocked','RR could not save your SL and TP for this order. Nothing was sent.');}
+  const r=await group([{route:'Order/cancel',body:{orderId:row.id},orderId:row.id,check:v=>!v.entries.some(o=>o.id===row.id),what:'replace the order'}]);
+  if(r.locked||r.problems.length){try{await plans.remove(tag);}catch{/* settle removes it later */}return r.locked?LOCKED:outcome('partial',r.problems.join(' '),r.refusal?{refusal:r.refusal}:{});}
+  // Filled after all, just before it was cancelled: its own plan stays, and
+  // settle gives the position its SL and TP.
+  const after=r.view??view;
+  if(sizeOf(after)!==sizeOf(view)){try{await plans.remove(tag);}catch{/* settle removes it later */}return outcome('changed','The order filled before it could be changed. Nothing new was placed.');}
+  if(plan)try{await plans.remove(plan.tag);}catch{/* settle removes it later */}
+  const placed=await sendEntry(next,level,after);
+  return placed.status==='refused'?outcome('partial','The '+type+' was refused by TopstepX after the old order was cancelled. Nothing is waiting now.'):placed;
  }
  async function cancelWaiting({orderId}){
   let view;try{view=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
@@ -460,6 +485,23 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   }
   return arrangeLines(view,{[kind]:move.want});
  }
- return Object.freeze({enter,reduce,setLine,tidy,placeWaiting,moveWaiting,cancelWaiting,exitLine,settle});
+ // Trail: every visible SL line moves `ticks` towards the market, so the gaps
+ // between split lines stay. Contracts without an SL keep none. A line that
+ // would reach the market is not moved; nothing is sent then.
+ async function trailStops({ticks,seen}){
+  if(!Number.isSafeInteger(ticks)||ticks<1||ticks>MAX_TICKS)return outcome('blocked','Invalid trail step. Nothing was sent.');
+  let view;try{view=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
+  if(!view.position)return outcome('changed','The position is closed. Nothing was sent.');
+  if(seen&&!same(view,seen))return CHANGED;
+  const now=side(view,'stop');
+  if(!now.lines.length)return outcome('blocked','There is no SL to trail.',{code:'no-stop'});
+  const dir=view.position.side==='long'?1:-1,m=mark();
+  if(!positive(m))return outcome('blocked','No fresh market price. Nothing was sent.');
+  const want=new Map();
+  for(const l of now.lines)want.set(l.ticks+dir*ticks,(want.get(l.ticks+dir*ticks)??0)+l.quantity);
+  if([...want.keys()].some(t=>crossed(view,'stop',at(t*tickSize),m)))return outcome('blocked','The SL would reach the current price. Nothing was sent.',{code:'too-close'});
+  return arrangeLines(view,{stop:want});
+ }
+ return Object.freeze({enter,reduce,setLine,trailStops,tidy,placeWaiting,moveWaiting,cancelWaiting,exitLine,settle});
 }
 module.exports={FAR_TICKS,MAX_TICKS,farTicks,validBracketEntryPreference,ticksFromField,bracketView,hiddenDistance,bracketDraftKind,createBracketTrading};

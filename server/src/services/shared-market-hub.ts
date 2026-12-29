@@ -32,11 +32,14 @@ type Consumer={ids:Set<string>;authorized:()=>boolean;notice:(event:MarketNotice
 type Entry={
  scope:MarketScope;adapter:MarketAdapter;controller:AbortController;
  consumers:Set<Consumer>;transport?:MarketTransport;active:Set<string>;
- epochs:Map<string,{id:string;sequence:number}>;minutes:Map<string,ObservedMinuteCache>;references:Map<string,Quote>;accepting:boolean;stopping:boolean;
+ epochs:Map<string,{id:string;sequence:number}>;minutes:Map<string,ObservedMinuteCache>;references:Map<string,Quote>;latest:Map<string,Quote>;accepting:boolean;stopping:boolean;
  tail:Promise<boolean>;
 };
 export type MarketLease={ready:Promise<boolean>;release:()=>void};
-export type MarketSnapshotLease=MarketLease & {snapshot:(contractId:string,windowMinutes?:number,selectedMinutes?:ReadonlySet<number>)=>ObservedMinuteSnapshot|null};
+// The newest live quote of the current epoch: what this process last heard
+// from the provider stream, never a reference quote or a REST price.
+export type LatestQuote={epoch:string;quote:Quote};
+export type MarketSnapshotLease=MarketLease & {snapshot:(contractId:string,windowMinutes?:number,selectedMinutes?:ReadonlySet<number>)=>ObservedMinuteSnapshot|null;latest:(contractId:string)=>LatestQuote|null};
 const validId=(s:string)=>typeof s==='string'&&s.length>0&&s.length<=128;
 const finiteTick=(t:Tick)=>!!t&&Number.isSafeInteger(t.ms)&&t.ms>=0&&Number.isFinite(t.price)&&Number.isFinite(t.volume)&&t.volume>=0;
 const finiteQuote=(q:Quote)=>!!q&&Number.isSafeInteger(q.ms)&&q.ms>=0&&Number.isFinite(q.price)&&(q.previousClose===undefined||Number.isFinite(q.previousClose))&&((q.bid===undefined&&q.ask===undefined)||(typeof q.bid==='number'&&typeof q.ask==='number'&&Number.isFinite(q.bid)&&Number.isFinite(q.ask)&&q.bid>0&&q.ask>=q.bid));
@@ -66,12 +69,12 @@ export class SharedMarketHub{
   try{c.notice(event);}catch{this.remove(e,c);}
  }
  private gap(e:Entry,id:string){
-  e.epochs.delete(id);e.minutes.delete(id);e.references.delete(id);
+  e.epochs.delete(id);e.minutes.delete(id);e.references.delete(id);e.latest.delete(id);
   for(const c of [...e.consumers])if(c.ids.has(id))this.deliver(e,c,{kind:'gap',market:market(e.scope,id)});
  }
  private stop(e:Entry){
   if(e.stopping)return;
-  e.stopping=true;e.accepting=false;e.controller.abort();e.epochs.clear();e.minutes.clear();e.references.clear();e.active.clear();
+  e.stopping=true;e.accepting=false;e.controller.abort();e.epochs.clear();e.minutes.clear();e.references.clear();e.latest.clear();e.active.clear();
   try{e.transport?.close();}catch{/* Fail closed. */}
   for(const c of [...e.consumers])this.deliver(e,c,{kind:'ended'});
   e.consumers.clear();
@@ -105,6 +108,8 @@ export class SharedMarketHub{
    if(q&&q.previousClose!==undefined&&q.previousClose>0&&(!reference||q.ms>=reference.ms))reference=Object.freeze({...q});
   }
   if(reference)e.references.set(id,reference);
+  const newest=e.latest.get(id);
+  if(event.quote&&(!newest||event.quote.ms>=newest.ms))e.latest.set(id,Object.freeze({...event.quote}));
   const notice:MarketNotice=Object.freeze({kind:'data',market:Object.freeze(m),trades:Object.freeze(trades),...(event.quote?{quote:Object.freeze({...event.quote})}:{}),...(reference?{referenceQuote:reference}:{})});
   for(const c of [...e.consumers])if(c.ids.has(id))this.deliver(e,c,notice);
  }
@@ -144,7 +149,7 @@ export class SharedMarketHub{
   if(e&&(e.stopping||e.scope.owner!==scope.owner||e.scope.sourceId!==scope.sourceId||e.adapter!==adapter))return null;
   if(!e){
    if(this.entries.size>=64)return null;
-   e={scope:Object.freeze({...scope}),adapter,controller:new AbortController(),consumers:new Set(),active:new Set(),epochs:new Map(),minutes:new Map(),references:new Map(),accepting:false,stopping:false,tail:Promise.resolve(true)};
+   e={scope:Object.freeze({...scope}),adapter,controller:new AbortController(),consumers:new Set(),active:new Set(),epochs:new Map(),minutes:new Map(),references:new Map(),latest:new Map(),accepting:false,stopping:false,tail:Promise.resolve(true)};
    this.entries.set(key,e);
   }
   if(e.consumers.size>=64||new Set([...this.desired(e),...ids]).size>adapter.maxContracts)return null;
@@ -156,6 +161,10 @@ export class SharedMarketHub{
   return {ready:this.schedule(entry).then(ok=>ok&&entry.consumers.has(c)),release:()=>this.remove(entry,c),snapshot:(id,windowMinutes,selectedMinutes)=>{
    if(entry.stopping||!entry.consumers.has(c)||!c.ids.has(id)||!entry.active.has(id)||!allowed(c.authorized)||!this.authorized(entry))return null;
    return entry.minutes.get(id)?.snapshot(this.now(),windowMinutes,selectedMinutes)??null;
+  },latest:id=>{
+   if(entry.stopping||!entry.consumers.has(c)||!c.ids.has(id)||!entry.active.has(id)||!allowed(c.authorized)||!this.authorized(entry))return null;
+   const quote=entry.latest.get(id),epoch=entry.epochs.get(id);
+   return quote&&epoch?{epoch:epoch.id,quote}:null;
   }};
  }
  // A separately authorized HTTP reader can inspect a currently active exact source.

@@ -1,6 +1,6 @@
 const helper = require('./helper.js');
 const { authFetch } = helper;
-const {boundedRead,observeLiveResume,retryDelay}=require('./utils/recovery');
+const {boundedRead,observeLiveResume,retryDelay,scheduleRead}=require('./utils/recovery');
 const {nextReloadRevision,syncRefreshState,createSyncNotice,selectSyncNotice,automaticImportNotice}=require('./utils/tradeSyncRefresh');
 const React = require('react');
 const { NO_ACCOUNTS, getTradeAccountEntries } = require('./utils/accountIdentity');
@@ -199,11 +199,11 @@ const App = () => {
         if (data.accountBrokers) setAccountBrokers(data.accountBrokers);
       } catch(err) {
         const delay=retryDelay(failures++,err);
-        if(active&&delay!==null)timer=setTimeout(loadTradesFromServer,delay);
+        if(active&&delay!==null)timer=scheduleRead(loadTradesFromServer,delay,err);
       }
     };
     void loadTradesFromServer();
-    return()=>{active=false;clearTimeout(timer);controller.abort();};
+    return()=>{active=false;timer?.();controller.abort();};
   }, [reloadTrades]);
 
   useEffect(() => {

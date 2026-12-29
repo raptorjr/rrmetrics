@@ -107,6 +107,27 @@ function replaceBracketLevels(position,changes,mark,spec){
   return {position:withBracket(position,normalized,spec)};
  }catch(e){return {error:e.message};}
 }
+// Trail (owner decision 2026-12-28): every SL level moves `ticks` towards the
+// market, so split levels keep their gaps and quantities. TP is untouched. A
+// move that would reach the mark is skipped, not an error: the caller tries
+// again on the next move. A plain position moves its single stop.
+function trailReplayStops(position,ticks,mark,spec){
+ try{
+  if(!Number.isSafeInteger(ticks)||ticks<1)fail('Invalid trail step.');
+  const dir=position.direction==='long'?1:-1,markTicks=priceTicks(mark,spec);
+  if(position.dynamicBracket===undefined){
+   if(!positive(position.stopPrice))return {error:'There is no SL to trail.',code:'no-stop'};
+   const stop=priceTicks(position.stopPrice,spec)+dir*ticks;
+   if(dir*(markTicks-stop)<=0)return {skip:true};
+   return {position:{...position,stopPrice:fromTicks(stop,spec)}};
+  }
+  const b=validatePositionBracket(position,spec);
+  if(!b.stops.length)return {error:'There is no SL to trail.',code:'no-stop'};
+  const next=normalizeBracket({...b,stops:b.stops.map(l=>({...l,priceTicks:l.priceTicks+dir*ticks}))});
+  if(!exitsBeyondMark(next,markTicks))return {skip:true};
+  return {position:withBracket(position,next,spec)};
+ }catch(e){return {error:e.message};}
+}
 // One OHLCV bar has no intrabar ordering. Stop-side hits are processed
 // first, nearest first; targets are evaluated on the remaining position.
 function nextBracketExit(position,candle,spec){
@@ -119,4 +140,4 @@ function nextBracketExit(position,candle,spec){
  const level=(kind==='stop'?stops:targets)[0];
  return {kind,priceTicks:level.priceTicks,quantity:level.quantity,price:fromTicks(level.priceTicks,spec),reason:kind==='stop'?(targets.length?'Stop loss (both levels touched; conservative stop-first assumption)':'Stop loss'):'Take profit'};
 }
-module.exports={validatePositionBracket,bracketForPosition,chartBracketOrders,isBracketOrder,moveBracketOrder,resizeBracket,replaceBracketLevels,nextBracketExit};
+module.exports={validatePositionBracket,bracketForPosition,chartBracketOrders,isBracketOrder,moveBracketOrder,resizeBracket,replaceBracketLevels,trailReplayStops,nextBracketExit};

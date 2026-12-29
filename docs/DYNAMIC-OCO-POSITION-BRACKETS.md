@@ -152,6 +152,19 @@ Dynamic OCO is how RR trades; the trader does not see it as a mode (owner decisi
 
 TopstepX's setting cannot be read through the API, so RR looks at the bracket that comes with a fill. No SL or TP, or one nearer than the plan, gives one message with the setting to change (`SETUP` in `practiceBracketTrading.js`). TopstepX's Risk and Profit are for the whole position, so more contracts mean a nearer bracket.
 
+## Trail (2026-12-28)
+
+Owner decision after Practice test 15 (ORDER-LIFECYCLE-ACCEPTANCE.md): TopstepX refuses to make its own bracket stop trail, and a separate TopstepX trailing stop is left working after the position closes. So RR trails the stop itself.
+
+- **Trail** sits next to BE in the order panel, and in the chart menu while a position is open. It is a toggle; it turns itself off when the position closes, turns around, or has no visible SL left.
+- Every visible SL line moves the same number of ticks as the market's best price since Trail was pressed, so split lines keep their gaps. A dragged line keeps trailing from where it was dropped. The SL only ever moves towards the market; a move that would reach the market is skipped and tried again on the next move. Contracts without an SL keep none. The TP is never touched.
+- On TopstepX the lines move after 2 ticks, at most every 4 seconds (`TRAIL_STEP_TICKS`, `TRAIL_GAP_MS` in `PracticeEntryTicket.jsx`), each time from a fresh read through the order engine (`trailStops` in `practiceBracketTrading.js`). A refused or unclear move turns Trail off and shows the problem.
+- It runs only while RR is open on that device. When RR closes or the phone sleeps the lines stay where they last were, as ordinary stops; nothing is left that could fill later.
+- Virtual Trading has the same button and menu entries: the stops follow completed candle closes. In the shared V3 workspace (`PersistentMultiMarketWorkspace.jsx`) every split SL level moves together through `trailMarketStops` (`multiMarketReplay.js`, `trailReplayStops` in `replayDynamicBrackets.js`); during playback it runs after every replayed candle through the batch's `afterFrame`. Trail is not saved with the session. The older single-market workspace (`BacktestingReplayWorkspace.jsx`) moves its single stop. The shared bookkeeping is `client/utils/trailingStop.js`.
+- Browser check: `scripts/trail-preview.cjs` (Live) and `--virtual`, phone and desktop.
+- Removed with it: the Trailing stop… and Bracket order… buttons in order entry and the chart menu's trailing and bracket entries. Existing native trailing orders can still be edited and cancelled from the chart menu.
+- Possible later: trailing to an indicator such as an EMA, checked at candle closes, in the same tighten-only way. Not built.
+
 ## Waiting entries (2026-12-25, Practice)
 
 Limit and stop entries, in every market, with the SL and TP they are to get. Code: `practiceWaitingEntries.js` (plans and chart), `practiceBracketTrading.js` (`placeWaiting`, `moveWaiting`, `cancelWaiting`, `exitLine`, `settle`).
@@ -170,6 +183,8 @@ Owner decisions, a trial to be judged in use:
 - **RR closed at the fill:** TopstepX's own Risk and Profit distances apply until RR is open. `settle` then puts the lines right, or says that the price already passed a level. If several orders filled meanwhile, the plan of the first one counts. With leftover messages on, the monitor asks to open RR after about 15 seconds.
 
 `settle` runs when the account view no longer matches the plans. It decides from TopstepX's own answers and does nothing while an answer is missing. What became of an order that is gone comes from the live stream's report when the stream is whole and the report is complete (owner decision 2026-12-28, `client/utils/practiceStreamOrder.js`); otherwise from `Order/searchById`. When the first account read already shows TopstepX's bracket after a fill, it is moved without reading again.
+
+A waiting entry dropped across the price becomes the other type at that price (owner decision 2026-12-28): a buy limit above the price waits as a buy stop, a sell stop above the price as a sell limit, and so on. TopstepX cannot change an order's type, so `retype` cancels the order and then places the new one, never both at once, and moves its SL/TP plan to the new order. If it filled just before the cancel, its own plan stays and nothing new is placed.
 
 Just after a waiting entry fills, the chart shows the planned SL and TP instead of TopstepX's own until RR has moved them, for at most 3 seconds (`settlingBracket`, owner decision 2026-12-28).
 

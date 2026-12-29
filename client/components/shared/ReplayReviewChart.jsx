@@ -54,6 +54,7 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSna
    chart.setTimeFormatter(replayChartTimeFormatter(session));
    chart.setTimeZone(getDisplayTimeZone());
    chart.setHostReplayViewport(true);
+   chart.setRememberTimeframeViews(true);
    chart.setLegend({showVolume:false});
    chart.addIndicator(VOLUME_ID);
    // Match both the chart and widget chrome to the workspace palette,

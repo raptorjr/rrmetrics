@@ -2,7 +2,7 @@ const tradingTrace=require('../../utils/tradingDiagnostics');
 const {useDeveloperTools}=require('../../utils/developerTools');
 const React=require('react');
 const {useState,useRef,useEffect,useCallback,useMemo}=React;
-const {record,retryDelay}=require('../../utils/recovery');
+const {record,retryDelay,scheduleRead,onServerReachable}=require('../../utils/recovery');
 const {runManagedBaseline,earlierManagedPoll}=require('../../utils/managedBaseline');
 const {liveRequest,readLiveConnections}=require('../../utils/liveAccess');
 const {observeLiveResume,resumeMirrorSession,markMirrorStale,accountDisplayRecovered,liveAccountCurrent}=require('../../utils/liveResume');
@@ -77,20 +77,20 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
  const journal=journalState?.key===selectedKey&&journalState?.session===currentSession?journalState:null;
  useEffect(()=>{
   if(!visible||!selectedKey||!currentSession)return;
-  const controller=new AbortController();let timer,failures=0,delay=30000;
+  const controller=new AbortController();let timer,failures=0,delay=30000,failure=null;
   const valid=()=>!controller.signal.aborted&&sessions.current.get(connectionId)===currentSession;
   // Keep the figures already shown for this account while they refresh.
   setJournalState(old=>old?.key===selectedKey&&old.session===currentSession&&old.data?old:{key:selectedKey,session:currentSession,data:null,status:'loading'});
   const load=async()=>{
    try{
     const data=await liveRequest('journal-statistics',null,{connectionId,accountId:Number(selected)},controller.signal);
-    failures=0;delay=30000;
+    failures=0;delay=30000;failure=null;
     if(valid())setJournalState({key:selectedKey,session:currentSession,data,status:'ready'});
-   }catch(e){delay=require('../../utils/recovery').retryDelay(failures++,e)??30000;if(valid())setJournalState({key:selectedKey,session:currentSession,data:null,status:'error'});}
-   finally{if(valid())timer=setTimeout(load,delay);}
+   }catch(e){failure=e;delay=retryDelay(failures++,e)??30000;if(valid())setJournalState({key:selectedKey,session:currentSession,data:null,status:'error'});}
+   finally{if(valid())timer=scheduleRead(load,delay,failure);}
   };
   void load();
-  return()=>{controller.abort();clearTimeout(timer);};
+  return()=>{controller.abort();timer?.();};
  },[visible,connectionId,selected,selectedKey,currentSession,resumeRevision]);
  useEffect(()=>{onActivity(active);},[active,onActivity]);
  const patch=(s,change)=>{if(sessions.current.get(s.id)!==s)return;setStates(old=>sessions.current.get(s.id)===s?{...old,[s.id]:{...old[s.id],...(typeof change==='function'?change(old[s.id]):change)}}:old);};
@@ -127,10 +127,10 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     if(controller.signal.aborted)return;
     if(e.deviceAuthRequired){setRestoring(false);verificationRequired();return;}
     if(e.status===403||e.status===401){setRestoring(false);return;}
-    setError('Reconnecting to the server…');timer=setTimeout(restore,[2000,5000,15000,30000][Math.min(failures++,3)]);
+    setError('Reconnecting to the server…');timer=scheduleRead(restore,retryDelay(failures++,e)??30000,e);
    }
   };
-  void restore();return()=>{controller.abort();clearTimeout(timer);};
+  void restore();return()=>{controller.abort();timer?.();};
  },[secure,https]);
  useEffect(()=>()=>{for(const s of sessions.current.values())cancelSession(s);sessions.current.clear();unlockingRef.current?.abort();selectionRevision.current++;accessGeneration.current++;},[]);
  const unlock=async e=>{
@@ -211,6 +211,17 @@ function LiveAccountMirror({visible,onActivity,mobile=false}){
     patch(s,{stale:true,displayStale:true,status:'Refreshing after app switch',userStream:s.mode==='websocket'?'Reconnecting User stream':null,userDiagnostics:null});
     if(!s.running)schedule(s,at);
    }
+  });
+ },[visible]);
+ // The server answers again after a network loss: read the account cache now
+ // instead of waiting out the retry. Server limits and provider reads keep
+ // their own timing.
+ useEffect(()=>{
+  if(!visible)return;
+  return onServerReachable(()=>{
+   const now=Date.now();
+   for(const s of sessions.current.values())if(s.managed&&s.lastPollOk===false&&!s.running&&!(s.limitedUntil>now)&&s.next>now)schedule(s,now);
+   if(accessRetryPending.current)void refreshConnections();
   });
  },[visible]);
  function schedule(s,at){

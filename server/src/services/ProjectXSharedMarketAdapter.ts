@@ -1,7 +1,7 @@
 import {createRequire} from 'node:module';
 import {openProjectXServerHub,type HubTerminal} from './ProjectXServerHub';
 import {liveHubTerminal,liveStreamFailure} from './LiveStreamDiagnostics';
-import type {MarketAdapter,MarketScope,MarketNotice} from './shared-market-hub';
+import type {MarketAdapter,MarketScope,MarketNotice,LatestQuote} from './shared-market-hub';
 import type {ObservedMinuteSnapshot} from './observed-minute-cache';
 const require=createRequire(import.meta.url);
 type Tick={ms:number;price:number;volume:number};
@@ -79,7 +79,11 @@ export function createProjectXMarketAdapter(options:{
 // readers get only opaque source epochs and local trade sequences, never
 // credentials or private owner/source scope identifiers.
 type RelayTick=Tick & {epoch?:string;sequence?:number};
-export function createProjectXNoticeBuffer(max=10000,continuity=false){
+// A reader joining a running stream gets the stream's newest quote at once
+// when it is recent, instead of waiting for the next price change. The
+// browser still checks the epoch and the age before it trades on it.
+export const INITIAL_LATEST_MAX_AGE_MS=15000;
+export function createProjectXNoticeBuffer(max=10000,continuity=false,now=Date.now){
  const pending=new Map<string,{contractId:string;trades:RelayTick[];quote:Quote|null;referenceQuote?:Quote}>();
  let count=0,overflow=false,gap=false,ended=false,started=false;
  const clear=()=>{pending.clear();count=0;};
@@ -109,11 +113,16 @@ export function createProjectXNoticeBuffer(max=10000,continuity=false){
  },drain,continuation,
  // Capture the baseline and drain the overlapping events in one synchronous
  // turn. Readers use the watermark to avoid adding that volume twice.
- // Do not replay cached ticks into the ordinary live-price path.
- initial(ids:readonly string[],snapshot:(id:string)=>ObservedMinuteSnapshot|null){
+ // Do not replay cached ticks into the ordinary live-price path; the newest
+ // quote travels separately as `latest`, tied to its epoch.
+ initial(ids:readonly string[],snapshot:(id:string)=>ObservedMinuteSnapshot|null,latestQuote?:(id:string)=>LatestQuote|null){
   if(!continuity)return drain();
   started=true; // a gap after even an empty snapshot is a real interruption
   const snapshots=ids.map(contractId=>({contractId,snapshot:snapshot(contractId)}));
-  return {...drain(),continuity:1,snapshots};
+  const at=now(),latest=ids.flatMap(contractId=>{
+   const l=latestQuote?.(contractId);
+   return l&&Number.isFinite(l.quote.ms)&&at-l.quote.ms<INITIAL_LATEST_MAX_AGE_MS?[{contractId,epoch:l.epoch,quote:l.quote}]:[];
+  });
+  return {...drain(),continuity:1,snapshots,...(latest.length?{latest}:{})};
  },failed:()=>overflow||gap,ended:()=>ended};
 }

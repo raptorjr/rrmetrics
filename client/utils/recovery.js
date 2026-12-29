@@ -1,5 +1,5 @@
 // Read-side lifecycle only. No credentials, identifiers, payloads or raw errors.
-const components=new Set(['ticket-preferences','entry-controls','chart-series','preferences','journal-status','trades','device','connections','mirror','baseline','market-bars','market-catalogue','market-archive-range','market-continuous-preview','journal-statistics','journal-history','journal-chart-executions','layout','drawings','alerts','mirror-events','market-events','foreground','account-current','fast-baseline']);
+const components=new Set(['ticket-preferences','entry-controls','chart-series','preferences','journal-status','trades','device','connections','mirror','baseline','market-bars','market-catalogue','market-archive-range','market-continuous-preview','journal-statistics','journal-history','journal-chart-executions','layout','drawings','alerts','mirror-events','market-events','foreground','server','account-current','fast-baseline']);
 const trace=[];
 let generation=0,wokeAt=0;
 function record(component,result='ok',elapsed=0){
@@ -32,7 +32,7 @@ async function boundedRead(component,parent,ms,work){
  else{parent?.addEventListener('abort',cancel,{once:true});arm(ms);}
  try{
   const data=await Promise.race([interrupt,finished?interrupt:work(controller.signal,arm)]);
-  record(component,'ok',Date.now()-started);return data;
+  serverReachable();record(component,'ok',Date.now()-started);return data;
  }catch(e){
   if(!parent?.aborted)record(component,e?.code==='RR_TIMEOUT'?'timeout':[401,403].includes(e?.status)?'denied':e?.status===429?'limited':'unavailable',Date.now()-started);
   throw e;
@@ -50,7 +50,7 @@ async function boundedRead(component,parent,ms,work){
 const LIVE_GAP_MS=12000;
 const observers=new WeakMap(),running=new Set();
 // Called for every market relay frame: proof the page and the relay ran.
-function markLiveFrame(){for(const state of running)state.frame();}
+function markLiveFrame(){serverReachable();for(const state of running)state.frame();}
 function observeLiveResume(doc,win,onResume,clock=Date.now){
  let state=observers.get(doc);
  if(!state){
@@ -94,15 +94,52 @@ function observeLiveResume(doc,win,onResume,clock=Date.now){
  state.clients.add(onResume);
  return()=>{if(state.clients.delete(onResume)&&!state.clients.size)state.dispose();};
 }
-function retryDelay(failures,error){
- if([400,401,403,404,409,422].includes(error?.status))return null;
- return Math.max([2000,5000,15000,30000][Math.min(failures,3)],error?.retryAfterMs||0,error?.status===429?60000:0);
+// Server reachability. A phone that wakes cannot reach the server for the
+// first seconds (radio, VPN). A read that got no HTTP answer, a network error
+// or a timeout, then retries every second for a while after the wake, and
+// every such wait ends as soon as any request reaches the server again.
+// HTTP errors and explicit server limits keep their own delays, so a failing
+// route is never polled faster. Only the server is asked, never a provider.
+const WAKE_FAST_RETRY_WINDOW_MS=30000,WAKE_FAST_RETRY_MS=1000;
+let unreachable=false;
+const reachableListeners=new Set();
+// Only failures where no answer came back. An invalid answer or a code error
+// is not a network loss and must not be retried faster.
+const FETCH_FAILED=/load failed|failed to fetch|networkerror|network connection was lost|could not connect/i;
+function networkFailure(error){
+ if(!error||Number.isFinite(error.status)||error.retryAfterMs)return false;
+ return error.code==='RR_TIMEOUT'||error.code==='RR_NETWORK'||error.name==='TypeError'&&FETCH_FAILED.test(error.message||'');
 }
-function waitForRetry(signal,ms){
+function wakeRetryDelay(error,now=Date.now()){
+ return networkFailure(error)&&wokeAt&&now>=wokeAt&&now-wokeAt<WAKE_FAST_RETRY_WINDOW_MS?WAKE_FAST_RETRY_MS:null;
+}
+function retryDelay(failures,error,now=Date.now()){
+ if([400,401,403,404,409,422].includes(error?.status))return null;
+ if(networkFailure(error))unreachable=true;
+ return wakeRetryDelay(error,now)??Math.max([2000,5000,15000,30000][Math.min(failures,3)],error?.retryAfterMs||0,error?.status===429?60000:0);
+}
+// Any HTTP answer or relay frame from the server. Releases the waiting
+// network retries once per loss, not on every successful poll.
+function serverReachable(){
+ if(!unreachable)return;
+ unreachable=false;record('server','connected');
+ for(const fn of [...reachableListeners])setTimeout(fn,0);
+}
+function onServerReachable(fn){reachableListeners.add(fn);return()=>reachableListeners.delete(fn);}
+// setTimeout for a read. After a network failure it also runs as soon as the
+// server answers anything else. Returns a cancel function.
+function scheduleRead(fn,delay,error=null){
+ let done=false;
+ const run=()=>{if(done)return;done=true;clearTimeout(timer);reachableListeners.delete(run);fn();};
+ const timer=setTimeout(run,delay);
+ if(networkFailure(error))reachableListeners.add(run);
+ return()=>{done=true;clearTimeout(timer);reachableListeners.delete(run);};
+}
+function waitForRetry(signal,ms,error=null){
  return new Promise(resolve=>{
-  const timer=setTimeout(done,ms);
-  function done(){clearTimeout(timer);signal.removeEventListener('abort',done);resolve();}
+  const cancel=scheduleRead(done,ms,error);
+  function done(){cancel();signal.removeEventListener('abort',done);resolve();}
   if(signal.aborted)done();else signal.addEventListener('abort',done,{once:true});
  });
 }
-module.exports={retryDelay,waitForRetry,boundedRead,observeLiveResume,markLiveFrame,recoveryTrace,record};
+module.exports={retryDelay,wakeRetryDelay,networkFailure,serverReachable,onServerReachable,scheduleRead,waitForRetry,boundedRead,observeLiveResume,markLiveFrame,recoveryTrace,record};

@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {Db} from '../db/connection';
 import {DeviceAuthStore} from './device-auth-store';
-import type {LevelAlertStore,AlertEvent} from './level-alert-store';
+import type {LevelAlertStore,AlertEvent,CandleCheck} from './level-alert-store';
 import type {MarketNotice,MarketLease} from './shared-market-hub';
 
 export type MonitorGrant={owner:string;provider:string;source_id:string;credential_id:string;origin:string;generation:string;created_at:number};
@@ -57,6 +57,12 @@ export interface MonitorSource{
  acquire:(ids:readonly string[],authorized:()=>boolean,notice:(n:MarketNotice)=>void)=>MonitorLease|null;
 }
 export type MonitorResolver=(grant:MonitorGrant,desired:readonly string[])=>Promise<MonitorSource|null>;
+// Reads one finished candle from the provider: read-only, no orders.
+export type CandleReader=(grant:MonitorGrant,contractId:string,start:number,end:number)=>Promise<{open:number;close:number}|null>;
+// The provider needs a moment to finish a candle; one later retry if it was
+// not there yet. At most a few reads at a time.
+const CHECK_AFTER=[5000,20000],CHECK_LIMIT=4,CHECK_FRESH=120000;
+type PendingCheck={grant:MonitorGrant;checks:CandleCheck[];attempt:number;due:number;running:boolean};
 type Running={grant:MonitorGrant;version:string;ids:string[];lease:MonitorLease;ended:boolean;ready:boolean;lastTradeAt:number|null;authorized:()=>boolean;};
 
 export class BackgroundAlertMonitor{
@@ -65,7 +71,8 @@ export class BackgroundAlertMonitor{
  private polling=false;
  private closed=false;
  constructor(private grants:MonitorGrantStore,private alerts:LevelAlertStore,private origin:()=>string|null,
-  private resolve:MonitorResolver,private now=Date.now,private retryMs=60000,private onCrossing?:(grant:MonitorGrant,event:AlertEvent)=>void){}
+  private resolve:MonitorResolver,private now=Date.now,private retryMs=60000,private onCrossing?:(grant:MonitorGrant,event:AlertEvent)=>void,private readCandle?:CandleReader){}
+ private pending=new Map<string,PendingCheck>();
  status(g:MonitorGrant){
   const key=this.key(g),r=this.running.get(key),retry=this.retries.get(key);
   if(r&&r.grant.generation===g.generation&&r.authorized()&&!r.ended)return {monitorState:r.ready?'listening':'connecting',lastTradeAt:r.lastTradeAt,subscribedContracts:r.ready?[...r.ids]:[]};
@@ -148,7 +155,51 @@ export class BackgroundAlertMonitor{
      void lease.ready.then(ok=>{if(this.running.get(key)!==entry)return;if(!ok){entry!.ended=true;this.reset(grant,ids);}else entry!.ready=true;}).catch(()=>{if(this.running.get(key)===entry)entry!.ended=true;});
     }catch{this.reset(grant,desired);this.retry(grant);}
    }
+   this.candles();
   }finally{this.polling=false;}
  }
- close(){this.closed=true;for(const [key,r] of this.running)this.stop(key,r);this.retries.clear();}
+ // Close alerts: close candles of quiet markets, then check uncertain
+ // candles with the provider. Only for markets that are being watched.
+ private candles(){
+  const now=this.now();
+  for(const r of this.running.values()){
+   if(!r.ready||r.ended||!r.authorized())continue;
+   for(const contractId of r.ids){
+    try{this.alerts.closeCandles(r.grant.owner,{provider:r.grant.provider,sourceId:r.grant.source_id,contractId},now,event=>this.onCrossing?.(r.grant,event));}
+    catch{r.ended=true;this.reset(r.grant,r.ids);break;}
+   }
+  }
+  for(const check of this.alerts.takeCandleChecks()){
+   const r=[...this.running.values()].find(r=>r.grant.owner===check.owner&&r.grant.provider===check.market.provider&&r.grant.source_id===check.market.sourceId&&r.ids.includes(check.market.contractId));
+   if(!r||!this.readCandle)continue;
+   const key=JSON.stringify([check.owner,check.market.provider,check.market.sourceId,check.market.contractId,check.start,check.end]);
+   const p=this.pending.get(key);
+   if(p)p.checks.push(check);
+   else this.pending.set(key,{grant:r.grant,checks:[check],attempt:0,due:check.end+CHECK_AFTER[0],running:false});
+  }
+  let running=[...this.pending.values()].filter(p=>p.running).length;
+  for(const [key,p] of this.pending){
+   const end=p.checks[0].end;
+   if(now-end>CHECK_FRESH||!this.grants.current(p.grant,this.origin())){if(!p.running)this.pending.delete(key);continue;}
+   if(p.running||p.due>now||running>=CHECK_LIMIT)continue;
+   p.running=true;running++;
+   const {market,start}=p.checks[0];
+   void this.readCandle!(p.grant,market.contractId,start,end).catch(()=>null).then(bar=>{
+    if(this.closed||this.pending.get(key)!==p)return;
+    p.running=false;
+    if(!bar){
+     if(++p.attempt<CHECK_AFTER.length)p.due=end+CHECK_AFTER[p.attempt];
+     else this.pending.delete(key);
+     return;
+    }
+    this.pending.delete(key);
+    if(!this.grants.current(p.grant,this.origin()))return;
+    for(const check of p.checks){
+     try{this.alerts.resolveCandleCheck(check,bar,this.now(),event=>this.onCrossing?.(p.grant,event));}
+     catch{/* the rule changed meanwhile; nothing to send */}
+    }
+   });
+  }
+ }
+ close(){this.closed=true;for(const [key,r] of this.running)this.stop(key,r);this.retries.clear();this.pending.clear();}
 }

@@ -1,6 +1,6 @@
 // Same-origin. Unlock exchanges the key for an HttpOnly trusted-device proof.
 const {secureOrigin}=require('./liveDiagnostics');
-const {boundedRead}=require('./recovery');
+const {boundedRead,serverReachable}=require('./recovery');
 function liveRequest(action,key,body={},signal,fetcher=fetch){
  // Never wrap a mutation or retry an ambiguous provider operation.
  if(['journal-statistics','journal-history','journal-chart-executions','market-bars','market-catalogue','market-archive-range','market-continuous-preview','mirror'].includes(action)){
@@ -15,7 +15,8 @@ async function request(action,key,body={},signal,fetcher=fetch){
  if(key!=null&&!/^[a-f0-9]{64}$/.test(key||''))throw Error('Enter your RR Live access key');
  let response;
  try{response=await fetcher('/api/live/'+action,{method:'POST',headers:{'Content-Type':'application/json',...(key?{'X-RR-Live-Key':key}:{})},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal});}
- catch{throw Error('Could not reach the server for Live access');}
+ catch{throw Object.assign(Error('Could not reach the server for Live access'),{code:'RR_NETWORK'});}
+ serverReachable();
  if(!response.ok){
   if((action==='mirror'||action.startsWith('market-'))&&response.status===429){
    let data;try{data=await response.json();}catch{}

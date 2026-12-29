@@ -1,4 +1,5 @@
 const tradingTrace=require('../../utils/tradingDiagnostics');
+const {retryDelay,scheduleRead}=require('../../utils/recovery');
 const {AppModal}=require('../shared/AppModal');
 const ChartNotice=require('./ChartNotice');
 const ChartStatusInfo=require('../shared/ChartStatusInfo');
@@ -132,17 +133,17 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
   // The error notice still discloses a failed refresh; never use another account's data.
   setChartExecutionResult(old=>chartEnabled&&old?.key===selectedKey?old:null);setChartExecutionFailure(null);
   if(!visible||!chartEnabled||!selectedKey||!requestChartExecutions)return;
-  const controller=new AbortController();let timer,failures=0,delay=60000;
+  const controller=new AbortController();let timer,failures=0,delay=60000,failure=null;
   const load=async()=>{
    try{
     const data=await requestChartExecutions({accountId:Number(selected)},controller.signal);
-    failures=0;delay=60000;
+    failures=0;delay=60000;failure=null;
     if(!controller.signal.aborted){setChartExecutionResult({key:selectedKey,data});setChartExecutionFailure(null);}
-   }catch(e){delay=require('../../utils/recovery').retryDelay(failures++,e)??60000;if(!controller.signal.aborted)setChartExecutionFailure(selectedKey);}
-   finally{if(!controller.signal.aborted)timer=setTimeout(load,delay);}
+   }catch(e){failure=e;delay=retryDelay(failures++,e)??60000;if(!controller.signal.aborted)setChartExecutionFailure(selectedKey);}
+   finally{if(!controller.signal.aborted)timer=scheduleRead(load,delay,failure);}
   };
   void load();
-  return()=>{controller.abort();clearTimeout(timer);};
+  return()=>{controller.abort();timer?.();};
  },[visible,chartEnabled,selectedKey,selected,requestChartExecutions,resumeRevision]);
  const providerExecutionHistory=useMemo(()=>projectLiveExecutionHistory(mergeLiveExecutionHistory(importedChartExecutions,chartEnabled?rows[0]?.history:null,account?.id),chartEnabled?account?.id:null,chartData.markets),[importedChartExecutions,chartEnabled,rows[0]?.history,account?.id,chartData.markets]);
  const {trades:liveTrades}=useMemo(()=>liveHistoryRows(rows[0]?.history,chartData.markets),[rows[0]?.history,chartData.markets]);
@@ -185,6 +186,9 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
  const currentSeries=activeMarket?chartData.series[activeMarket.displaySymbol]:null;
  const archiveProgress=activeMarket?chartData.archives?.[activeMarket.displaySymbol]:null;
  const [sessionClock,setSessionClock]=useState(Date.now);
+ // The account stream's health for the chart's status dot, kept stable between renders.
+ const tradeMode=streamComparisonView?.mode,tradeStream=streamComparisonView?.userStream,tradeStale=!!streamComparisonView?.stale;
+ const liveTrading=useMemo(()=>tradeMode?{mode:tradeMode,userStream:tradeStream,stale:tradeStale}:null,[tradeMode,tradeStream,tradeStale]);
  const historyDay=replayTradingDay(sessionClock/1000);
  const historyKey=JSON.stringify([selectedKey,historyScope,historyPage,historyOtherPage,historyDay]);
  // Retain the previous successful page only for the same connected account.
@@ -197,17 +201,17 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
  const periodLabel=scope=>scope[0].toUpperCase()+scope.slice(1);
  useEffect(()=>{
   if(!visible||!chartEnabled||!selectedKey||!requestJournalHistory)return;
-  const controller=new AbortController();let timer,failures=0,delay=30000;
+  const controller=new AbortController();let timer,failures=0,delay=30000,failure=null;
   const load=async()=>{
    try{
     const data=await requestJournalHistory({accountId:Number(selected),scope:historyScope,page:historyPage,otherPage:historyOtherPage},controller.signal);
-    failures=0;delay=30000;
+    failures=0;delay=30000;failure=null;
     if(!controller.signal.aborted){setHistoryResult({key:historyKey,accountKey:selectedKey,data});setHistoryFailure(null);}
-   }catch(e){delay=require('../../utils/recovery').retryDelay(failures++,e)??30000;if(!controller.signal.aborted)setHistoryFailure(historyKey);}
-   finally{if(!controller.signal.aborted)timer=setTimeout(load,delay);}
+   }catch(e){failure=e;delay=retryDelay(failures++,e)??30000;if(!controller.signal.aborted)setHistoryFailure(historyKey);}
+   finally{if(!controller.signal.aborted)timer=scheduleRead(load,delay,failure);}
   };
   void load();
-  return()=>{controller.abort();clearTimeout(timer);};
+  return()=>{controller.abort();timer?.();};
  },[visible,chartEnabled,selectedKey,selected,historyScope,historyPage,historyOtherPage,historyKey,requestJournalHistory,historyRefresh,resumeRevision]);
  useEffect(()=>{if(!chartEnabled){setHistoryResult(null);setHistoryFailure(null);}},[chartEnabled]);
  useEffect(()=>{setHistoryResult(old=>old?.accountKey===selectedKey?old:null);setHistoryFailure(null);},[selectedKey]);
@@ -301,7 +305,7 @@ function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatisti
   <TradingWorkspaceBody mobile={mobile} chart={<>
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>
     <div inert={!gridReady} className={"relative flex flex-1 min-w-0 min-h-0"+(mobile?" flex-col":"")+(!gridReady?" opacity-0 pointer-events-none":"")}>
-    <ChartGrid mobile={mobile} chartFull={chartFull} onToggleChartFull={mobile?toggleChartFull:undefined} statusInfo={fullStatusInfo} chartOptions={mobile?{open:liveSettingsOpen&&chartMenuReady,onClose:()=>setLiveSettingsOpen(false),onOpen:()=>setLiveSettingsOpen(true),developerTools,technical:technicalDetails}:undefined} compactLiveHeader={mobile} onLayoutPreferenceChange={mobile?schedulePreferenceSave:undefined} chartAlertSourceId={connectionId} chartAlertsVisible={visible&&gridReady&&!locked} key={connectionId+':'+chartRevision} onPracticeConfirmations={value=>setConfirmationState({connectionId,chartRevision,value})} liveMode hostStatus hostStatusAt={sessionClock} accountNotice={accountNotice} providerTradingHours={topstepTradingHours} ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={providerBooks} practiceProviderMode={practiceEditable} chartMenuItems={chartMenuItems} onOrderModify={(p,k)=>chartAction('modify',p,k)} onOrderQuantityClick={(p,k)=>chartAction('quantity',p,k)} onOrderQuantityDrag={(p,k)=>chartAction('split',p,k)} onOrderCancel={(p,k)=>chartAction('cancel',p,k)} onOrderStopAdd={(p,k)=>chartAction('stopAdd',p,k)} onPositionClose={(p,k)=>chartAction('close',p,k)} onPositionModify={(p,k)=>chartAction('position',p,k)} providerExecutionHistory={providerExecutionHistory} providerExecutionScope={historyScope} providerExecutionDay={historyDay}
+    <ChartGrid mobile={mobile} chartFull={chartFull} onToggleChartFull={mobile?toggleChartFull:undefined} statusInfo={fullStatusInfo} chartOptions={mobile?{open:liveSettingsOpen&&chartMenuReady,onClose:()=>setLiveSettingsOpen(false),onOpen:()=>setLiveSettingsOpen(true),developerTools,technical:technicalDetails}:undefined} compactLiveHeader={mobile} onLayoutPreferenceChange={mobile?schedulePreferenceSave:undefined} chartAlertSourceId={connectionId} chartAlertsVisible={visible&&gridReady&&!locked} key={connectionId+':'+chartRevision} onPracticeConfirmations={value=>setConfirmationState({connectionId,chartRevision,value})} liveMode hostStatus hostStatusAt={sessionClock} liveTrading={liveTrading} accountNotice={accountNotice} providerTradingHours={topstepTradingHours} ticker={primary.displaySymbol} executionMarket={primary} markets={chartData.markets} marketSeries={chartData.series} providerOverlays={providerBooks} practiceProviderMode={practiceEditable} chartMenuItems={chartMenuItems} onOrderModify={(p,k)=>chartAction('modify',p,k)} onOrderQuantityClick={(p,k)=>chartAction('quantity',p,k)} onOrderQuantityDrag={(p,k)=>chartAction('split',p,k)} onOrderCancel={(p,k)=>chartAction('cancel',p,k)} onOrderStopAdd={(p,k)=>chartAction('stopAdd',p,k)} onPositionClose={(p,k)=>chartAction('close',p,k)} onPositionModify={(p,k)=>chartAction('position',p,k)} providerExecutionHistory={providerExecutionHistory} providerExecutionScope={historyScope} providerExecutionDay={historyDay}
      captureRef={captureRef} drawingSnapshotRef={drawingSnapshotRef} drawingDiagnosticsRef={drawingDiagnosticsRef} dailyCandleDiagnosticsRef={dailyCandleDiagnosticsRef} holidayDiagnosticsRef={holidayDiagnosticsRef} dailySessionDiagnosticsRef={dailySessionDiagnosticsRef} chartLoadDiagnostics={chartLoadDiagnostics} restoreLayout={compatibleLiveLayout(layout,chartData.markets)} loadLiveSeries={symbol=>sourceRef.current?.load(symbol)} loadLiveHistory={(...args)=>sourceRef.current?.readHistoricalPage(...args)} loadRepresentativeArchive={symbol=>sourceRef.current?.readRepresentativeArchive(symbol)} onLiveSymbols={symbols=>sourceRef.current?.setVisible(symbols)} onMarketFocus={setChartFocus}
      fullHeight timeframe="1m" baseTimeframe="1m" availableTimeframes={primary.availableTimeframes} baseCandles={chartData.series[primary.displaySymbol].candles} replayTime={Math.floor(Date.now()/1000)} spec={liveMarketSpec(primary.contract)} currentPrice={currentSeries?.price} onReady={setGridReady} onRestoreError={message=>{setGridReady(false);setLayoutError(message);}}/>
     </div>

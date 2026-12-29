@@ -273,3 +273,25 @@ Result, 2026-12-28 (Risk and Profit $500):
 - After 12 seconds without RR the native stop was in place, and RR then set the lines.
 - Test 14 stopped early: TopstepX refused to move the waiting buy stop to 2 ticks above the last trade. The reason was not recorded. Likely the ask was already there; the last trade is not the bid or ask. The test now records the answer and tries again further away.
 - During the run the account view was outdated for up to a minute. The tests sent up to about 250 requests in 60 seconds (measured offline), and TopstepX allows about 200 for everything together, so the server's own reads were probably refused. Not confirmed from a trace. Tests now wait between orders and stay near 105, so a full run takes longer.
+
+### Test 15 — trailing stop with a Position Bracket (discovery, 2026-12-28)
+
+Status: run at TopstepX on 2026-12-28 (release d7d3494, Sell), answered. Decides how trailing stops work once RR supports Position Brackets only (Auto OCO, which carried the old trailing SL, is planned to go). Same panel, Developer tools → Independent order tests, shown first.
+
+Setup as for tests 1–8: Practice, MGC, flat, Position Brackets with the automatic bracket on, Risk $500. 1 contract at market; the native stop starts about 500 ticks away.
+
+1. Ask TopstepX to turn the native stop into a trailing stop: `Order/modify` with `trailPrice` 100 ticks behind the market. Record whether it was accepted and what the order is afterwards (stop, trailing, gone).
+2. Only if it is still a plain stop: place a separate trailing stop (`type 5`, 1 contract, 100 ticks behind). Record its type, distance and size, and the native stop beside it.
+3. Follow the trailing stop, reading every 2 seconds, until the market has moved 5 ticks our way or a minute has passed. "Follows" means the stop moved at least 1 tick our way; a market that moved less than 5 ticks is an unclear answer to run again (shown as not passed).
+4. Close the position and watch: is the trailing stop gone, or still working? Close all ends the test.
+
+What the answers mean: if step 1 works, TopstepX trails the position's own stop on its servers, also when RR is closed. If only step 2 works and TopstepX cancels it with the position, a separate trailing stop is usable beside the bracket. If it is left after the close, RR must cancel it, the same risk as the separate orders in tests 1–4. If neither trails, RR has to move the native stop itself, which only works while RR is open.
+
+Result, 2026-12-28 (Sell, 1 contract; the native stop and TP were 1,000 ticks away):
+
+- TopstepX refused to turn the native stop into a trailing stop: error code 3, "not permitted". It stayed a plain stop.
+- A separate trailing stop was accepted at 101 ticks (the market moved a tick between reading the price and sending). The native stop stayed beside it with size 1.
+- It followed the market: 6 ticks for a 6-tick move, seen as one change in about 2 seconds. A single short sample.
+- After the position closed TopstepX cancelled its own stop and TP, but the separate trailing stop kept working. RR must cancel it (Close all did, in one round).
+- Not tested: Buy, resizing it when adding or reducing, moving its distance while in a position, and the trailing stop itself closing the position.
+

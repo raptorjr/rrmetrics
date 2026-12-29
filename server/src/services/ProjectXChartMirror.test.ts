@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readArchiveIntradayBatch,readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage} from './ProjectXChartMirror';
+import {readArchiveIntradayBatch,readClosedCandle,readChartContracts,readChartBars,readChartHistoryPage,validChartHistoryPage} from './ProjectXChartMirror';
 import {MirrorError} from './ProjectXAccountMirror';
 const signal=new AbortController().signal;
 const response=(field:string,rows:unknown[])=>new Response(JSON.stringify({success:true,errorCode:0,[field]:rows}));
@@ -139,4 +139,23 @@ test('the first hour of a trading day keeps its daily candle, which is dated at 
  const read=(mode:'initial'|'refresh'|'older',...rows:string[])=>readChartHistoryPage('fixture',contract.id,{timeframe:'1d',before,dailyMode:mode},signal,(async()=>response('bars',rows.map(row))) as typeof fetch,()=>before);
  for(const mode of ['initial','refresh'] as const)assert.deepEqual((await read(mode,'2026-12-28T00:00:00Z','2026-12-24T00:00:00Z')).bars.map(b=>b.time*1000),[Date.parse('2026-12-24T00:00Z'),Date.parse('2026-12-28T00:00Z')]);
  for(const [mode,at] of [['older','2026-12-28T00:00:00Z'],['refresh','2026-12-29T00:00:00Z'],['refresh','2026-12-27T23:30:00Z']] as const)await assert.rejects(read(mode,at));
+});
+test('a close alert candle is built from native bars inside its window only',async()=>{
+ const start=Date.parse('2026-12-28T15:00:00Z'),end=start+5*60000,now=()=>end+5000;
+ const bar=(min:number,o:number,c:number)=>({t:new Date(start+min*60000).toISOString(),o,h:Math.max(o,c),l:Math.min(o,c),c,v:1});
+ const candle=await readClosedCandle('fixture',contract.id,start,end,signal,(async(url,opts)=>{
+  assert.equal(String(url),'https://api.topstepx.com/api/History/retrieveBars');
+  const body=JSON.parse(String(opts?.body));
+  assert.deepEqual([body.unit,body.unitNumber,body.includePartialBar,body.startTime,body.endTime,body.limit],[2,1,false,new Date(start).toISOString(),new Date(end).toISOString(),7]);
+  // The inclusive boundary bar belongs to the next candle and is ignored.
+  return response('bars',[bar(5,105,106),bar(4,100.5,101),bar(0,99,99.5)]);
+ }) as typeof fetch,now);
+ assert.deepEqual(candle,{open:99,close:101});
+ // A daily candle (23 hours) reads hourly bars.
+ const daily=Date.parse('2026-12-27T23:00:00Z');
+ await readClosedCandle('fixture',contract.id,daily,daily+23*3600000,signal,(async(_url,opts)=>{
+  const body=JSON.parse(String(opts?.body));assert.deepEqual([body.unit,body.unitNumber,body.limit],[3,1,25]);return response('bars',[]);
+ }) as typeof fetch,()=>daily+24*3600000).then(v=>assert.equal(v,null));
+ await assert.rejects(readClosedCandle('fixture',contract.id,start+1000,end,signal,(async()=>response('bars',[])) as typeof fetch,now),MirrorError);
+ await assert.rejects(readClosedCandle('fixture',contract.id,start,end,signal,(async()=>response('bars',[])) as typeof fetch,()=>end-1),MirrorError,'not finished yet');
 });
