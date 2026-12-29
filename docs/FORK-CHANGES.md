@@ -1,3 +1,8 @@
+## Prop journeys: Topstep defaults from the comparison page (2026-12-29)
+
+- The built-in Topstep rule sets now take all prices from Topstep's "Compare all Trading Combines" page on 2026-12-29: Standard $49 / $99 / $199 a month and reset, $149 activation; No activation fee $85 / $129 / $199 a month and reset, free activation. No size needs a price typed in any more.
+- The journey dialog chooses like that page: Standard or No activation fee, then $50K / $100K / $150K with the monthly price, and a short table of the chosen size's rules. Own rule sets show as extra choices.
+
 ## Prop journeys, part 3: in the app (2026-12-29)
 
 - Virtual Trading has **+ New prop journey**: choose the rules (built-in Topstep Standard or No Activation Fee path, or your own), the size, a name, the budget and the fees. Fees are prefilled where Topstep shows them; empty ones must be entered. Optional Daily Loss Limit, development test, markets and blind practice as for a practice account. The button says what it buys, for example "Buy Combine · $49", and opens Combine 1.

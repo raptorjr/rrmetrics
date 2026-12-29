@@ -5,7 +5,7 @@ const {ConfirmationProvider}=require('../client/components/shared/AppModal');
 const {PropJourneyDialog,PropJourneyList}=require('../client/components/pages/PropJourneys');
 const {PropRulesCard}=require('../client/components/shared/PropRulesCard');
 require('../client/styles/globals.css');
-const rules={format:1,firm:'Topstep',product:'Trading Combine, Standard path',checkedOn:'2026-12-28',mllType:'trailing_eod',consistencyPercent:55,minTradingDays:2,microsPerMini:10,timeZone:'America/Chicago',lastEntryTime:'15:08',closeTime:'15:10',priceModel:'monthly',resetsAllowed:true,
+const rules={format:1,firm:'Topstep',product:'Trading Combine, Standard',checkedOn:'2026-12-29',mllType:'trailing_eod',consistencyPercent:55,minTradingDays:2,microsPerMini:10,timeZone:'America/Chicago',lastEntryTime:'15:08',closeTime:'15:10',priceModel:'monthly',resetsAllowed:true,
  sizes:[{key:'50k',label:'50K',startingBalance:50000,profitTarget:3000,maxLossLimit:2000,maxMinis:5,dailyLossLimit:1000,fees:{price:49,reset:49,activation:149}}]};
 const t=Date.parse('2026-01-07T19:00:00Z')/1000;
 const day=(d,pnl)=>({pnl,exitTime:Date.parse('2026-01-0'+d+'T19:59:00Z')/1000,revealedAt:Date.parse('2026-01-0'+d+'T20:00:00Z')/1000});

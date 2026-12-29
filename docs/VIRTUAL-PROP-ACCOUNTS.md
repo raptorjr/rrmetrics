@@ -33,7 +33,8 @@ Firm rules change often. On 2026-12-28 Topstep's own help pages disagreed with e
 
 - A **rule set** is a versioned, editable record, like personal risk profiles: edits create a new immutable version.
 - RR ships one **built-in template, "Topstep as checked 2026-12-28"**, with the numbers below and a link to Topstep's rule pages. A trader who just wants to start picks it and goes. To change anything, he copies it into his own rule set, or creates one from scratch. The template itself cannot be edited.
-- Fees are the trader's own numbers in the end: the journey dialog shows them, prefilled with the prices Topstep's own pages show (50K: Standard $49 a month, reset $49, activation $149; No Activation Fee $95, reset $95, no activation fee). Prices Topstep does not show stay empty and the dialog asks for them. The journey stores the fees it was started with.
+- Defaults (owner decision 2026-12-29): the two built-in Topstep rule sets take every value from Topstep's "Compare all Trading Combines" page as it was on 2026-12-29, with the Responsible Trading Advantage prices shown there. Standard: $49 / $99 / $199 a month, reset the same, $149 XFA activation. No activation fee: $85 / $129 / $199 a month, reset the same, free activation. Daily Loss Limit $1,000 / $2,000 / $3,000. They need not stay exact: when Topstep changes, the trader changes the fees in the dialog or creates his own rules. The journey stores the fees it was started with.
+- For stage 2, from the same page: payout caps per payout, Standard path (5 winning days of $150 or more) $4,000 / $6,000 / $10,000; Consistency path (3 trading days, best day at most 40%) $6,000 / $8,000 / $12,000.
 - A Combine or XFA **pins the exact rule set version** when it starts. Editing the rule set later never changes an attempt in progress.
 - Within an attempt the firm rules **cannot be overridden**, unlike personal risk lockouts. That is the point of the exercise. The trader may still take any risky trade the rules allow.
 
@@ -84,7 +85,7 @@ A fee the budget cannot pay is not charged: no new Combine or reset can start, a
 
 ## What the trader sees
 
-- Virtual Trading gets a third creation action, **New prop journey**: pick a rule set, account size and budget. The first Combine starts at once, with the same month pool, market choice and blind-practice options as a practice account.
+- Virtual Trading gets a third creation action, **New prop journey**. Like Topstep's comparison page, it shows the two payment paths (Standard or No activation fee) and the three sizes with their monthly price, then the rules of the chosen size, the budget and the fees. The trader's own rule sets appear as extra choices next to the two paths. The first Combine starts at once, with the same month pool, market choice and blind-practice options as a practice account.
 - The workspace shows a compact **rules card** in the statistics area: balance, distance to MLL, distance to target (including consistency), days traded, contracts allowed. It is status, not warnings. A warning when close to the MLL is optional, off by default, with the trader's own distance.
 - Failing, passing, a Daily Loss Limit pause and payout eligibility are shown with the app's own dialog. Nothing pops up for normal in-between states.
 - After a failure the account turns read-only and the dialog offers **Reset** (a new Combine, reset fee to the ledger) or **Back to journey**.

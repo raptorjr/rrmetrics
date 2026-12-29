@@ -57,28 +57,27 @@ export function validatePropRules(raw: unknown): PropRules | null {
     priceModel: raw.priceModel, resetsAllowed: raw.resetsAllowed, sizes };
 }
 
-// Topstep Trading Combine as published on 2026-12-28. Sources: the Combine
-// parameters and Consistency help articles, and the No Activation Fee page
-// (50K prices). Prices not shown on Topstep's own pages stay empty; the
-// journey dialog asks for them. Never edit a released built-in: add a new
-// built-in version instead, so pinned journeys keep their rules.
-const topstepSize = (key: string, label: string, start: number, target: number, mll: number, minis: number, dll: number,
-  fees: PropSize['fees']): PropSize => ({ key, label, startingBalance: start, profitTarget: target, maxLossLimit: mll, maxMinis: minis, dailyLossLimit: dll, fees });
-const topstep = (product: string, fees50k: PropSize['fees']): PropRules => ({
-  format: 1, firm: 'Topstep', product, checkedOn: '2026-12-28', sourceUrl: 'https://help.topstep.com/en/articles/8284197-what-is-the-trading-combine',
-  mllType: 'trailing_eod', consistencyPercent: 55, minTradingDays: 2, microsPerMini: 10, timeZone: 'America/Chicago',
-  lastEntryTime: '15:08', closeTime: '15:10', priceModel: 'monthly', resetsAllowed: true,
-  sizes: [
-    topstepSize('50k', '50K', 50000, 3000, 2000, 5, 1000, fees50k),
-    topstepSize('100k', '100K', 100000, 6000, 3000, 10, 2000, { price: null, reset: null, activation: fees50k.activation }),
-    topstepSize('150k', '150K', 150000, 9000, 4500, 15, 3000, { price: null, reset: null, activation: fees50k.activation }),
-  ],
-});
+// Topstep Trading Combines as shown on Topstep's "Compare all Trading
+// Combines" page on 2026-12-29 (the owner's screenshots), with the
+// Responsible Trading Advantage prices shown there. A starting point, not a
+// promise: traders copy and correct it when Topstep changes. Never edit a
+// released built-in: add a new built-in version so pinned journeys keep theirs.
+type Fee3 = [number, number, number];
+const topstep = (product: string, price: Fee3, reset: Fee3, activation: number): PropRules => {
+  const size = (i: number, key: string, label: string, start: number, target: number, mll: number, minis: number, dll: number): PropSize =>
+    ({ key, label, startingBalance: start, profitTarget: target, maxLossLimit: mll, maxMinis: minis, dailyLossLimit: dll, fees: { price: price[i], reset: reset[i], activation } });
+  return {
+    format: 1, firm: 'Topstep', product, checkedOn: '2026-12-29', sourceUrl: 'https://www.topstep.com/',
+    mllType: 'trailing_eod', consistencyPercent: 55, minTradingDays: 2, microsPerMini: 10, timeZone: 'America/Chicago',
+    lastEntryTime: '15:08', closeTime: '15:10', priceModel: 'monthly', resetsAllowed: true,
+    sizes: [size(0, '50k', '50K', 50000, 3000, 2000, 5, 1000), size(1, '100k', '100K', 100000, 6000, 3000, 10, 2000), size(2, '150k', '150K', 150000, 9000, 4500, 15, 3000)],
+  };
+};
 const BUILT_INS: PropRuleSet[] = [
-  { id: 'topstep-standard', name: 'Topstep Combine, Standard path (checked 2026-12-28)', version: 1, builtIn: true,
-    rules: topstep('Trading Combine, Standard path', { price: 49, reset: 49, activation: 149 }) },
-  { id: 'topstep-no-activation-fee', name: 'Topstep Combine, No Activation Fee path (checked 2026-12-28)', version: 1, builtIn: true,
-    rules: topstep('Trading Combine, No Activation Fee path', { price: 95, reset: 95, activation: 0 }) },
+  { id: 'topstep-standard', name: 'Topstep Standard', version: 1, builtIn: true,
+    rules: topstep('Trading Combine, Standard', [49, 99, 199], [49, 99, 199], 149) },
+  { id: 'topstep-no-activation-fee', name: 'Topstep No activation fee', version: 1, builtIn: true,
+    rules: topstep('Trading Combine, No activation fee', [85, 129, 199], [85, 129, 199], 0) },
 ];
 for (const b of BUILT_INS) if (!validatePropRules(b.rules)) throw Error('Invalid built-in prop rule set ' + b.id);
 
