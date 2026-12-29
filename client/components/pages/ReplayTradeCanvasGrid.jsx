@@ -366,9 +366,10 @@ const ReplayTradeCanvasGrid = ({
         for(const bar of toChartBars(next,update.start,next.length))widget.appendDataBar(bar);
       }else{
         const preserve=previous.length>0&&state.symbol===symbol;
-        // A new timeframe opens where the last one was looking (setRememberTimeframeViews);
-        // only another source for the same timeframe follows the latest bar here.
-        replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve,(state.base!==base||state.history!==history)&&state.timeframe===tf);
+        // A timeframe brings its own view and price scale (setRememberTimeframeViews);
+        // only another source for the same timeframe keeps the price range and follows the latest bar here.
+        const sameTimeframe=state.timeframe===tf;
+        replaceLiveChartSeries(widget.getChart(),()=>loadReplayData(widget,toChartBars(next,0,next.length),base,preserve),preserve&&sameTimeframe,(state.base!==base||state.history!==history)&&sameTimeframe);
       }
       widgetStateRef.current.set(widget,{...state,symbol,candles:next,base,history,timeframe:tf,count:next.length});
       applyPendingLiveView(widget);return;

@@ -1,3 +1,9 @@
+## Each timeframe keeps its own price scale (2026-12-29)
+
+- The price scale now belongs to the timeframe too. If you dragged the price axis on 1h, that range no longer follows you to 5m; going back to 1h brings it back, and a timeframe left fitted comes back fitted.
+- A timeframe you have not opened yet is fitted to its own bars instead of taking the last timeframe's range.
+- TradeCanvas fork commit e2eeeae (on top of the drawing-options fix ae2e100). Live no longer puts the old timeframe's price range back after loading the new timeframe's history.
+
 ## Drawing settings carry over to the next drawing (2026-12-29)
 
 - A tool option changed in a drawing's settings dialog and confirmed with OK, such as switching off the price on a horizontal ray, is now used for the next drawing of that tool too, on the phone and the desktop. Before, only the colour, width and line style carried over; options needed Save as default. Cancel keeps nothing.

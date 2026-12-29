@@ -84,6 +84,15 @@ module.exports = async function checkFullScreen(browser, output) {
       const fiveBack = await view();
       assert.ok(Math.abs(fiveBack.unit - five.unit) < 0.01, 'the 5m chart keeps its own zoom');
       assert.ok(Math.abs(fiveBack.centre - five.centre) < 5 * 60000, 'the 5m chart is back at its own moment');
+      // A price range of the user's on 5m comes back on 5m only.
+      const priceRange = () => page.evaluate(() => { const c = window.mobilePersistenceWidget().getChart(), r = c.viewport.getState().priceRange; return { auto: c.isAutoScale(), min: r.min, max: r.max }; });
+      await page.evaluate(() => { const c = window.mobilePersistenceWidget().getChart(), r = c.viewport.getState().priceRange; c.priceFit.hold(); c.viewport.setPriceRange(r.min - 5, r.max + 5); c.updateViewportAndRender(); });
+      const fivePrice = await priceRange();
+      await switchTo('1m');
+      assert.equal((await priceRange()).auto, true, 'the 1m price scale is still fitted');
+      await switchTo('5m');
+      const fivePriceBack = await priceRange();
+      assert.ok(!fivePriceBack.auto && Math.abs(fivePriceBack.min - fivePrice.min) < 1e-6 && Math.abs(fivePriceBack.max - fivePrice.max) < 1e-6, 'the 5m price range comes back');
       await switchTo('1m');
       console.log('Timeframe views kept on the phone chart');
       await page.evaluate(() => { window.mobilePersistenceWidget().getChart().rrFullProbe = true; });
