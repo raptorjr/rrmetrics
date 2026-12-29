@@ -756,15 +756,17 @@ CREATE TABLE IF NOT EXISTS projectx_monitor_settings (
   account_ids_json TEXT NOT NULL
 );
 
--- Combine and XFA accounts the trader lets RR trade in Live, and the largest
--- size in tenths of a mini. No row = read-only.
+-- Combine and XFA accounts the trader lets RR trade in Live. account_size
+-- selects Topstep's own limits; max_tenths is the trader's own limit in tenths
+-- of a mini. One of them is needed to turn trading on. No row = read-only.
 CREATE TABLE IF NOT EXISTS live_trading_accounts (
  broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
  account_id INTEGER NOT NULL CHECK(account_id>0),
  enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
  max_tenths INTEGER CHECK(max_tenths BETWEEN 1 AND 1500),
+ account_size TEXT CHECK(account_size IN ('50k','100k','150k')),
  PRIMARY KEY(broker_connection_id,account_id),
- CHECK(enabled=0 OR max_tenths IS NOT NULL)
+ CHECK(enabled=0 OR max_tenths IS NOT NULL OR account_size IS NOT NULL)
 );
 
 -- Live configuration is independent of journal synchronization and orders.
