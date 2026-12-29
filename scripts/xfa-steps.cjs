@@ -22,8 +22,8 @@ module.exports=async({page,T,shot,assert})=>{
  await T(()=>{window.T.other='long';});await page.waitForTimeout(4500);
  await buy(3).click();await wait(()=>window.T.position?.size===3&&window.T.orders.length===2,'three contracts with SL and TP');
  // Full screen keeps its room for the position; the account is not named there.
- await page.getByRole('button',{name:'Full screen chart',exact:true}).click();const info=page.locator('[data-rr-chart-info]');await info.waitFor();
- assert.doesNotMatch(await info.innerText()+await info.getAttribute('aria-label'),/Express|XFA/);assert.match(await info.innerText(),/3/);await shot('xfa-full');
+ await page.getByRole('button',{name:'Full screen chart',exact:true}).click();const info=page.locator('[data-rr-chart-info]').filter({hasText:'Long 3'});await info.waitFor({timeout:12000});
+ assert.doesNotMatch(await info.innerText()+await info.getAttribute('aria-label'),/Express|XFA/);await shot('xfa-full');
  await page.getByRole('button',{name:'Exit full screen chart'}).click();await buy(3).waitFor();
  // Two more would be 0.5 minis.
  await page.waitForTimeout(1500);const before=await sent();
