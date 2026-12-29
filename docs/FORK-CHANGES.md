@@ -1,3 +1,7 @@
+## Phone Live and Demo stay in place outside full screen too (2026-12-29)
+
+- On an iPhone the whole page could slide up in the normal phone view, hiding the header and leaving an empty gap below. Only full screen was protected (2026-12-25). The workspace is now pinned and the page locked whenever phone Live or Demo is shown; the ticket and history still scroll inside it. Other pages scroll as before, also while Live stays open in the background.
+
 ## Account check in Trading Diagnostics (2026-12-29)
 
 - Trading Diagnostics has an **Account check**: press it to see what TopstepX reports for each account (simulated, can trade, visible, complete order list). Step 1 of trading Combine and XFA accounts in Live; see `docs/LIVE-COMBINE-XFA.md`.
