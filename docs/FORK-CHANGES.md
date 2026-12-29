@@ -1,3 +1,8 @@
+## Taps stay where things are drawn after rotating the phone (2026-12-29)
+
+- After rotating an iPhone Home Screen app, iOS can leave the page shifted by the status bar height (59 pt) while the pinned workspace is still drawn in place. Taps then landed that far off: the gear pressed the full screen button below it, and the button to leave full screen could not be reached. Phone Live and Demo now detect the shift after a rotation, a closed keyboard or a return to the app, and on every tap, and put the page back. An open keyboard and pinch zoom are left alone.
+- A problem report includes each shift and whether it was corrected (`view-shift`).
+
 ## Phone Live and Demo stay in place outside full screen too (2026-12-29)
 
 - On an iPhone the whole page could slide up in the normal phone view, hiding the header and leaving an empty gap below. Only full screen was protected (2026-12-25). The workspace is now pinned and the page locked whenever phone Live or Demo is shown; the ticket and history still scroll inside it. Other pages scroll as before, also while Live stays open in the background.

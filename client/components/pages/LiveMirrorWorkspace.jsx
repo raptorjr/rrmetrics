@@ -32,7 +32,7 @@ const {authFetch}=require('../../helper');
 const {compatibleLiveLayout,selectLiveStartupMarket,loadLiveWorkspaceLayout,saveLiveWorkspaceLayout,createLiveLayoutSaver,mobileLiveLayout}=require('../../utils/liveWorkspaceLayout');
 const ChartOptionsMenu=require('../shared/ChartOptionsMenu');
 const {useDeveloperTools}=require('../../utils/developerTools');
-const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide}=require('../shared/TradingWorkspaceLayout');
+const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide,usePhoneViewHome}=require('../shared/TradingWorkspaceLayout');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const TradingOrderPanel=require('../shared/TradingOrderPanel');
 const PracticeEntryTicket=require('./PracticeEntryTicket');
@@ -57,6 +57,7 @@ const th='text-left text-text-secondary font-medium whitespace-nowrap py-2 pr-3'
 const td='py-2 pr-3 whitespace-nowrap';
 const noop=()=>{};
 function LiveMirrorWorkspace({restoring=false,onStartup,snapshot,journalStatistics,journalStatisticsStatus,requestJournalHistory,requestChartExecutions,visible,resumeRevision=0,selected,setSelected,group,refresh,busy,stale=false,displayStale=stale,advisories,onAdvisory,left,status,locked,notice,accountNotice,chartEnabled,connectionId,requestMarket,transport='rest',streamComparisonView,getPracticeFastView,readMarketStream,releaseMarketStream,onChartStatus,onStreamRevoked,accountGroups,selectedKey,flushLayoutRef,chartActionsRef,onChartDetails,technicalDetails=null,mobile=false}){
+ usePhoneViewHome(mobile&&visible);
  const cameraSide=useMobileCameraSide(mobile),[liveSettingsOpen,setLiveSettingsOpen]=useState(false),developerTools=useDeveloperTools();
  // Phone only: the chart alone. Desktop shows the whole workspace instead.
  const [chartFullWanted,setChartFullWanted]=useState(false),[ticketMessage,setTicketMessage]=useState(null),[ticketState,setTicketState]=useState(null);
