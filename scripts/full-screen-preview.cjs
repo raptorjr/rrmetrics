@@ -141,6 +141,14 @@ module.exports = async function checkFullScreen(browser, output) {
       }
       await page.setViewportSize({ width: 393, height: 852 });
       await checkPinned('.rr-mobile-chart');
+      // A page left shifted by a rotation comes home, so taps land where the
+      // buttons are drawn and full screen can be left.
+      await page.setViewportSize({ width: 852, height: 393 });
+      await page.waitForTimeout(1800);
+      await page.evaluate(() => window.scrollTo(0, 59));
+      assert.equal(await page.evaluate(() => scrollY), 59);
+      await page.setViewportSize({ width: 393, height: 852 });
+      await page.waitForFunction(() => scrollY === 0 && document.body.getBoundingClientRect().top === 0);
       // A genuine unresolved-order marker, as another tab would leave it.
       await page.evaluate(() => {
         localStorage.setItem('rr:practice-unresolved:v1', 'fixture');

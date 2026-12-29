@@ -6,7 +6,7 @@ const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
-const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide}=require('../shared/TradingWorkspaceLayout');
+const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide,usePhoneViewHome}=require('../shared/TradingWorkspaceLayout');
 const {AppModal,useConfirm}=require('../shared/AppModal');
 const ChartStatusInfo=require('../shared/ChartStatusInfo');
 const {chartStatusInfo}=require('../../utils/chartFullScreen');
@@ -16,6 +16,7 @@ const {INSTRUMENT_SPECS,calculateTradePnl,replayOrderMenu,seedReplayOrderPrice,r
 const control='rounded-lg bg-bg-input border border-border px-3 py-2 text-sm disabled:opacity-40';
 const field=control+' w-full min-w-0';
 function FrozenDemoWorkspace({mobile=false}){
+ usePhoneViewHome(mobile);
  const askConfirm=useConfirm(),cameraSide=useMobileCameraSide(mobile);
  const [fixture,setFixture]=useState(()=>createFrozenDemo()),[state,setState]=useState(()=>fixture.state);
  const stateRef=useRef(state),[scenario,setScenario]=useState('flat'),[revision,setRevision]=useState(0);
