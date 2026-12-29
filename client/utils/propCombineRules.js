@@ -1,0 +1,144 @@
+// Simulated prop firm Combine rules (docs/VIRTUAL-PROP-ACCOUNTS.md).
+// Pure and shared by the browser engine and the server's save checks.
+// Everything except a failure is derived from saved trades and the current
+// marks: a Combine is flat at the daily close, so end-of-day balance is the
+// realized balance, and the trailing Maximum Loss Limit, best day and
+// trading days follow from closed trades alone.
+const {replayTradingDay}=require('./replayDailyStats');
+const {INSTRUMENT_SPECS,calculateTradePnl}=require('./backtestingReplay');
+
+const MLL_EXIT='Maximum Loss Limit reached';
+const DLL_EXIT='Daily Loss Limit reached';
+const CLOSE_EXIT='Prop daily close';
+const PROP_EXITS=[MLL_EXIT,DLL_EXIT,CLOSE_EXIT];
+const REOPEN_MINUTES=17*60; // 17:00 Central, the futures day boundary (18:00 New York)
+const cents=n=>Math.round(n*100);
+const dollars=c=>c/100;
+const minutes=hhmm=>{const [h,m]=hhmm.split(':').map(Number);return h*60+m;};
+const chicago=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hourCycle:'h23',hour:'2-digit',minute:'2-digit'});
+function chicagoMinutes(time){
+ const p=Object.fromEntries(chicago.formatToParts(new Date(time*1000)).map(x=>[x.type,x.value]));
+ return Number(p.hour)*60+Number(p.minute);
+}
+// A completed candle is attributed to its last instant, like personal risk.
+const tradeDay=t=>replayTradingDay(Number.isSafeInteger(t.revealedAt)?t.revealedAt-1:t.exitTime);
+// New entries are refused from the last entry time until the market
+// reopens at 17:00 Central; open positions are closed from the close time.
+function entriesAllowed(rules,time){
+ const m=chicagoMinutes(time);
+ return !(m>=minutes(rules.lastEntryTime)&&m<REOPEN_MINUTES);
+}
+function mustFlatten(rules,time){
+ const m=chicagoMinutes(time);
+ return m>=minutes(rules.closeTime)&&m<REOPEN_MINUTES;
+}
+// Micro contracts count against the mini limit at the rule set's ratio.
+function miniRoot(instrument){
+ return instrument.startsWith('M')&&Object.hasOwn(INSTRUMENT_SPECS,instrument.slice(1))?instrument.slice(1):null;
+}
+function contractUnits(rules,instrument,quantity){
+ return miniRoot(instrument)?quantity:quantity*rules.microsPerMini;
+}
+// Open plus working entry contracts, in micro units, across all markets.
+function contractUse(rules,books){
+ let units=0;
+ for(const b of books){
+  if(b.position)units+=contractUnits(rules,b.instrument,b.position.quantity);
+  for(const o of b.pendingOrders??(b.pendingOrder?[b.pendingOrder]:[]))
+   if((o.intent??(!b.position||b.position.direction===o.direction?'entry':'reduce'))==='entry')units+=contractUnits(rules,b.instrument,o.quantity);
+ }
+ return units;
+}
+function worstMark(book){
+ const p=book.position,bar=book.lastBar;
+ return p.direction==='long'?bar.low:bar.high;
+}
+function openPnl(books,worst){
+ let total=0;
+ for(const b of books){
+  if(!b.position)continue;
+  const spec=INSTRUMENT_SPECS[b.instrument];
+  total+=calculateTradePnl(b.position,worst?worstMark(b):b.lastBar.close,spec.pointValue)+(b.position.realizedPnl??0);
+ }
+ return total;
+}
+// history: closed trades of earlier months of the same Combine, oldest first.
+// trades: closed trades of the current month. books: current market books
+// (may be empty on the server). time: the current reveal clock.
+function combineStatus(prop,history,trades,books,time){
+ const {rules,size,options}=prop;
+ const startC=cents(size.startingBalance),mllC=cents(size.maxLossLimit);
+ const closed=[...history,...trades];
+ const today=replayTradingDay(time-1);
+ const dayTotals=new Map();
+ for(const t of closed){const d=tradeDay(t);dayTotals.set(d,(dayTotals.get(d)??0)+cents(t.pnl));}
+ const days=[...dayTotals.keys()].sort();
+ const dayEnded=d=>d<today||(d===today&&mustFlatten(rules,time-1));
+ // Trailing end-of-day MLL: rises with each finished day's balance, never
+ // falls, and locks at the starting balance. A static MLL never moves.
+ let levelC=startC-mllC,runningC=startC,bestC=0,passedDay=null;
+ for(const d of days){
+  runningC+=dayTotals.get(d);
+  if(!dayEnded(d))continue;
+  if(rules.mllType==='trailing_eod')levelC=Math.min(startC,Math.max(levelC,runningC-mllC));
+  bestC=Math.max(bestC,dayTotals.get(d));
+  if(passedDay==null){
+   const targetC=effectiveTargetCents(rules,size,bestC);
+   const traded=days.filter(x=>x<=d).length;
+   if(runningC-startC>=targetC&&traded>=rules.minTradingDays)passedDay=d;
+  }
+ }
+ const realizedC=startC+closed.reduce((s,t)=>s+cents(t.pnl),0);
+ const openC=cents(openPnl(books,false)),worstC=cents(openPnl(books,true));
+ const todayRealizedC=(dayTotals.get(today)??0);
+ const todayC=todayRealizedC+openC,todayWorstC=todayRealizedC+worstC;
+ const currentBestC=Math.max(bestC,todayC);
+ const targetC=effectiveTargetCents(rules,size,currentBestC);
+ const dllC=options?.dailyLossLimit&&size.dailyLossLimit!=null?cents(size.dailyLossLimit):null;
+ const tradingDays=days.length;
+ return {
+  startingBalance:size.startingBalance,balance:dollars(realizedC),equity:dollars(realizedC+openC),worstEquity:dollars(realizedC+worstC),
+  mllLevel:dollars(levelC),mllDistance:dollars(realizedC+openC-levelC),
+  breached:realizedC+worstC<=levelC,
+  today,todayPnl:dollars(todayC),bestDay:dollars(currentBestC),
+  profitTarget:size.profitTarget,effectiveTarget:dollars(targetC),targetLeft:dollars(Math.max(0,targetC-(realizedC+openC-startC))),
+  tradingDays,minTradingDays:rules.minTradingDays,
+  dailyLossLimit:dllC==null?null:dollars(dllC),
+  dailyLossReached:dllC!=null&&todayWorstC<=-dllC,
+  passed:passedDay!=null,passedDay,
+  maxContracts:size.maxMinis,microsPerMini:rules.microsPerMini,
+  contractsUsed:dollars(cents(contractUse(rules,books)/rules.microsPerMini)),
+  entriesAllowed:entriesAllowed(rules,time-1),
+ };
+}
+// Consistency: no single day may exceed the given share of the Profit
+// Target; a bigger best day raises the target to best day / share.
+function effectiveTargetCents(rules,size,bestDayCents){
+ const base=cents(size.profitTarget);
+ if(rules.consistencyPercent==null||bestDayCents<=0)return base;
+ return Math.max(base,Math.ceil(bestDayCents*100/rules.consistencyPercent));
+}
+// The first closed trade after which the realized balance was at or below
+// the MLL level in force, or -1. Used by the server: a Combine whose saved
+// trades show such a breach must carry its failure.
+function firstRealizedBreach(prop,closed){
+ const {rules,size}=prop,startC=cents(size.startingBalance),mllC=cents(size.maxLossLimit);
+ let levelC=startC-mllC,balanceC=startC,day=null;
+ for(const [i,t] of closed.entries()){
+  const d=tradeDay(t);
+  if(day!=null&&d!==day&&rules.mllType==='trailing_eod')levelC=Math.min(startC,Math.max(levelC,balanceC-mllC));
+  day=d;balanceC+=cents(t.pnl);
+  if(balanceC<=levelC)return i;
+ }
+ return -1;
+}
+// Why a new or larger position is refused now, or null when allowed.
+function entryBlock(prop,status,books,instrument,quantity){
+ if(status.passed)return 'This Combine is passed. Start the XFA from the journey.';
+ if(status.dailyLossReached)return 'Daily Loss Limit reached. Trading resumes next trading day.';
+ if(!status.entriesAllowed)return 'No new positions after '+prop.rules.lastEntryTime+' Central until the market reopens.';
+ const units=contractUse(prop.rules,books)+contractUnits(prop.rules,instrument,quantity);
+ if(units>prop.size.maxMinis*prop.rules.microsPerMini)return 'Max '+prop.size.maxMinis+' contracts ('+prop.size.maxMinis*prop.rules.microsPerMini+' micros) for this account.';
+ return null;
+}
+module.exports={firstRealizedBreach,MLL_EXIT,DLL_EXIT,CLOSE_EXIT,PROP_EXITS,chicagoMinutes,entriesAllowed,mustFlatten,contractUnits,contractUse,combineStatus,effectiveTargetCents,entryBlock,tradeDay};

@@ -1,3 +1,13 @@
+## Prop journeys, part 2: Combine rules in the replay engine (2026-12-29)
+
+- New shared rules module `client/utils/propCombineRules.js`, used by the browser engine and the server. Everything except a failure is calculated from saved trades: a Combine is flat at the daily close, so the trailing MLL, best day, trading days and passing follow from closed trades.
+- **Maximum Loss Limit:** trails each finished day's balance, never falls, locks at the starting balance (static if the rule set says so). Equity is checked at each open position's worst price of the completed candle. A touch fails the Combine through the existing irreversible account-failure path; positions close at the candle close with the reason "Maximum Loss Limit reached", and the server checks that price against the original data.
+- **Profit Target and consistency:** the target rises to best day ÷ consistency share. A Combine passes at the end of a trading day with the target and minimum days met; it is then read-only and cannot continue into another month.
+- **Daily close:** no new positions from 15:08 Central until 17:00, waiting entries are cancelled, and positions close on the candle that ends after 15:10 ("Prop daily close").
+- **Max contracts:** open plus waiting entries, micros at 10:1; a larger entry is refused with the limit in the message.
+- **Daily Loss Limit** (when chosen for the journey): flatten, cancel entries and no new positions until the next trading day.
+- **Server checks on save:** a realized loss through the MLL without a failure is refused, as are entries in the no-entry window and open contracts above the limit. The journey's account status becomes failed or passed. A session view now carries its prop link and, in full, the trades of earlier months.
+
 ## Prop journeys, part 1: rule sets and journeys on the server (2026-12-29)
 
 - First step of simulated Combine and XFA accounts in Virtual Trading (design: [VIRTUAL-PROP-ACCOUNTS.md](VIRTUAL-PROP-ACCOUNTS.md)). Server only; nothing in the app changes yet.

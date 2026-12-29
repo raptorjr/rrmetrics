@@ -4,9 +4,14 @@ const {multiMarketTotals,cancelMarketReplayOrder,closeMarketReplayPosition}=requ
 const {advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder,closeRiskManagedMarketPosition,syncMarketRisk}=require('./multiMarketRisk');
 const {workingOrders}=require('./replayOrderQueue');
 const {replayPerformance:perf}=require('./replayPerformance');
+const {combineStatus,entryBlock,mustFlatten,entriesAllowed,MLL_EXIT,DLL_EXIT,CLOSE_EXIT}=require('./propCombineRules');
+const {increasesExposure}=require('./personalRisk');
 const CAPITAL_EXIT='Account capital exhausted';
+// A prop Combine (session.prop) fails when equity at each open position's
+// worst price of the completed candle touches its Maximum Loss Limit.
+const propStatus=(state,session)=>session.prop?combineStatus(session.prop,session.prop.history??[],state.trades,state.books,state.clock):null;
 function capitalFailed(state,session){
- return state.capitalFailureClock!=null||multiMarketTotals(state,session.startingBalance).equity<=0;
+ return state.capitalFailureClock!=null||multiMarketTotals(state,session.startingBalance).equity<=0||!!propStatus(state,session)?.breached;
 }
 function capitalExhausted(state,session){
  return !state.books.some(b=>b.position)&&capitalFailed(state,session);
@@ -23,13 +28,41 @@ function enforceCapital(result,context,failureClock=null){
  const outcomes=[...(result.outcomes??[])];
  for(const book of state.books){
   if(!book.position||book.lastBar.time+book.intervalSeconds!==state.clock)continue;
-  const closed=closeMarketReplayPosition(state,book.key,book.position.id,CAPITAL_EXIT);
+  const reason=context.session.prop?MLL_EXIT:CAPITAL_EXIT;
+  const closed=closeMarketReplayPosition(state,book.key,book.position.id,reason);
   if(closed.error)throw Error(closed.error);
   state=closed.state;
-  outcomes.push({marketKey:book.key,reason:CAPITAL_EXIT,price:book.lastBar.close,trade:closed.trade});
+  outcomes.push({marketKey:book.key,reason,price:book.lastBar.close,trade:closed.trade});
  }
  const synced=syncMarketRisk(state,{...context,events:result.risk?.events??context.events});
  return {...result,...synced,outcomes,depleted:!synced.state.books.some(b=>b.position)};
+}
+// Prop daily rules after a frame: at the close time, after a Daily Loss
+// Limit and once passed, flatten at the current mark and cancel entries.
+function cancelEntries(state){
+ for(const b of state.books)for(const order of workingOrders(b))
+  if((order.intent??(increasesExposure(b.position,order.direction)?'entry':'reduce'))==='entry')state=cancelMarketReplayOrder(state,b.key,order.id).state;
+ return state;
+}
+function enforcePropDay(result,context){
+ const prop=context.session.prop;
+ if(!prop||!result.state||result.error||result.state.capitalFailureClock!=null)return result;
+ let state=result.state;
+ const status=propStatus(state,context.session);
+ const closeTime=mustFlatten(prop.rules,state.clock-1);
+ const reason=status.dailyLossReached?DLL_EXIT:closeTime||status.passed?CLOSE_EXIT:null;
+ if(!entriesAllowed(prop.rules,state.clock-1)||reason)state=cancelEntries(state);
+ if(!reason)return state===result.state?result:{...result,state};
+ const outcomes=[...(result.outcomes??[])];
+ for(const book of state.books){
+  if(!book.position||book.lastBar.time+book.intervalSeconds!==state.clock)continue;
+  const closed=closeMarketReplayPosition(state,book.key,book.position.id,reason);
+  if(closed.error)throw Error(closed.error);
+  state=cancelEntries(closed.state);
+  outcomes.push({marketKey:book.key,reason,price:book.lastBar.close,trade:closed.trade});
+ }
+ const synced=syncMarketRisk(state,{...context,events:result.risk?.events??context.events});
+ return {...result,...synced,outcomes};
 }
 // Read and settle atomically: a failed look-ahead does not advance either
 // the cursor or the execution state. Existing preview still uses raw frames.
@@ -52,6 +85,10 @@ async function advanceLifecycleFrame(merged,state,cursor,context,playback=null){
  let failureClock=state.capitalFailureClock??(capitalFailed(state,context.session)?state.clock:null);
  const allowExposure=s=>{
   if(failureClock==null&&capitalFailed(s,context.session))failureClock=s.clock;
+  if(failureClock==null&&context.session.prop){
+   const status=propStatus(s,context.session);
+   if(status.passed||status.dailyLossReached||!status.entriesAllowed)return false;
+  }
   return failureClock==null;
  };
  // Existing failures must not execute a working order on the next candle.
@@ -59,19 +96,32 @@ async function advanceLifecycleFrame(merged,state,cursor,context,playback=null){
   const normalized=enforceCapital({state},context,failureClock);
   state=normalized.state;context={...context,events:normalized.risk.events};
  }
+ // Prop entries that may no longer fill are cancelled before the candle,
+ // not reported as a capital failure.
+ if(failureClock==null&&context.session.prop){
+  const status=propStatus(state,context.session);
+  if(status.passed||status.dailyLossReached||!entriesAllowed(context.session.prop.rules,frame.clock-1))state=cancelEntries(state);
+ }
  const result=advanceRiskManagedMarketFrame(state,frame.clock,frame.events,{...context,allowExposure},ending);
  if(result.error){perf.end(timing,'riskAndExecution');return result;}
- const settled={...enforceCapital(result,context,failureClock),cursor:frame.checkpoint,endedMarkets:ended,finished:frame.clock===merged.endClock};
+ const settled={...enforcePropDay(enforceCapital(result,context,failureClock),context),cursor:frame.checkpoint,endedMarkets:ended,finished:frame.clock===merged.endClock};
  perf.end(timing,'riskAndExecution');return playback?{...settled,cost}:settled;
 }
 async function submitLifecycleOrder(merged,state,cursor,key,draft,context){
- if(capitalFailed(state,context.session))return {error:'Account capital exhausted.'};
+ if(capitalFailed(state,context.session))return {error:context.session.prop?'Maximum Loss Limit reached. This Combine has failed.':'Account capital exhausted.'};
+ if(context.session.prop){
+  const book=state.books.find(b=>b.key===key);
+  if(book&&increasesExposure(book.position,draft?.direction)){
+   const blocked=entryBlock(context.session.prop,propStatus(state,context.session),state.books,book.instrument,draft?.quantity??0);
+   if(blocked)return {error:blocked};
+  }
+ }
  if(state.clock!==cursor.clock)return {error:'Execution cursor changed.'};
  if((await merged.endedMarkets(cursor)).includes(key))return {error:'This market has reached its final eligible candle.'};
  return enforceCapital(submitRiskManagedMarketOrder(state,key,draft,context),context);
 }
 function closeLifecyclePosition(state,key,positionId,context){
- if(capitalFailed(state,context.session))return {error:'Account capital exhausted.'};
+ if(capitalFailed(state,context.session))return {error:context.session.prop?'Maximum Loss Limit reached. This Combine has failed.':'Account capital exhausted.'};
  return enforceCapital(closeRiskManagedMarketPosition(state,key,positionId,context),context);
 }
-module.exports={capitalFailed,capitalExhausted,enforceCapital,advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition};
+module.exports={propStatus,enforcePropDay,capitalFailed,capitalExhausted,enforceCapital,advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition};

@@ -4,6 +4,9 @@
 const {INSTRUMENT_SPECS,calculateTradePnl,validateReplayQuantity}=require('./backtestingReplay');
 const {MAX_WORKING_ORDERS,orderIntent,workingOrders,reconcileWorkingOrders}=require('./replayOrderQueue');
 const {validatePositionBracket}=require('./replayDynamicBrackets');
+const {MLL_EXIT}=require('./propCombineRules');
+// Forced exits at an account failure: cash exhausted, or a prop Combine's MLL.
+const LIQUIDATION=['Account capital exhausted',MLL_EXIT];
 const whole=n=>Number.isSafeInteger(n)&&n>=0;
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const price=x=>Number.isFinite(x)&&x>0;
@@ -57,8 +60,8 @@ function validateMarketExecution(checkpoint,trades){
  const execution=(t,s,open)=>{
   unique(t.id);reconcile(t,s,open,sequence,cursor.clock);
   if(failure!=null&&t.fills.some(f=>f.kind==='entry'&&f.time+s.intervalSeconds>failure))fail('New exposure after account failure.');
-  if(failure!=null&&t.fills.some(f=>f.time+s.intervalSeconds>failure&&(f.kind!=='exit'||f.reason!=='Account capital exhausted')))fail('Only forced liquidation is permitted after account failure.');
-  if(t.reason==='Account capital exhausted'&&(failure==null||t.revealedAt<failure||t.fills.at(-1)?.reason!==t.reason))fail('Invalid capital liquidation evidence.');
+  if(failure!=null&&t.fills.some(f=>f.time+s.intervalSeconds>failure&&(f.kind!=='exit'||!LIQUIDATION.includes(f.reason))))fail('Only forced liquidation is permitted after account failure.');
+  if(LIQUIDATION.includes(t.reason)&&(failure==null||t.revealedAt<failure||t.fills.at(-1)?.reason!==t.reason))fail('Invalid capital liquidation evidence.');
   if(queued)for(const [i,f] of t.fills.entries()){
    const id=f.orderId??f.strategyEvidence?.orderId;
    if(f.orderId!=null&&f.strategyEvidence!=null&&f.orderId!==f.strategyEvidence.orderId)fail('Execution order evidence differs from its fill.');
