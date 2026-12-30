@@ -4,6 +4,18 @@ const {createRoot}=require('react-dom/client');
 const {ConfirmationProvider}=require('../client/components/shared/AppModal');
 const {PropJourneyDialog,PropJourneyRow,usePropJourneyActions,accountLabel,accountSummary}=require('../client/components/pages/PropJourneys');
 const {PropRulesCard}=require('../client/components/shared/PropRulesCard');
+const AccountSwitcher=require('../client/components/shared/AccountSwitcher');
+// Virtual accounts as the account switcher receives them.
+const vAcc=(id,name,extra={})=>({id,key:'replay::'+id,name,mode:'practice',provider:'replay',...extra});
+const vAccounts=[vAcc('p1','Practice account'),vAcc('c2','Topstep 50K · Combine 2',{propJourneyId:'j1',propOrder:1}),vAcc('c1','Topstep 50K · Combine 1',{propJourneyId:'j1',propOrder:0}),
+ vAcc('b1','Test 2',{mode:'backtest'}),vAcc('b2','Test 3',{mode:'backtest'}),vAcc('journey:j1','Topstep 50K · journey',{journeyId:'j1'})];
+const vPeriods=[1,2,13].map(sequence=>({accountId:'p1',sequence}));
+function SwitcherHost(){
+ const [selected,setSelected]=React.useState([]),[period,setPeriod]=React.useState('all');
+ return <div data-switcher className="w-60"><AccountSwitcher trades={[]} selectedAccounts={selected} setSelectedAccounts={setSelected} accountMode="backtesting" onAccountModeChange={()=>{}}
+  replayAccounts={vAccounts} replayPeriods={vPeriods} practicePeriod={period} onPracticePeriodChange={setPeriod}/>
+  <p data-selection>{JSON.stringify({selected,period})}</p></div>;
+}
 require('../client/styles/globals.css');
 const rules={format:1,firm:'Topstep',product:'Trading Combine, Standard',checkedOn:'2026-12-29',mllType:'trailing_eod',consistencyPercent:55,minTradingDays:2,microsPerMini:10,timeZone:'America/Chicago',lastEntryTime:'15:08',closeTime:'15:10',priceModel:'monthly',resetsAllowed:true,
  sizes:[{key:'50k',label:'50K',startingBalance:50000,profitTarget:3000,maxLossLimit:2000,maxMinis:5,dailyLossLimit:1000,fees:{price:49,reset:49,activation:149}}]};
@@ -30,6 +42,7 @@ function Fixture(){
  return <main className="p-4 space-y-4 max-w-3xl">
   {open&&<PropJourneyDialog availability={{ready:true,testReady:true,automaticMarkets:['MNQ'],marketChoices:[]}} onCancel={()=>setOpen(false)} onCreated={r=>{setCreated(r);setOpen(false);void load();}}/>}
   {created&&<p data-created>{created.session.name}</p>}
+  <SwitcherHost/>
   <JourneyTable journeys={journeys} onChanged={load} onOpened={s=>setCreated({session:s})}/>
   <div className="max-w-xs" data-rules><PropRulesCard prop={prop} state={state}/></div>
   <div className="max-w-xs" data-xfa><PropRulesCard prop={xfaProp} state={{...state,books:[]}} onRequestPayout={s=>setCreated({session:{name:'Payout up to '+s.payout.max}})}/></div>

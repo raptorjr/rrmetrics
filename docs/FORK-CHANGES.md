@@ -1,3 +1,8 @@
+## Virtual account switcher: grouped by journey, account and backtests (2026-12-31)
+
+- The Virtual view's account switcher groups accounts instead of one flat "Virtual accounts" list: a group per prop journey (Combines and XFAs as children), a group per virtual account (years as children, setting the Year filter) and one Backtesting group for traditional backtest sessions
+- Ticking a journey selects it as one account and drops its single Combines/XFAs, and the other way round; groups are collapsible and open where the selection is; search finds children in collapsed groups
+
 ## Prop journeys: Back2Funded (2026-12-30)
 
 - An XFA lost to the Maximum Loss Limit before any payout shows **Back2Funded · $price** on its row; after a confirmation it opens a fresh XFA of the same size and payout path at the next trading day ("XFA 1 · Back2Funded 1") and charges the journey budget

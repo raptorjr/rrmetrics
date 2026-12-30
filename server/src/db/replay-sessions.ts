@@ -310,6 +310,8 @@ export function replayAnalytics(db: Db, owner: string) {
       const ids=(db.prepare('SELECT account_id FROM prop_accounts WHERE journey_id=? ORDER BY started_at,rowid').all(j.id) as {account_id:string}[]).map(r=>r.account_id);
       const periods=ids.flatMap(id=>practicePeriods.filter(p=>p.accountId===id));
       const members=ids.map(id=>accounts.find(a=>a.id===id)).filter(Boolean) as Json[];
+      // Mark each Combine and XFA, so the account switcher shows them inside their journey.
+      members.forEach((m,i)=>{m.propJourneyId=j.id;m.propOrder=i;});
       if(!periods.length||!members.length)continue;
       const id='journey:'+j.id,all=ids.flatMap(a=>(membersByAccount.get(a)??[]).flatMap(s=>s.trades??[]));
       const outcomes=calculateTradeStats(all),last=members.at(-1)!;
