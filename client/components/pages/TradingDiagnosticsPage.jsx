@@ -1,7 +1,10 @@
 const React=require('react');
 const {useState,useEffect,useSyncExternalStore}=React;
 const trace=require('../../utils/tradingDiagnostics');
-const {liveRequest}=require('../../utils/liveAccess');
+const {liveRequest,readLiveConnections}=require('../../utils/liveAccess');
+const {typeName,rows,verdict}=require('../../utils/accountCheck');
+const {formatDateTimeEST}=require('../../utils/dateUtils');
+const InfoTooltip=require('../shared/InfoTooltip');
 // A phone's home-screen app has no download folder; there the share sheet
 // saves or sends the file. Everywhere else it is an ordinary download.
 async function deliverReport(report){
@@ -42,6 +45,35 @@ function TradingDiagnosticsControls(){
   <p className={note}>The report holds what RR did, with prices and quantities, but no passwords, account names or account numbers. It stays on this device until you send it.</p>
  </div>;
 }
+// What TopstepX reports about each account. Runs only when pressed.
+function AccountCheck(){
+ const [result,setResult]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const check=async()=>{
+  setBusy(true);setError('');
+  try{
+   const {connections}=await readLiveConnections();
+   if(!connections.length)throw Error('No TopstepX connection with Live turned on.');
+   const checked=[];
+   for(const connection of connections)checked.push({...await liveRequest('account-check',null,{connectionId:connection.id}),id:connection.id,label:connection.label});
+   setResult(checked);
+  }catch(e){setError(e?.message||'Could not check the accounts.');}
+  finally{setBusy(false);}
+ };
+ return <section className="space-y-3 rounded border border-border p-4" aria-labelledby="account-check" data-account-check>
+  <div className="flex items-center justify-between gap-2"><div className="flex items-center gap-1"><h2 id="account-check" className="font-semibold">Account check</h2><InfoTooltip text="Asks TopstepX what it reports about your accounts. RR needs these answers before it can trade a Combine or XFA. It only reads: no order is sent and nothing is turned on."/></div><button type="button" className="rounded border border-border px-3 py-1 text-sm min-h-[44px] disabled:opacity-40" disabled={busy} onClick={check}>{busy?'Checking…':result?'Check again':'Check accounts'}</button></div>
+  {error&&<p role="alert" className="text-sm text-negative">{error}</p>}
+  {result?.map(connection=><div key={connection.id} className="space-y-2">
+   <p className="text-xs text-text-secondary">{result.length>1?connection.label+' · ':''}{formatDateTimeEST(new Date(connection.checkedAt).toISOString())}</p>
+   {!connection.accounts.length&&<p className="text-sm">TopstepX lists no active accounts.</p>}
+   {connection.accounts.map(a=><div key={a.id} className="rounded border border-border p-3 text-sm" data-checked-account={a.id}>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3"><strong className="break-all">{a.displayName}</strong><span className="text-text-secondary">{typeName(a.type)}</span></div>
+    {a.displayName!==a.name&&<p className="text-xs text-text-secondary break-all">{a.name}</p>}
+    <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">{rows(a).map(([label,value,ok])=><div key={label}><dt className="text-xs text-text-secondary">{label}</dt><dd className={ok?'':'text-warning'}>{value}</dd></div>)}</dl>
+    <p className="mt-2 text-xs text-text-secondary">{verdict(a)}</p>
+   </div>)}
+  </div>)}
+ </section>;
+}
 const KIND_LABELS={'order-missing':'Order the stream never sent','order-stale':'Order shown with older state','order-extra':'Order the stream still showed','position-missing':'Position the stream never sent','position-stale':'Position shown with older state','position-extra':'Position the stream still showed','trade-missing':'Fill the stream never sent'};
 const seconds=ms=>ms==null?'–':(ms/1000).toFixed(ms<10000?1:0)+' s';
 // Read-only reliability measurement: every REST check compared with what the
@@ -72,7 +104,7 @@ function StreamReliability(){
   </>}
  </section>;
 }
-function TradingDiagnosticsPage(){return <div className="p-6 space-y-4 max-w-3xl"><h1 className="text-xl font-semibold">Trading Diagnostics</h1><TradingDiagnosticsControls/><StreamReliability/></div>;}
+function TradingDiagnosticsPage(){return <div className="p-6 space-y-4 max-w-3xl"><h1 className="text-xl font-semibold">Trading Diagnostics</h1><TradingDiagnosticsControls/><AccountCheck/><StreamReliability/></div>;}
 function TradingRecordingIndicator(){const recording=useSyncExternalStore(trace.subscribeRecording,trace.isRecording,trace.isRecording);return recording?<><span aria-hidden="true" className="absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-bg-surface pointer-events-none"/><span className="sr-only">Trading diagnostics recording active</span></>:null;}
 module.exports=TradingDiagnosticsPage;
 module.exports.TradingDiagnosticsControls=TradingDiagnosticsControls;

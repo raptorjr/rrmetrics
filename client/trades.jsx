@@ -55,6 +55,8 @@ const App = () => {
   const [mobileView]=useState(()=>mobileTradingView(window.location.search,window.matchMedia('(max-width: 767px), (max-width: 1024px) and (pointer: coarse)').matches));
   const [currentPage, setCurrentPage] = useState(()=>initialTradingPage(window.location.search,mobileView));
   const mobileLive=mobileView&&['live','demo'].includes(currentPage);
+  // Phone Live and Demo are pinned over the page, so page alerts float above them.
+  const pageAlertClass=mobileLive?'fixed left-3 right-3 bottom-[calc(env(safe-area-inset-bottom,0px)+12px)] z-[95] rounded-lg border border-negative/30 bg-bg-surface px-4 py-3 text-sm text-negative shadow-xl':'mb-3 text-sm text-negative';
   const [pendingDeviceRequests,setPendingDeviceRequests]=useState(0);
   // A remote passkey revocation or fixed session expiry also locks an open
   // tab, including pages whose data reads do not use authFetch.
@@ -517,7 +519,7 @@ const App = () => {
   return (
     <SidePanelContext.Provider value={setSidePanelOffset}>
     <DotGrid />
-    <div className="flex min-h-screen relative z-[1]">
+    <div className={`flex ${mobileLive?'':'min-h-screen'} relative z-[1]`}>
       {!mobileLive&&<Sidebar
         currentPage={currentPage}
         onNavigate={navigate}
@@ -531,7 +533,7 @@ const App = () => {
         accountBrokers={accountBrokers}
         pendingDeviceRequests={pendingDeviceRequests}
       />}
-      <main className="flex-1 min-w-0 min-h-screen transition-[margin] duration-200 max-lg:!ml-0" style={{ marginLeft: mobileLive?0:sidebarWidth, paddingRight: mobileLive?0:sidePanelOffset }}>
+      <main className={`flex-1 min-w-0 ${mobileLive?'':'min-h-screen'} transition-[margin] duration-200 max-lg:!ml-0`} style={{ marginLeft: mobileLive?0:sidebarWidth, paddingRight: mobileLive?0:sidePanelOffset }}>
         <div className={['live','backtesting','demo'].includes(currentPage)?'p-0':'p-6 lg:p-8'}>
           {syncNotification&&!dashboardSyncVisible && (
             <div role="status" style={toast?{bottom:112}:undefined} className={`fixed bottom-4 right-4 z-[95] pointer-events-none flex items-center gap-2 bg-bg-surface border rounded-lg px-4 py-3 text-sm shadow-xl max-w-[min(90vw,560px)] ${syncNotification.error?'border-negative/30 text-negative':'border-info/30 text-info'}`}>
@@ -539,8 +541,8 @@ const App = () => {
               <span className="break-words min-w-0">{syncNotification.message}</span>
             </div>
           )}
-          {scope.saveError&&<div role="alert" className="mb-3 text-sm text-negative">Account preferences could not be saved. <button className="underline" onClick={scope.retrySave}>Retry</button></div>}
-          {displayPreferences.loading?<div role="status" className="p-6 text-sm text-text-secondary">Loading display preferences…</div>:<>{displayPreferences.error&&!displayPreferences.ready&&<div role="alert" className="mb-3 text-sm text-negative">{displayPreferences.error} <button type="button" className="underline" onClick={displayPreferences.retry}>Retry</button></div>}{renderPage()}</>}
+          {scope.saveError&&<div role="alert" className={pageAlertClass}>Account preferences could not be saved. <button className="underline" onClick={scope.retrySave}>Retry</button></div>}
+          {displayPreferences.loading?<div role="status" className="p-6 text-sm text-text-secondary">Loading display preferences…</div>:<>{displayPreferences.error&&!displayPreferences.ready&&<div role="alert" className={pageAlertClass}>{displayPreferences.error} <button type="button" className="underline" onClick={displayPreferences.retry}>Retry</button></div>}{renderPage()}</>}
           {liveVisited&&<div hidden={currentPage!=='live'||displayPreferences.loading}><LivePage visible={currentPage==='live'&&!displayPreferences.loading} mobile={mobileView}/></div>}
           {(virtualVisited||currentPage==='backtesting')&&<div data-virtual-host hidden={currentPage!=='backtesting'||displayPreferences.loading} inert={currentPage!=='backtesting'||displayPreferences.loading?true:undefined}><BacktestingPage visible={currentPage==='backtesting'&&!displayPreferences.loading} onStatistics={scope.ready?showStatistics:undefined}/></div>}
         </div>

@@ -70,12 +70,15 @@ function bracketDraftKind({position,maxQuantity,entryReady,price},draft){
  if(position.direction===draft.direction)return position.quantity+draft.quantity<=maxQuantity?'add':null;
  return draft.quantity<position.quantity?'reduce':'close';
 }
-function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-'+globalThis.crypto.randomUUID(),makeInnerTag=()=>'rrp-in-'+globalThis.crypto.randomUUID(),makeEntryTag=()=>'rrp-en-'+globalThis.crypto.randomUUID(),plans=null,delay=wait,clock=()=>Date.now()}){
+function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-'+globalThis.crypto.randomUUID(),makeInnerTag=()=>'rrp-in-'+globalThis.crypto.randomUUID(),makeEntryTag=()=>'rrp-en-'+globalThis.crypto.randomUUID(),plans=null,entryCheck=null,allowSplit=true,delay=wait,clock=()=>Date.now()}){
  if(!io||!positive(tickSize)||typeof mark!=='function')throw Error('Trading unavailable.');
  const ceiling=practiceQuantityCeiling(contractId);
  const toTicks=price=>Math.round(price/tickSize),at=price=>Number((toTicks(price)*tickSize).toPrecision(14));
  const outcome=(status,message='',extra={})=>({status,message,...extra});
- const read=async()=>bracketView(await io.readBook(),contractId);
+ let lastBook=null;
+ const read=async()=>{const book=await io.readBook();lastBook=book;return bracketView(book,contractId);};
+ // Rules of a Combine or XFA: its largest size and no opposite positions.
+ const stopped=async(book,direction,quantity)=>{const problem=entryCheck?await entryCheck({book,direction,quantity}):null;return problem?outcome('blocked',problem,{code:'account-rule'}):null;};
  // Reads may fail or lag; only the deadline decides. Never sends anything.
  async function until(check,ms){
   const end=clock()+ms;let view=null;
@@ -171,6 +174,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
    const level=to.native===undefined?null:to.native===null?(now.native.hidden?null:at(levelFor(view,kind,null))):at(to.native*tickSize);
    return {kind,row,level:level!==null&&row[field(kind)]!==level?level:null,changes:innerChanges(now,to.inner)};
   });
+  if(!allowSplit&&plans.some(p=>p.changes.grow.some(c=>c.id===undefined)))return outcome('blocked','Splitting SL and TP is only available in Practice accounts for now. Nothing was sent.',{code:'no-split'});
   const label=kind=>labelOf[kind];
   const steps=[
    plans.flatMap(p=>shrinkJobs(p.changes)),
@@ -215,7 +219,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
  }
  async function enter({direction,quantity,seen,stopTicks=null,targetTicks=null,onSent}){
   if(!['long','short'].includes(direction)||!id(quantity)||!validTicks(stopTicks)||!validTicks(targetTicks))return outcome('blocked','Invalid order. Nothing was sent.');
-  let before;try{before=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
+  let before,book;try{before=await read();book=lastBook;}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
   if(!same(before,seen))return CHANGED;
   if(before.position&&before.position.side!==direction)return CHANGED;
   // Leftover split orders could fill against the new position.
@@ -226,6 +230,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   if(!before.position){const m=mark(),most=positive(m)?Math.floor(hiddenTicks(m,tickSize)*.9):MAX_TICKS;for(const [kind,ticks] of [['stop',stopTicks],['target',targetTicks]])if(ticks>most)return outcome('blocked','That '+labelOf[kind]+' is too far for this market: at most '+most+' ticks. Nothing was sent.');}
   const expected=sizeOf(before)+quantity;
   if(expected+waitingSize(before,direction)>ceiling)return outcome('blocked','More than RR\'s limit of '+ceiling+' contracts, waiting orders included. Nothing was sent.');
+  const rule=await stopped(book,direction,quantity);if(rule)return rule;
   const tag=makeTag();if(!TAG.test(tag))return outcome('blocked','Order identity unavailable. Nothing was sent.');
   const sent=await send('Order/place',{contractId,type:2,side:direction==='long'?0:1,size:quantity,limitPrice:null,stopPrice:null,trailPrice:null,customTag:tag});
   if(sent.result==='locked')return LOCKED;
@@ -252,7 +257,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
  async function placeWaiting({direction,type,price,quantity,seen,stopTicks=null,targetTicks=null,onSent}){
   if(!plans)return outcome('blocked','Waiting orders are unavailable. Nothing was sent.');
   if(!['long','short'].includes(direction)||!['limit','stop'].includes(type)||!positive(price)||!id(quantity)||!validTicks(stopTicks)||!validTicks(targetTicks))return outcome('blocked','Invalid order. Nothing was sent.');
-  let before;try{before=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
+  let before,book;try{before=await read();book=lastBook;}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
   if(!same(before,seen)||before.position&&before.position.side!==direction)return CHANGED;
   if(before.stray.length){const r=await clearStray(before);if(r.status!=='done')return r;}
   if(before.others.length)return outcome('blocked','Other working orders exist in this market. Cancel them first. Nothing was sent.');
@@ -262,6 +267,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   const most=Math.floor(hiddenTicks(level,tickSize)*.9);
   for(const [kind,ticks] of [['stop',stopTicks],['target',targetTicks]])if(ticks>most)return outcome('blocked','That '+labelOf[kind]+' is too far for this market: at most '+most+' ticks. Nothing was sent.');
   if(sizeOf(before)+waitingSize(before,direction)+quantity>ceiling)return outcome('blocked','More than RR\'s limit of '+ceiling+' contracts, waiting orders included. Nothing was sent.');
+  const rule=await stopped(book,direction,quantity);if(rule)return rule;
   const tag=makeEntryTag();if(!ENTRY_TAG.test(tag))return outcome('blocked','Order identity unavailable. Nothing was sent.');
   const plan={tag,accountId:io.accountId,contractId,orderId:null,side:direction,type,size:quantity,stop:stopTicks===null?null:{ticks:stopTicks},target:targetTicks===null?null:{ticks:targetTicks},seen:before.position?'same':null,applied:false,placedAt:Date.now()};
   try{await plans.save(plan);}catch{return outcome('blocked','RR could not save your SL and TP for this order. Nothing was sent.');}

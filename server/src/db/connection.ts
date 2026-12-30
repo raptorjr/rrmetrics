@@ -9,6 +9,7 @@ import {migrateGenericCsvFixedValues} from './GenericCsvFixedValuesMigration';
 import {migrateProjectXSymbols} from './ProjectXSymbolMigration';
 import {migrateTopstepXLabels} from './TopstepXLabelMigration';
 import {migrateCsvFolderMonitoring} from './CsvFolderModeMigration';
+import {migrateLiveTradingSize} from './LiveTradingSizeMigration';
 
 /** The better-sqlite3 database handle type used across the db layer. */
 export type Db = Database.Database;
@@ -31,6 +32,7 @@ export function getDb(): Db {
   const schema=fs.readFileSync(schemaPath, 'utf8');
   db.exec(schema);
   migrateCsvFolderMonitoring(db,schema);
+  migrateLiveTradingSize(db,schema);
   migrateGenericCsvFixedValues(db);
   migrateGenericCsvMarketRates(db);
   migrateGenericCsvSourceName(db);

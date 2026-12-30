@@ -52,6 +52,24 @@ module.exports = async function checkFullScreen(browser, output) {
         assert.deepEqual(errors, []);
         continue;
       }
+      // A page taller than the screen, as on an iPhone, must not slide the
+      // workspace, in the normal view or in full screen.
+      await page.addStyleTag({ content: '#root{min-height:calc(100vh + 59px)}' });
+      const checkPinned = async selector => {
+        for (const [width, height] of [[393, 852], [852, 393], [393, 852]]) {
+          await page.setViewportSize({ width, height });
+          await page.evaluate(() => window.scrollTo(0, 59));
+          await page.waitForTimeout(200);
+          const pinned = await page.evaluate(s => {
+            const r = document.querySelector(s).getBoundingClientRect();
+            return { pageHeight: document.documentElement.scrollHeight, top: r.top, bottom: r.bottom, lock: getComputedStyle(document.documentElement).overflowY };
+          }, selector);
+          assert.ok(pinned.pageHeight > height, 'the test page must be able to slide');
+          assert.ok(Math.abs(pinned.top) <= 1 && Math.abs(pinned.bottom - height) <= 1 && pinned.lock === 'hidden', JSON.stringify({ selector, width, height, ...pinned }));
+        }
+      };
+      await checkPinned('[data-live-workspace]');
+      await shot('normal');
       // Each timeframe comes back as it was left: zoom, and the latest bar's
       // distance from the right edge or the moment in the past.
       const view = () => page.evaluate(() => {
@@ -122,19 +140,15 @@ module.exports = async function checkFullScreen(browser, output) {
         await shot(width + 'x' + height);
       }
       await page.setViewportSize({ width: 393, height: 852 });
-      // A page taller than the screen, as on an iPhone, must not slide the chart.
-      await page.addStyleTag({ content: '#root{min-height:calc(100vh + 59px)}' });
-      for (const [width, height] of [[393, 852], [852, 393], [393, 852]]) {
-        await page.setViewportSize({ width, height });
-        await page.evaluate(() => window.scrollTo(0, 59));
-        await page.waitForTimeout(200);
-        const pinned = await page.evaluate(() => {
-          const r = document.querySelector('.rr-mobile-chart').getBoundingClientRect();
-          return { pageHeight: document.documentElement.scrollHeight, top: r.top, bottom: r.bottom, lock: getComputedStyle(document.documentElement).overflowY };
-        });
-        assert.ok(pinned.pageHeight > height, 'the test page must be able to slide');
-        assert.ok(Math.abs(pinned.top) <= 1 && Math.abs(pinned.bottom - height) <= 1 && pinned.lock === 'hidden', JSON.stringify({ width, height, ...pinned }));
-      }
+      await checkPinned('.rr-mobile-chart');
+      // A page left shifted by a rotation comes home, so taps land where the
+      // buttons are drawn and full screen can be left.
+      await page.setViewportSize({ width: 852, height: 393 });
+      await page.waitForTimeout(1800);
+      await page.evaluate(() => window.scrollTo(0, 59));
+      assert.equal(await page.evaluate(() => scrollY), 59);
+      await page.setViewportSize({ width: 393, height: 852 });
+      await page.waitForFunction(() => scrollY === 0 && document.body.getBoundingClientRect().top === 0);
       // A genuine unresolved-order marker, as another tab would leave it.
       await page.evaluate(() => {
         localStorage.setItem('rr:practice-unresolved:v1', 'fixture');
@@ -152,7 +166,7 @@ module.exports = async function checkFullScreen(browser, output) {
       await exit.click();
       await closeAll.waitFor({ state: 'visible' });
       assert.equal(await info.count(), 0);
-      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY), 'visible', 'the page lock must end with full screen');
+      await checkPinned('[data-live-workspace]');
       assert.ok(await page.evaluate(() => { const s = document.querySelector('.rr-mobile-scroll'); s.scrollTop = 40; return s.scrollTop > 0; }), 'the ticket must scroll again');
       assert.equal(await page.evaluate(() => window.mobilePersistenceWidget().getChart().rrFullProbe), true, 'chart must not remount');
       assert.deepEqual(errors, []);

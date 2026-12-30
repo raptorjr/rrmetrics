@@ -66,3 +66,12 @@ test('triggers are spaced per reason and capped per minute',()=>{
  assert.ok(window.n<=6,'per minute '+window.n);
  assert.equal(s.request('b','baseline',next(),false)!==null,true,'connections independent');
 });
+
+test('a trading switch is read again even right after another change, also while a read is running',()=>{
+ let now=100_000;const s=new AccountMirrorSchedule(()=>now);s.seen('c');s.started('c');now+=2000;
+ const next={until:now+30_000,source:'local' as const};
+ assert.equal(s.request('c','trading-changed',next,false),now);now+=500;
+ assert.equal(s.request('c','trading-changed',next,true),null);
+ assert.ok(s.finished('c',now+30_000,false)<=now);
+ assert.equal(s.request('c','viewer-returned',next,false),now);assert.equal(s.request('c','viewer-returned',next,false),null);
+});

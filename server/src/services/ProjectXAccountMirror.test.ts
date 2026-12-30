@@ -137,6 +137,19 @@ test('drawing evidence eligibility uses visible tradable simulated provider Prac
  }) as typeof fetch);
  assert.deepEqual(result.practiceEvidenceAccountIds,[7]);
 });
+test('an account the trader turned on is read completely at once and may trade; others stay read-only',async()=>{
+ const calls:string[]=[],row=(accountId:number)=>[accountId,{accountId,positions:[],orders:[],orderCoverage:'open-only',receivedAt:11000,error:null}] as [number,Record<string,unknown>];
+ const result=await readProjectXMirror('fixture-token',new AbortController().signal,(async(url,options)=>{
+  const route=String(url).split('/api/')[1],body=JSON.parse(String(options?.body));
+  if(route==='Account/search')return reply('accounts',[{...accounts[0],id:20,name:'EXPRESS-1',simulated:true},{...accounts[0],id:21,name:'EXPRESS-2',simulated:true},{...accounts[0],id:22,name:'EXPRESS-3',simulated:false}]);
+  calls.push(route+':'+(body.accountId??body.filter.accountId));
+  if(route==='Order/v2/query')return new Response(JSON.stringify({success:true,errorCode:0,totalCount:0,orders:[]}));
+  return reply(route==='Position/searchOpen'?'positions':'orders',[]);
+ }) as typeof fetch,()=>12345,null,undefined,()=>new Map([row(20),row(21)]),id=>id!==21);
+ assert.deepEqual(result.practiceEvidenceAccountIds,[20]);
+ assert.deepEqual(result.snapshots.map(s=>[s.accountId,s.orderCoverage,s.carried===true]),[[20,'complete',false],[21,'open-only',true],[22,'complete',false]]);
+ assert.ok(calls.includes('Order/v2/query:20'));assert.ok(!calls.some(c=>c.endsWith(':21')));
+});
 test('a quiet account keeps its earlier result without asking TopstepX, marked as kept',async()=>{
  const calls:string[]=[],earlier={accountId:8,positions:[],orders:[],orderCoverage:'open-only',receivedAt:11000,error:null};
  let asked:number[]=[];

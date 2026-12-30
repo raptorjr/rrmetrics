@@ -32,7 +32,8 @@ export function providerRetryDelay(header:string|null,now=Date.now()){
  const ms=/^\d+$/.test(raw)?Number(raw)*1000:raw?Date.parse(raw)-now:0;
  return Math.max(60_000,Math.min(86_400_000,Number.isFinite(ms)?Math.ceil(ms):0));
 }
-export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=mirrorProjectXFetch,now=Date.now,monitorIds:number[]|null=null,historyAfter?:number|null,carry:(ids:number[])=>Map<number,Row>=()=>new Map()){
+const practiceName=(name:string)=>name==='PRACTICE'||/^PRAC-V2(?:-[A-Z0-9]+)*$/i.test(name);
+export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher:typeof fetch=mirrorProjectXFetch,now=Date.now,monitorIds:number[]|null=null,historyAfter?:number|null,carry:(ids:number[])=>Map<number,Row>=()=>new Map(),trading:(id:number,name:string)=>boolean=()=>false){
  if(!token)throw new MirrorError(401,'Stored journal session unavailable.');
  const read=async(route:Route,body:Row,field:string):Promise<Row[]>=>{
   if(!['Account/search','Position/searchOpen','Order/searchOpen','Order/v2/query','Trade/search'].includes(route))throw invalid();
@@ -45,11 +46,14 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
   if(route==='Order/v2/query'&&(result.totalCount!==(result[field] as Row[]).length||(result[field] as Row[]).length>500))throw invalid();
   return result[field] as Row[];
  };
- const seen=new Set<number>(),practiceEvidenceAccountIds:number[]=[];
+ const seen=new Set<number>(),practiceEvidenceAccountIds:number[]=[],complete=new Set<number>();
  const accounts=(await read('Account/search',{onlyActiveAccounts:true},'accounts')).flatMap(a=>{
   if(!id(a.id)||seen.has(a.id)||!text(a.name)||!finite(a.balance)||typeof a.canTrade!=='boolean'||typeof a.isVisible!=='boolean')throw invalid();
   seen.add(a.id);
-  if(a.isVisible&&a.canTrade&&a.simulated===true&&(a.name==='PRACTICE'||/^PRAC-V2(?:-[A-Z0-9]+)*$/i.test(a.name)))practiceEvidenceAccountIds.push(a.id);
+  // Practice accounts, and Combine or XFA accounts the trader turned on.
+  // Decided once per read, so permission and complete orders always agree.
+  if(practiceName(a.name)||trading(a.id,a.name))complete.add(a.id);
+  if(a.isVisible&&a.canTrade&&a.simulated===true&&complete.has(a.id))practiceEvidenceAccountIds.push(a.id);
   return a.isVisible?[{id:a.id,name:a.name,balance:a.balance,canTrade:a.canTrade}]:[];
  });
  // Bound fanout; never silently present a truncated account list as complete.
@@ -70,11 +74,12 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
  const snapshots:MirrorAccountRow[]=[];let readCount=0;
  for(const a of monitored){
   if(signal.aborted)throw new MirrorError(502,'Snapshot cancelled.');
+  const completeOrders=complete.has(a.id);
+  // Just turned on: the last read did not have its complete orders yet.
   const previous=kept.get(a.id);
-  if(previous){snapshots.push({...(previous as MirrorAccountRow),accountId:a.id,carried:true});continue;}
+  if(previous&&(!completeOrders||previous.orderCoverage==='complete')){snapshots.push({...(previous as MirrorAccountRow),accountId:a.id,carried:true});continue;}
   readCount++;
   try{
-   const completeOrders=a.name==='PRACTICE'||/^PRAC-V2(?:-[A-Z0-9]+)*$/i.test(a.name);
    const [positionRows,orderRows]=await Promise.all([read('Position/searchOpen',{accountId:a.id},'positions'),completeOrders?read('Order/v2/query',{filter:{accountId:a.id,statuses:[1,6,7,8]},pageSize:500,pageOffset:0,includeTotalCount:true},'orders'):read('Order/searchOpen',{accountId:a.id},'orders')]);
    const positions=scoped(positionRows,a.id).map(p=>{
     if(!id(p.id)||!text(p.contractId,128)||!id(p.size)||![1,2].includes(Number(p.type))||typeof p.type!=='number'||!finite(p.averagePrice))throw invalid();
@@ -118,5 +123,5 @@ export async function readProjectXMirror(token:string,signal:AbortSignal,fetcher
   }
  }
  const interval=mirrorPollInterval(readCount,historyAfter!==undefined);
- return {practiceEvidenceAccountIds,accountsRead:readCount,accountsKept:kept.size,accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,history,nextPollMs:interval,minPollMs:interval};
+ return {practiceEvidenceAccountIds,accountsRead:readCount,accountsKept:snapshots.filter(s=>s.carried).length,accounts:accounts.map(a=>({...a,monitored:monitored.some(m=>m.id===a.id)})),snapshots,accountReceivedAt,monitorIds,history,nextPollMs:interval,minPollMs:interval};
 }
