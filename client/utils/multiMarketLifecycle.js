@@ -87,7 +87,7 @@ async function advanceLifecycleFrame(merged,state,cursor,context,playback=null){
   if(failureClock==null&&capitalFailed(s,context.session))failureClock=s.clock;
   if(failureClock==null&&context.session.prop){
    const status=propStatus(s,context.session);
-   if(status.passed||status.dailyLossReached||!status.entriesAllowed)return false;
+   if(status.passed||status.closed||status.dailyLossReached||!status.entriesAllowed)return false;
   }
   return failureClock==null;
  };
@@ -100,7 +100,7 @@ async function advanceLifecycleFrame(merged,state,cursor,context,playback=null){
  // not reported as a capital failure.
  if(failureClock==null&&context.session.prop){
   const status=propStatus(state,context.session);
-  if(status.passed||status.dailyLossReached||!entriesAllowed(context.session.prop.rules,frame.clock-1))state=cancelEntries(state);
+  if(status.passed||status.closed||status.dailyLossReached||!entriesAllowed(context.session.prop.rules,frame.clock-1))state=cancelEntries(state);
  }
  const result=advanceRiskManagedMarketFrame(state,frame.clock,frame.events,{...context,allowExposure},ending);
  if(result.error){perf.end(timing,'riskAndExecution');return result;}

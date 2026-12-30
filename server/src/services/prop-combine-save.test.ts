@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getReplaySession, saveMultiMarketReplaySession, createReplaySession, requestPropPayout, replayAnalytics } from '../db/replay-sessions';
-import { createPropJourney, writePropRuleSet, listPropRuleSets, getPropJourney, resetPropCombine, depositPropBudget, startPropXfa, newPropCombine } from '../db/prop-accounts';
+import { createPropJourney, writePropRuleSet, listPropRuleSets, getPropJourney, resetPropCombine, depositPropBudget, startPropXfa } from '../db/prop-accounts';
 import { writeOhlcvBarsToParquet } from './market-data-parquet';
 import { selectPagedReplayDatasets, pagedReplayFingerprint } from './replay-source-validation';
 const { createMergedReplayCursor } = require('../../../client/utils/mergedReplayCursor');
@@ -205,7 +205,7 @@ test('a passed Combine activates an XFA at $0; a payout pays the trader share in
     assert.equal(started.journey.accounts[1].parentAccountId, combine.session.accountId);
     assert.deepEqual(started.journey.ledger.map((l: any) => [l.kind, l.amount]), [['subscription', -49], ['activation', -149]]);
     assert.equal((startPropXfa(db as any, 'owner', combine.journeyId, { payoutPath: 'standard' }) as any).status, 409, 'only once');
-    assert.equal((newPropCombine(db as any, 'owner', combine.journeyId) as any).status, 409, 'the XFA is still active');
+    assert.equal(getPropJourney(db as any, 'owner', combine.journeyId)!.canNewCombine, true, 'the next Combine may run beside the XFA');
     // The XFA continues the journey's timeline: same month, from the next trading day's open.
     const x = await openSession(db, bars, started.session.id);
     assert.equal(new Date(x.session.startTime).getUTCMonth(), new Date(combine.session.startTime).getUTCMonth());

@@ -12,7 +12,8 @@ function toDraft(rules,name){
   hasXfa:!!rules.xfa,
   xfa:{payoutMinimum:text(rules.xfa?.payoutMinimum??125),profitSplit:text(rules.xfa?.profitSplit??90),payoutPercent:text(rules.xfa?.payoutPercent??50),
    winningDays:text(rules.xfa?.standard.winningDays??5),minDayProfit:text(rules.xfa?.standard.minDayProfit??150),
-   consistencyDays:text(rules.xfa?.consistency.tradingDays??3),bestDayPercent:text(rules.xfa?.consistency.bestDayPercent??40)},
+   consistencyDays:text(rules.xfa?.consistency.tradingDays??3),bestDayPercent:text(rules.xfa?.consistency.bestDayPercent??40),
+   maxActive:text(rules.xfa?rules.xfa.maxActive:5),inactivityDays:text(rules.xfa?rules.xfa.inactivityDays:30)},
   sizes:rules.sizes.map(s=>({key:s.key,label:s.label,startingBalance:text(s.startingBalance),profitTarget:text(s.profitTarget),maxLossLimit:text(s.maxLossLimit),
    maxMinis:text(s.maxMinis),dailyLossLimit:text(s.dailyLossLimit),price:text(s.fees.price),reset:text(s.fees.reset),activation:text(s.fees.activation),
    scaling:tiersText(s.xfa?.scaling),standardCap:text(s.xfa?.payoutCaps.standard),standardWithDll:text(s.xfa?.payoutCaps.standardWithDll),
@@ -66,7 +67,8 @@ function fromDraft(d){
   timeZone:'America/Chicago',lastEntryTime:d.lastEntryTime,closeTime:d.closeTime,priceModel:d.priceModel,resetsAllowed:!!d.resetsAllowed,sizes,
   ...(d.hasXfa?{xfa:{payoutMinimum:num(x.payoutMinimum,'Minimum payout',{min:.01}),profitSplit:num(x.profitSplit,'Profit split',{whole:true,min:1}),payoutPercent:num(x.payoutPercent,'Payout share of balance',{whole:true,min:1}),
    standard:{winningDays:num(x.winningDays,'Standard winning days',{whole:true,min:1}),minDayProfit:num(x.minDayProfit,'Standard winning day profit')},
-   consistency:{tradingDays:num(x.consistencyDays,'Consistency trading days',{whole:true,min:1}),bestDayPercent:num(x.bestDayPercent,'Consistency best day',{whole:true,min:1})}}}:{})};
+   consistency:{tradingDays:num(x.consistencyDays,'Consistency trading days',{whole:true,min:1}),bestDayPercent:num(x.bestDayPercent,'Consistency best day',{whole:true,min:1})},
+   maxActive:num(x.maxActive,'Most XFAs at once',{optional:true,whole:true,min:1}),inactivityDays:num(x.inactivityDays,'Days without a trade',{optional:true,whole:true,min:1})}}:{})};
  if(rules.consistencyPercent!=null&&rules.consistencyPercent>100)errors.push('Consistency Target must be at most 100%.');
  return errors.length?{errors}:{name:String(d.name).trim(),rules};
 }

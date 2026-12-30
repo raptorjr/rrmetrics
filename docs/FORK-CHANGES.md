@@ -1,3 +1,10 @@
+## Prop journeys: several XFAs and closing an XFA (2026-12-30)
+
+- After the latest Combine's XFA is activated, **New Combine** is available while the XFA keeps going; XFAs run side by side up to the rule set's **Most XFAs at once** (Topstep: 5)
+- An active, flat XFA can be closed from its row in the journey (**Close XFA**, with a confirmation); `POST /api/prop/journeys/:id/close-xfa`
+- An XFA closes after **Close after days without a trade** (Topstep: 30), counted in replay days since its last trade across its own months, only while flat; the XFA card shows the count from halfway, the workspace explains the closure, and the server records it as closed and refuses new trades
+- Both limits are optional fields in the rule set editor; older rule sets keep no limit
+
 ## Prop journeys: rule set editor (2026-12-30)
 
 - In the New prop journey dialog, **Copy and change…** opens an editor with a copy of the chosen rules (built-in or own); own rules also have **Edit rules…** and, in the editor, **Delete rules** (with a confirmation; journeys keep their own copy).

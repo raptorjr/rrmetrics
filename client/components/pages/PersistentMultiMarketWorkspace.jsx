@@ -641,7 +641,7 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
  const presentation=replayControlPresentation({loaded:!!m,chartReady,conflict:writer.current.conflict,busy,navigating:navigating.current,playing});
  const failed=!!state&&capitalFailed(state,session);
  // Tell the trader once when a Combine fails or passes during this visit.
- const propOutcome=!state||!session.prop?null:failed?'failed':propStatus(state,session)?.passed?'passed':'active';
+ const propOutcome=!state||!session.prop?null:failed?'failed':propStatus(state,session)?.passed?'passed':propStatus(state,session)?.closed?'inactive':'active';
  const propOutcomeRef=useRef(null);
  useEffect(()=>{
   if(propOutcome==null)return;
@@ -734,8 +734,8 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
    {payoutError&&<p role="alert" className="text-negative">{payoutError}</p>}
    <div className="flex justify-end gap-2"><button type="button" className="rounded-lg bg-bg-input border border-border px-3 py-2" disabled={payoutBusy} onClick={()=>setPayoutDraft(null)}>Cancel</button><button className="rounded-lg bg-accent text-accent-text px-4 py-2 font-semibold disabled:opacity-40" disabled={payoutBusy||!(Number(payoutDraft.amount)>=payoutDraft.minimum&&Number(payoutDraft.amount)<=payoutDraft.max)}>{payoutBusy?'Requesting…':'Request payout'}</button></div>
   </form></AppModal>}
-  {visible&&propNotice&&<AppModal title={propNotice==='failed'?(session.prop.stage==='xfa'?'XFA closed':'Combine failed'):'Combine passed'} onCancel={()=>setPropNotice(null)}><div className="space-y-3 text-sm">
-   <p>{propNotice==='failed'?(session.prop.stage==='xfa'?'Your equity touched the Maximum Loss Limit. Open positions were closed and working orders cancelled. This XFA is closed; you can buy a new Combine from the journey on the Virtual Trading page.':'Your equity touched the Maximum Loss Limit. Open positions were closed and working orders cancelled. This Combine is now read-only; you can reset from the journey on the Virtual Trading page.'):'You reached the Profit Target with the minimum trading days. This Combine is now read-only.'}</p>
+  {visible&&propNotice&&<AppModal title={propNotice==='inactive'?'XFA closed':propNotice==='failed'?(session.prop.stage==='xfa'?'XFA closed':'Combine failed'):'Combine passed'} onCancel={()=>setPropNotice(null)}><div className="space-y-3 text-sm">
+   <p>{propNotice==='inactive'?'No trades for more than '+session.prop.rules.xfa.inactivityDays+' days. Working orders were cancelled and this XFA is closed. Its trades and payouts stay in the journey.':propNotice==='failed'?(session.prop.stage==='xfa'?'Your equity touched the Maximum Loss Limit. Open positions were closed and working orders cancelled. This XFA is closed; continue the journey from the Virtual Trading page.':'Your equity touched the Maximum Loss Limit. Open positions were closed and working orders cancelled. This Combine is now read-only; you can reset from the journey on the Virtual Trading page.'):'You reached the Profit Target with the minimum trading days. This Combine is now read-only.'}</p>
    <div className="flex justify-end gap-2"><button type="button" className="rounded-lg bg-bg-input border border-border px-3 py-2 text-sm" onClick={()=>setPropNotice(null)}>Stay here</button><button type="button" autoFocus className="rounded-lg bg-accent text-accent-text px-4 py-2 text-sm font-semibold" disabled={savingExit} onClick={()=>{setPropNotice(null);void exit();}}>Save &amp; exit</button></div>
   </div></AppModal>}
   {visible&&review&&<ReplayTradeReview trade={review} session={session} queue={state.trades} onClose={()=>{setReview(null);setReviewRefresh(n=>n+1);}}/>}

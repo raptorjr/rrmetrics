@@ -129,11 +129,18 @@ function usePropJourneyActions({disabled,onOpened,onChanged}){
  const [summary,setSummary]=useState(null);
  const [deposit,setDeposit]=useState(null),[amount,setAmount]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const lock=useRef(false);
+ const askConfirm=useConfirm();
  const run=async(fn)=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');try{await fn();}catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}};
  const small=' !px-3 !py-1.5 text-xs';
+ const limitHint=j=>j.xfaLimitReached?'Most XFAs at once ('+j.maxXfas+') reached. Close an XFA to start another.':undefined;
+ // Close an active XFA by hand, for example to free a place for a new one.
+ const closeXfa=(j,a)=>j&&a.stage==='xfa'&&a.status==='active'?<button type="button" className="text-xs text-text-secondary underline disabled:opacity-40" disabled={disabled||busy} onClick={()=>void run(async()=>{
+  if(!(await askConfirm({title:'Close '+accountLabel(a)+'?',message:'The XFA becomes read-only. Its trades and payouts stay in the journey.',danger:true,confirmLabel:'Close XFA'})))return;
+  await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/close-xfa',{accountId:a.accountId});onChanged();})}>Close XFA</button>:null;
  const actions=j=><div className="flex flex-wrap items-center justify-end gap-2">
   {j.canReset&&<button type="button" className={primary+small} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/reset');onChanged();onOpened(r.session);})}>Reset · {money(j.fees.reset)}</button>}
-  {j.xfaPending&&<button type="button" className={primary+small} disabled={disabled||busy||!j.canStartXfa} onClick={()=>{setPayoutPath('standard');setXfaFor(j);}}>Start XFA{j.fees.activation>0?' · '+money(j.fees.activation):''}</button>}
+  {j.xfaPending&&<button type="button" className={primary+small} title={limitHint(j)} disabled={disabled||busy||!j.canStartXfa} onClick={()=>{setPayoutPath('standard');setXfaFor(j);}}>Start XFA{j.fees.activation>0?' · '+money(j.fees.activation):''}</button>}
+  {j.newCombineReady===false&&j.xfaLimitReached&&!j.xfaPending&&<span className="text-xs text-text-secondary">{limitHint(j)}</span>}
   {j.canNewCombine&&<button type="button" className={primary+small} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/new-combine');onChanged();onOpened(r.session);})}>New Combine · {money(j.fees.price)}</button>}
   <button type="button" className={secondary+small} disabled={disabled||busy} onClick={()=>{setAmount('');setDeposit(j);}}>Add money</button>
   <button type="button" className={secondary+small} onClick={()=>setSummary(j)}>Summary</button>
@@ -152,7 +159,7 @@ function usePropJourneyActions({disabled,onOpened,onChanged}){
    <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setDeposit(null)}>Cancel</button><button className={primary} disabled={busy||!(Number(amount)>0)}>Add</button></div>
   </form></AppModal>}
  </>;
- return {actions,modals};
+ return {actions,modals,closeXfa};
 }
 
 // Journey summary: what the prop path cost and paid, and how the Combines
@@ -194,17 +201,23 @@ function PropJourneySummary({journey:j,onClose}){
 function journeyProgress(j){
  const last=j.accounts.at(-1);
  if(!last)return 'No account';
- const name=(last.stage==='combine'?'Combine ':'XFA ')+last.attempt;
- if(j.xfaPending)return name+' passed · start the XFA';
- if(j.over)return name+(last.stage==='xfa'?' closed':' failed')+' · budget used up';
- if(last.status==='failed')return name+(last.stage==='xfa'?' closed':' failed');
- return name+' · day '+(last.tradingDays??0);
+ const label=a=>(a.stage==='combine'?'Combine ':'XFA ')+a.attempt;
+ const combine=j.accounts.filter(a=>a.stage==='combine').at(-1);
+ const activeXfas=j.accounts.filter(a=>a.stage==='xfa'&&a.status==='active');
+ const parts=[];
+ if(combine?.status==='active')parts.push(label(combine)+' · day '+(combine.tradingDays??0));
+ else if(j.xfaPending)parts.push(label(combine)+' passed · start the XFA');
+ if(activeXfas.length===1)parts.push(label(activeXfas[0])+' · day '+(activeXfas[0].tradingDays??0));
+ else if(activeXfas.length>1)parts.push(activeXfas.length+' XFAs active');
+ if(parts.length)return parts.join(' · ');
+ const ended=label(last)+(last.status==='closed'?' closed':last.stage==='xfa'?' closed':' failed');
+ return j.over?ended+' · budget used up':ended;
 }
 function accountSummary(a){
  const days=(a.tradingDays??0)+' trading '+((a.tradingDays??0)===1?'day':'days');
  if(a.stage==='combine')return a.status==='passed'?'Passed in '+days:a.status==='failed'?'Failed after '+days+' · Maximum Loss Limit':'Active · '+days;
  const paid=a.payouts?' · '+a.payouts+(a.payouts===1?' payout':' payouts')+' '+money(a.paidOut):'';
- return (a.status==='failed'?'Closed after '+days+' · Maximum Loss Limit':'Active · '+days)+paid;
+ return (a.status==='failed'?'Closed after '+days+' · Maximum Loss Limit':a.status==='closed'?'Closed after '+days:'Active · '+days)+paid;
 }
 const accountLabel=a=>(a.stage==='combine'?'Combine ':'XFA ')+a.attempt+(a.stage==='xfa'?' · '+(a.payoutPath==='consistency'?'Consistency':'Standard'):'');
 // The journey's own row in the account table; its accounts follow as child rows.

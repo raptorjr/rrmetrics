@@ -38,6 +38,7 @@ async function run(){
     if(p==='/api/prop/journeys'){state.journeys=[journey({name:body.name})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s1',name:body.name+' · Combine 1'}}});}
     if(p.endsWith('/reset')){state.journeys=[journey({canReset:false,budgetLeft:902,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'failed',tradingDays:4},{accountId:'a2',stage:'combine',attempt:2,status:'active',tradingDays:0}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s2',name:'Topstep 50K · Combine 2'}}});}
     if(p.endsWith('/xfa')){state.journeys=[journey({xfaPending:false,canStartXfa:false,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'passed'},{accountId:'x1',stage:'xfa',attempt:1,status:'active',payoutPath:body.payoutPath}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'x1',name:'Topstep 50K · XFA 1'}}});}
+    if(p.endsWith('/close-xfa')){state.journeys=[{...state.journeys[0],accounts:state.journeys[0].accounts.map(a=>a.accountId===body.accountId?{...a,status:'closed'}:a)}];return route.fulfill({json:{journey:state.journeys[0]}});}
     if(p.endsWith('/deposit')){state.journeys=[{...state.journeys[0],budgetLeft:state.journeys[0].budgetLeft+body.amount}];return route.fulfill({json:{journey:state.journeys[0]}});}
     return route.fulfill({status:404,json:{error:'Not found'}});
    });
@@ -142,6 +143,12 @@ async function run(){
    await page.locator('[data-created]').getByText('XFA 1').waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/xfa',{payoutPath:'consistency'}]);
    await list.getByText('XFA 1 · Consistency').waitFor();
+   // Close the XFA by hand, after a confirmation.
+   await list.getByRole('button',{name:'Close XFA'}).click();
+   await page.getByRole('dialog').getByRole('button',{name:'Close XFA'}).click();
+   await list.getByText(/^Closed after/).waitFor();
+   assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/close-xfa',{accountId:'x1'}]);
+   assert.equal(await list.getByRole('button',{name:'Close XFA'}).count(),0);
    assert.deepEqual(errors,[]);
    console.log('PASS '+name);await context.close();
   }
