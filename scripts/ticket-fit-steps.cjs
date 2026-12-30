@@ -20,4 +20,5 @@ module.exports=async({page,shot,assert})=>{
  const b=await armed.boundingBox(),label=await panel.getByText('Order price',{exact:true}).evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);return r.getBoundingClientRect().right;});
  assert.ok(b.y+b.height<=field.y+1&&b.x>=label,'The armed text covers the order price');
  await type.selectOption('market');
+ await require('./phone-sections-steps.cjs')({page,shot,assert});
 };

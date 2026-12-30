@@ -1,3 +1,11 @@
+## Shorter sections below the phone's order ticket (2026-12-30)
+
+- Without positions or orders the heading and its text share one line ("Open positions – No open positions"), without a 0. With positions or orders the count is back.
+- Personal risk and Strategy look the same: heading, what is selected, and Choose, or Change once something is selected. "No active rules", "Advisory only" and the notes about the checklist are gone; the ? still explains them.
+- The ? is a small circle no taller than its heading, also at SL / TP. Its touch area, and that of Choose and Change, reaches outside what is drawn.
+- Live statistics and Trade history no longer show where the figures come from. The text still appears when something is wrong: imported history missing, partial or unavailable, costs incomplete, or a failed refresh.
+- Phone only; the desktop panels are unchanged. Covered by `scripts/waiting-entries-preview.cjs --fit`.
+
 ## Buy and Sell on screen with the whole chart on the phone (2026-12-30)
 
 - The phone's order ticket no longer has the "Order entry" title with the market name: the toolbar above the chart already names the only market. Order type moved up to the top, with Close all on the same line, and the rows sit a little closer together.
