@@ -43,10 +43,11 @@ async function run(){
    const shot=async n=>{if(pictures)await page.screenshot({path:path.join(pictures,name+'-'+n+'.png'),fullPage:true});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+' '+n+' fits the width');};
    await page.goto('http://preview.test/');
    const dialog=page.getByRole('dialog');
-   await dialog.getByLabel('Journey name').waitFor();
+   // The name and fees are filled in after the rule sets load: wait for them.
+   await dialog.getByRole('button',{name:'Buy Combine · $49'}).waitFor();
+   for(let i=0;i<100&&await dialog.getByLabel('Journey name').inputValue()!=='Topstep 50K';i++)await page.waitForTimeout(100);
    assert.equal(await dialog.getByLabel('Journey name').inputValue(),'Topstep 50K');
    assert.equal(await dialog.getByLabel('Monthly price ($)').inputValue(),'49');
-   await dialog.getByRole('button',{name:'Buy Combine · $49'}).waitFor();
    await shot('1-dialog');
    // Payment path and size as on Topstep's comparison page.
    const paths=dialog.getByRole('radiogroup',{name:'Payment path'}),size=dialog.getByRole('radiogroup',{name:'Account size'});
