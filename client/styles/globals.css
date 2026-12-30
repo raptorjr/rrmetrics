@@ -1016,6 +1016,11 @@
 .rr-mobile-ticket button:not([role="switch"]), .rr-mobile-history button, .rr-mobile-period button { min-height:44px; }
 .rr-mobile-ticket input:not([type="checkbox"]), .rr-mobile-ticket select { font-size:16px; min-height:44px; }
 .rr-mobile-stats { min-width:0; }
+/* Close all shares the line of the Order type label. Its touch area reaches
+   up into the gap above the panel, never down over the fields. */
+.rr-ticket-corner { position:absolute; top:-.5rem; right:.25rem; margin:0 !important; }
+.rr-ticket-corner + * { margin-top:0 !important; }
+.rr-mobile-ticket .rr-ticket-corner button { min-height:2.25rem; min-width:44px; padding:.75rem .5rem 0; }
 .rr-mobile-period { display:flex; gap:.25rem; padding:.25rem; background:rgb(var(--bg-input)); border-radius:.5rem; }
 .rr-mobile-period button { flex:1; font-size:13px; border-radius:.35rem; }
 .rr-mobile-period [aria-pressed="true"] { background:rgb(var(--accent)); color:rgb(var(--accent-text)); }
