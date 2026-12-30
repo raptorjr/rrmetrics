@@ -26,7 +26,7 @@ function practiceTimeLabel(seconds,session){
   const date=new Date(seconds*1000);
   if(!session?.mask?.hideDates)return formatDateEST(date)+' '+formatTimeEST(date);
   const zone=getDisplayTimeZone();
-  return virtualDay(date.getTime(),session.startTime,zone)+' · '+virtualTime(date.getTime(),zone,getTimeFormat());
+  return virtualDay(date.getTime(),session.mask?.dayStart??session.startTime,zone)+' · '+virtualTime(date.getTime(),zone,getTimeFormat());
 }
 function chartDateLabel(ms,zone){
   const key='chart-date|'+zone;
@@ -45,7 +45,8 @@ function practiceChartTimeFormatter(session,timeframe){
     const setting=context?.timeZone;
     const offset=typeof setting==='number'?setting*60000:0;
     const zone=typeof setting==='number'?'UTC':setting||getDisplayTimeZone();
-    const origin=new Date(Date.parse(session.startTime)+offset).toISOString();
+    // A prop journey account inside a month counts days from the month's start.
+    const origin=new Date(Date.parse(session.mask?.dayStart??session.startTime)+offset).toISOString();
     const day=virtualDay(ms+offset,origin,zone);
     if(context?.kind==='crosshair'||context?.kind==='tooltip'){
       const detail=chartClockDetail(timeframe);

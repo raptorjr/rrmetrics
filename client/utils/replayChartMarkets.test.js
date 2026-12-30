@@ -101,3 +101,15 @@ test('symbol selector catalogue is alphabetical without mutating market order',(
  assert.deepEqual(catalogueSymbols(markets).map(row=>row.symbol),[otherGold,gold,nasdaq]);
  assert.deepEqual(markets.map(m=>m.key),original);
 });
+
+test('a prop journey continuing in the same month carries drawings by market, not by chart symbol',()=>{
+ const {carryPracticeLayout,replayMarketSymbol}=require('./replayChartMarkets');
+ const market={key:'MNQ::MNQH5',instrument:'MNQ',baseTimeframe:'1m',availableTimeframes:['1m','5m'],displaySymbol:'MNQ [NEW]',label:'MNQ [NEW]'};
+ const drawing={id:'d1',type:'horizontal_line',anchors:[{time:1,price:20000}]};
+ const setup={marketKey:null,layout:{kind:'grid',layout:'1x1',active:0,sync:{drawings:true},cells:[{marketKey:'MNQ::MNQH5',timeframe:'5m',chart:{version:1,indicators:[]}}]}};
+ const plain=carryPracticeLayout(setup,[market],market);
+ assert.deepEqual(plain.cells[0].chart.drawings,[]);assert.deepEqual(plain.rrDrawings,{});
+ const carried=carryPracticeLayout({...setup,drawingsByMarket:{'MNQ::MNQH5':[drawing]}},[market],market);
+ assert.deepEqual(carried.cells[0].chart.drawings,[drawing]);
+ assert.deepEqual(carried.rrDrawings,{[replayMarketSymbol(market)]:[drawing]});
+});
