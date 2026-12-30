@@ -75,6 +75,8 @@ function PropRuleSetEditor({initial,editingOwn,busy,error,onSave,onDelete,onBack
     <Field label="Standard: day profit ($)">{number(d.xfa.minDayProfit,v=>setX('minDayProfit',v))}</Field>
     <Field label="Consistency: trading days">{number(d.xfa.consistencyDays,v=>setX('consistencyDays',v))}</Field>
     <Field label="Consistency: best day (%)">{number(d.xfa.bestDayPercent,v=>setX('bestDayPercent',v))}</Field>
+    <Field label="Most XFAs at once" hint="Leave empty for no limit.">{number(d.xfa.maxActive,v=>setX('maxActive',v))}</Field>
+    <Field label="Close after days without a trade" hint="Replay days counted across the XFA's months. Leave empty to never close.">{number(d.xfa.inactivityDays,v=>setX('inactivityDays',v))}</Field>
    </div>}
   </section>
   {(errors.length>0||error)&&<div role="alert" className="text-sm text-negative space-y-0.5">{errors.map(e=><p key={e}>{e}</p>)}{error&&<p>{error}</p>}</div>}

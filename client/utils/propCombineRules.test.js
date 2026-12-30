@@ -172,3 +172,22 @@ test('XFA Consistency payouts: three trading days and a best day at most 40% of 
  const open={instrument:'MNQ',lastBar:{time:0,low:20000,high:20000,close:20000},position:{direction:'long',entryPrice:20000,quantity:1,realizedPnl:0},pendingOrders:[]};
  assert.match(rules.propRulesStatus(p,[trade('05',500),trade('06',400),trade('07',400)],[],[open],evening('07')).payout.reason,/Close open positions/);
 });
+
+test('XFA inactivity: replay days since the last trade, across the months played; closed only when flat',()=>{
+ const p=over=>xfa({xfa:{rules:{...RULES,xfa:{...XFA_RULES,inactivityDays:30}},...over}});
+ // Current month only: last trade on Jan 2, replay at the Jan 20 evening (trading day Jan 21).
+ const early=rules.propRulesStatus(p({currentStart:'2026-01-01T23:00:00Z'}),[],[trade('02',100)],[],evening('20'));
+ assert.equal(early.inactiveDays,19);assert.equal(early.closed,false);assert.equal(early.inactivityLimit,30);
+ // An earlier month played before this one: days after its last trade count too, then this month's days.
+ const periods=[{startTime:'2025-06-01T22:00:00Z',endTime:'2025-06-30T21:00:00Z'}];
+ const june=[{pnl:50,exitTime:Date.parse('2025-06-10T19:59:00Z')/1000,revealedAt:Date.parse('2025-06-10T20:00:00Z')/1000}];
+ const later=rules.propRulesStatus(p({periods,currentStart:'2026-01-01T23:00:00Z'}),june,[],[],evening('12'));
+ assert.equal(later.inactiveDays,20+12,'Jun 11-30, then Jan 2-13');
+ assert.equal(later.closed,true);assert.equal(later.closedForInactivity,true);
+ assert.match(rules.entryBlock(p({periods,currentStart:'2026-01-01T23:00:00Z'}),later,[],'MNQ',1),/inactivity/);
+ const holding=rules.propRulesStatus(p({periods,currentStart:'2026-01-01T23:00:00Z'}),june,[],[{instrument:'MNQ',lastBar:{time:0,low:20000,high:20000,close:20000},position:{direction:'long',entryPrice:20000,quantity:1,realizedPnl:0},pendingOrders:[]}],evening('12'));
+ assert.equal(holding.closed,false,'an open position keeps the XFA active');
+ // No limit in the rules: never closes. A manually closed XFA is closed.
+ assert.equal(rules.propRulesStatus(xfa(),june,[],[],evening('12')).closed,false);
+ assert.equal(rules.propRulesStatus(xfa({xfa:{status:'closed'}}),[],[],[],evening('12')).closed,true);
+});

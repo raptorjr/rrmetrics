@@ -130,6 +130,12 @@ function journeyTimeline(db:Db,owner:string,previousAccountId:string){
   const range=pickPracticeMonth(monthPool,journeyMonthHistory(db,owner,previousAccountId,monthPool,rows.map(r=>r.start_time)));
   return range?{monthPool,requiredMarkets,range}:null;
 }
+// The account's earlier months and the current month's start, for the XFA
+// inactivity rule, which counts trading days played since the last trade.
+function propPeriods(db:Db,owner:string,accountId:string,row:Row){
+  const rows=accountRows(db,owner,accountId);
+  return {periods:rows.slice(0,rows.findIndex(r=>r.id===row.id)).map(r=>({startTime:r.start_time,endTime:r.end_time})),currentStart:row.start_time};
+}
 function propHistory(db:Db,owner:string,accountId:string,sessionId:string){
   const rows=accountRows(db,owner,accountId);
   const before=rows.slice(0,rows.findIndex(r=>r.id===sessionId));
@@ -178,7 +184,7 @@ function view(db: Db, row: Row, full = false) {
     mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices,...(prop&&m.monthPoolJson?{seed:prop.journeyId+'|'+poolMonthOf(JSON.parse(m.monthPoolJson),row.start_time),dayStart:poolMonthOf(JSON.parse(m.monthPoolJson),row.start_time)}:{})}:null,
     mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':failed?'liquidating':'active',
     canContinue:m.mode==='practice' && !sealed && finished && !depleted && !failed && Math.round(row.starting_balance_cents+realized*100)>0 && (!prop||prop.status==='active'),
-    prop:prop?{...prop,...(full?{history:propHistory(db,row.user_id,m.accountId,row.id)}:{})}:null,
+    prop:prop?{...prop,...propPeriods(db,row.user_id,m.accountId,row),...(full?{history:propHistory(db,row.user_id,m.accountId,row.id)}:{})}:null,
     lastReplayTime:execution.time===null?null:new Date(execution.time*1000).toISOString(),
     name: row.name, description: row.description, startTime: row.start_time, endTime: row.end_time,
     startingBalance: row.starting_balance_cents / 100, revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at,
@@ -758,6 +764,7 @@ export async function upgradeLegacyReplaySession(db:Db,owner:string,session:stri
 // engine enforces them during playback; this refuses saves that skip them.
 function checkPropSave(db:Db,owner:string,row:Row,prop:Json,prior:Json|null,existing:Json[],c:Json,trades:Json[]){
   if(prop.status==='passed'&&(trades.length!==existing.length||c.orderSequence!==prior?.orderSequence))return {error:'This Combine is passed and read-only.',status:409} as const;
+  if(prop.status==='closed'&&(trades.length!==existing.length||c.orderSequence!==prior?.orderSequence))return {error:'This XFA is closed for inactivity.',status:409} as const;
   const history=propHistory(db,owner,membership(db,row).accountId,row.id);
   if(c.capitalFailureClock==null&&firstRealizedBreach(prop,[...history,...trades])>=0)return {error:'The Maximum Loss Limit was reached; the '+(prop.stage==='xfa'?'XFA':'Combine')+' must fail.',status:400} as const;
   const intervals=new Map<string,number>(c.cursor.sources.map((x:Json)=>[x.key,x.intervalSeconds]));
@@ -778,7 +785,7 @@ function recordPropStatus(db:Db,owner:string,row:Row,prop:Json,c:Json,trades:Jso
   if(prop.status!=='active')return;
   const accountId=membership(db,row).accountId;
   const status=propRulesStatus(prop,propHistory(db,owner,accountId,row.id),trades,[],c.cursor.clock);
-  const next=c.capitalFailureClock!=null?'failed':status.passed&&!executionSummary(c).positions.length?'passed':null;
+  const next=c.capitalFailureClock!=null?'failed':status.passed&&!executionSummary(c).positions.length?'passed':status.closed&&!executionSummary(c).positions.length?'closed':null;
   if(next)db.prepare('UPDATE prop_accounts SET status=?,ended_at=? WHERE account_id=? AND status=\'active\'').run(next,new Date().toISOString(),accountId);
 }
 export async function saveMultiMarketReplaySession(db:Db,owner:string,session:string,input:unknown,normalizedDir?:string){
@@ -866,7 +873,8 @@ export async function saveMultiMarketReplaySession(db:Db,owner:string,session:st
     db.prepare('DELETE FROM replay_submission_drawings WHERE session_id=?').run(session);
    db.prepare('DELETE FROM replay_session_trades WHERE session_id=?').run(session);
   }
-  const prop=propLink(db,owner,membership(db,row).accountId);
+  const link=propLink(db,owner,membership(db,row).accountId);
+  const prop=link?{...link,...propPeriods(db,owner,membership(db,row).accountId,row)}:null;
   if(prop){
    const checked=checkPropSave(db,owner,row,prop,prior,existing,c,trades);
    if(checked)return checked;
@@ -887,7 +895,7 @@ export function requestPropPayout(db:Db,owner:string,sessionId:string,raw:unknow
   return db.transaction(()=>{
     const row=rowFor(db,owner,sessionId);
     if(!row)return {error:'Session not found.',status:404} as const;
-    const accountId=membership(db,row).accountId,prop=propLink(db,owner,accountId);
+    const accountId=membership(db,row).accountId,link=propLink(db,owner,accountId),prop=link?{...link,...propPeriods(db,owner,accountId,row)}:null;
     if(!prop||prop.stage!=='xfa')return {error:'Payouts are for Express Funded Accounts.',status:400} as const;
     if(prop.status!=='active')return {error:'This XFA is closed.',status:409} as const;
     if(accountRows(db,owner,accountId).at(-1)?.id!==sessionId)return {error:'Request payouts from the latest month.',status:409} as const;
@@ -912,6 +920,12 @@ export function requestPropPayout(db:Db,owner:string,sessionId:string,raw:unknow
 }
 
 // Totals of a prop account over all its months, for the journey rows.
+// Whether the account's latest month has an open position.
+export function propAccountHasPosition(db:Db,owner:string,accountId:string){
+  const row=accountRows(db,owner,accountId).at(-1);
+  const c=row?.checkpoint_json?JSON.parse(row.checkpoint_json):null;
+  return !!c&&executionSummary(c).positions.length>0;
+}
 export function propAccountTotals(db:Db,owner:string,accountId:string){
   const {tradeDay}=require('../../../client/utils/propCombineRules') as {tradeDay:(t:Json)=>string};
   const trades=accountRows(db,owner,accountId).flatMap(r=>allTrades(db,r.id));

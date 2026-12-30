@@ -165,9 +165,13 @@ function xfaStatus(prop,history,trades,books,time){
  const capC=cents(size.xfa.payoutCaps[path+(dllC!=null?'WithDll':'')]);
  const maxC=Math.max(0,Math.min(capC,Math.floor(balanceC*x.payoutPercent/100)));
  const flat=!books.some(b=>b.position);
+ // Inactivity: days played since the last trade, across the account's
+ // months in playing order (months are drawn out of calendar order).
+ const inactiveDays=x.inactivityDays==null?null:daysSinceLastTrade(prop,history,trades,time);
+ const inactive=inactiveDays!=null&&inactiveDays>x.inactivityDays&&!books.some(b=>b.position);
  const payoutReason=!ready?null:payouts.length&&netSinceC<=0?'No profit since the last payout.':maxC<cents(x.payoutMinimum)?'The most you can take is below the $'+x.payoutMinimum+' minimum.':!flat?'Close open positions to request a payout.':null;
  return {
-  stage:'xfa',startingBalance:0,balance:dollars(balanceC),equity:dollars(balanceC+openC),worstEquity:dollars(balanceC+worstC),
+  stage:'xfa',closed:inactive||prop.status==='closed',closedForInactivity:inactive&&prop.status!=='closed',inactiveDays,inactivityLimit:x.inactivityDays??null,startingBalance:0,balance:dollars(balanceC),equity:dollars(balanceC+openC),worstEquity:dollars(balanceC+worstC),
   mllLevel:dollars(levelC-startC),mllDistance:dollars(realizedC+openC-levelC),breached:realizedC+worstC<=levelC,
   today,todayPnl:dollars(todayC),
   dailyLossLimit:dllC==null?null:dollars(dllC),dailyLossReached:dllC!=null&&todayWorstC<=-dllC,
@@ -176,6 +180,29 @@ function xfaStatus(prop,history,trades,books,time){
   entriesAllowed:entriesAllowed(rules,time-1),
   payout:{path,progress,ready,eligible:ready&&!payoutReason,reason:payoutReason,max:dollars(maxC),minimum:x.payoutMinimum,split:x.profitSplit,paid:dollars(paidC),count:payouts.length},
  };
+}
+// Calendar days of replay since the last closed trade (Topstep closes an XFA
+// after more than 30 days without trading). Spans are
+// the account's played months: prop.periods (earlier months, whole) and the
+// current month from prop.currentStart to the replay clock.
+const DAY=86400000;
+const daysBetween=(fromKey,toKey)=>Math.round((Date.parse(toKey+'T12:00:00Z')-Date.parse(fromKey+'T12:00:00Z'))/DAY)+1;
+const nextDay=key=>new Date(Date.parse(key+'T12:00:00Z')+DAY).toISOString().slice(0,10);
+function daysSinceLastTrade(prop,history,trades,time){
+ const spans=[...(prop.periods??[]).map(p=>({start:Date.parse(p.startTime)/1000,end:Date.parse(p.endTime)/1000})),{start:Date.parse(prop.currentStart??new Date((time-1)*1000).toISOString())/1000,end:time}];
+ const last=[...history,...trades].at(-1);
+ let index=0,fromKey=replayTradingDay(spans[0].start);
+ if(last){
+  const at=Number.isSafeInteger(last.revealedAt)?last.revealedAt:last.exitTime;
+  index=trades.length?spans.length-1:Math.max(0,spans.map((s,i)=>at>=s.start&&at<=s.end?i:-1).reduce((a,b)=>Math.max(a,b),-1));
+  fromKey=nextDay(tradeDay(last));
+ }
+ let total=0;
+ for(let i=index;i<spans.length;i++){
+  const startKey=i===index?fromKey:replayTradingDay(spans[i].start),endKey=replayTradingDay(spans[i].end-1);
+  if(startKey<=endKey)total+=daysBetween(startKey,endKey);
+ }
+ return total;
 }
 // Status for whichever stage the prop account is in.
 function propRulesStatus(prop,history,trades,books,time){
@@ -209,7 +236,7 @@ function firstRealizedBreach(prop,closed){
 // Why a new or larger position is refused now, or null when allowed.
 function entryBlock(prop,status,books,instrument,quantity){
  if(status.passed)return 'This Combine is passed. Start the XFA from the journey.';
- if(status.closed)return 'This XFA is closed.';
+ if(status.closed)return status.closedForInactivity?'This XFA is closed for inactivity.':'This XFA is closed.';
  if(status.dailyLossReached)return 'Daily Loss Limit reached. Trading resumes next trading day.';
  if(!status.entriesAllowed)return 'No new positions after '+prop.rules.lastEntryTime+' Central until the market reopens.';
  const units=contractUse(prop.rules,books)+contractUnits(prop.rules,instrument,quantity);
@@ -217,4 +244,4 @@ function entryBlock(prop,status,books,instrument,quantity){
  if(units>max*prop.rules.microsPerMini)return 'Max '+max+' contracts ('+max*prop.rules.microsPerMini+' micros) for this account'+(prop.stage==='xfa'?' today, from the Scaling Plan.':'.');
  return null;
 }
-module.exports={propRulesStatus,xfaStatus,firstRealizedBreach,MLL_EXIT,DLL_EXIT,CLOSE_EXIT,PROP_EXITS,chicagoMinutes,entriesAllowed,mustFlatten,contractUnits,contractUse,combineStatus,effectiveTargetCents,entryBlock,tradeDay};
+module.exports={daysSinceLastTrade,propRulesStatus,xfaStatus,firstRealizedBreach,MLL_EXIT,DLL_EXIT,CLOSE_EXIT,PROP_EXITS,chicagoMinutes,entriesAllowed,mustFlatten,contractUnits,contractUse,combineStatus,effectiveTargetCents,entryBlock,tradeDay};

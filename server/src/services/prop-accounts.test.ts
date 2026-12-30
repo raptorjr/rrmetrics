@@ -125,3 +125,43 @@ test('a rule set edit does not change a journey that already pinned it', async (
   assert.equal((await call(owner, '/api/prop/journeys', 'POST', { name: 'Old', ruleSet: { id: own.id, version: 1 }, sizeKey: '50k', budget: 500,
     fees: { price: 0, reset: 95, activation: 0 }, practice: { requiredMarkets: ['MNQ'] } })).status, 404, 'only the current version starts new journeys');
 });
+
+test('XFAs run side by side up to the rule set limit; the trader can close one to free a place', async () => {
+  const { db, owner, other, call } = setup();
+  const template = (await call(owner, '/api/prop/rule-sets')).body.ruleSets[0];
+  assert.equal(template.rules.xfa.maxActive, 5); assert.equal(template.rules.xfa.inactivityDays, 30);
+  const own = await call(owner, '/api/prop/rule-sets', 'POST', { name: 'Two XFAs', rules: { ...template.rules, xfa: { ...template.rules.xfa, maxActive: 2 } } });
+  assert.equal(own.status, 201);
+  const created = await call(owner, '/api/prop/journeys', 'POST', { name: 'Side by side', ruleSet: { id: own.body.ruleSet.id, version: 1 }, sizeKey: '50k', budget: 2000,
+    fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'] } });
+  assert.equal(created.status, 201);
+  const id = created.body.journey.id, url = '/api/prop/journeys/' + id;
+  const pass = (accountId: string) => db.prepare("UPDATE prop_accounts SET status='passed' WHERE account_id=?").run(accountId);
+  const combine = (j: any) => j.accounts.filter((a: any) => a.stage === 'combine').at(-1);
+  let j = created.body.journey;
+  assert.equal(j.canNewCombine, false, 'one Combine at a time');
+  pass(combine(j).accountId);
+  j = (await call(owner, url)).body.journey;
+  assert.equal(j.xfaPending, true); assert.equal(j.canNewCombine, false, 'activate the passed Combine first');
+  assert.equal((await call(owner, url + '/new-combine', 'POST')).status, 409);
+  j = (await call(owner, url + '/xfa', 'POST', { payoutPath: 'standard' })).body.journey;
+  assert.equal(j.activeXfas, 1); assert.equal(j.canNewCombine, true, 'a new Combine runs beside the active XFA');
+  j = (await call(owner, url + '/new-combine', 'POST')).body.journey;
+  assert.deepEqual(j.accounts.map((a: any) => [a.stage, a.attempt, a.status]), [['combine', 1, 'passed'], ['xfa', 1, 'active'], ['combine', 2, 'active']]);
+  pass(combine(j).accountId);
+  j = (await call(owner, url + '/xfa', 'POST', { payoutPath: 'consistency' })).body.journey;
+  assert.equal(j.activeXfas, 2); assert.equal(j.xfaLimitReached, true); assert.equal(j.canNewCombine, false);
+  assert.equal((await call(owner, url + '/new-combine', 'POST')).status, 409, 'no Combine while every XFA place is taken');
+  assert.equal(j.over, false);
+  // Closing by hand: owner only, active XFAs only.
+  const first = j.accounts.find((a: any) => a.stage === 'xfa' && a.attempt === 1);
+  assert.equal((await call(other, url + '/close-xfa', 'POST', { accountId: first.accountId })).status, 404);
+  assert.equal((await call(owner, url + '/close-xfa', 'POST', { accountId: combine(j).accountId })).status, 404, 'only XFAs close by hand');
+  const closed = await call(owner, url + '/close-xfa', 'POST', { accountId: first.accountId });
+  assert.equal(closed.status, 200);
+  j = closed.body.journey;
+  assert.equal(j.accounts.find((a: any) => a.accountId === first.accountId).status, 'closed');
+  assert.equal(j.activeXfas, 1); assert.equal(j.canNewCombine, true);
+  assert.equal((await call(owner, url + '/close-xfa', 'POST', { accountId: first.accountId })).status, 409);
+  assert.equal(propAccountFor(db, 'owner', first.accountId)!.status, 'closed');
+});

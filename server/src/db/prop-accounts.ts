@@ -1,6 +1,6 @@
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
-import { createReplaySession, getReplaySession, propAccountTotals } from './replay-sessions';
+import { createReplaySession, getReplaySession, propAccountHasPosition, propAccountTotals } from './replay-sessions';
 
 // Simulated prop firm accounts (docs/VIRTUAL-PROP-ACCOUNTS.md). Firm rules
 // are data, never hard-coded behaviour: built-in templates are immutable
@@ -18,7 +18,10 @@ const cents = (x: number) => Math.round(x * 100);
 
 export type PropXfaSize = { scaling: { from: number; minis: number }[]; payoutCaps: { standard: number; standardWithDll: number; consistency: number; consistencyWithDll: number } };
 export type PropXfaRules = { payoutMinimum: number; profitSplit: number; payoutPercent: number;
-  standard: { winningDays: number; minDayProfit: number }; consistency: { tradingDays: number; bestDayPercent: number } };
+  standard: { winningDays: number; minDayProfit: number }; consistency: { tradingDays: number; bestDayPercent: number };
+  // Most XFAs open at once in one journey, and days without a trade after
+  // which an XFA closes. Missing means no limit.
+  maxActive?: number | null; inactivityDays?: number | null };
 export type PropSize = {
   key: string; label: string; startingBalance: number; profitTarget: number; maxLossLimit: number;
   maxMinis: number; dailyLossLimit: number | null;
@@ -38,10 +41,12 @@ export type PropRuleSet = { id: string; name: string; version: number; builtIn: 
 function validXfaRules(x: unknown): PropXfaRules | null {
   if (!record(x) || !positiveMoney(x.payoutMinimum) || !whole(x.profitSplit, 1, 100) || !whole(x.payoutPercent, 1, 100)
     || !record(x.standard) || !whole(x.standard.winningDays, 1, 100) || !money(x.standard.minDayProfit)
-    || !record(x.consistency) || !whole(x.consistency.tradingDays, 1, 100) || !whole(x.consistency.bestDayPercent, 1, 100)) return null;
+    || !record(x.consistency) || !whole(x.consistency.tradingDays, 1, 100) || !whole(x.consistency.bestDayPercent, 1, 100)
+    || (x.maxActive != null && !whole(x.maxActive, 1, 20)) || (x.inactivityDays != null && !whole(x.inactivityDays, 1, 365))) return null;
   return { payoutMinimum: x.payoutMinimum, profitSplit: x.profitSplit, payoutPercent: x.payoutPercent,
     standard: { winningDays: x.standard.winningDays, minDayProfit: x.standard.minDayProfit },
-    consistency: { tradingDays: x.consistency.tradingDays, bestDayPercent: x.consistency.bestDayPercent } };
+    consistency: { tradingDays: x.consistency.tradingDays, bestDayPercent: x.consistency.bestDayPercent },
+    maxActive: (x.maxActive as number | null | undefined) ?? null, inactivityDays: (x.inactivityDays as number | null | undefined) ?? null };
 }
 function validXfaSize(x: unknown, maxMinis: number): PropXfaSize | null {
   if (!record(x) || !Array.isArray(x.scaling) || !x.scaling.length || x.scaling.length > 20 || !record(x.payoutCaps)) return null;
@@ -98,7 +103,7 @@ const XFA_SIZES: PropXfaSize[] = [
   { scaling: [{ from: 0, minis: 3 }, { from: 1500, minis: 4 }, { from: 2000, minis: 5 }, { from: 3000, minis: 10 }, { from: 4500, minis: 15 }], payoutCaps: { standard: 5000, standardWithDll: 10000, consistency: 6000, consistencyWithDll: 12000 } },
 ];
 const TOPSTEP_XFA: PropXfaRules = { payoutMinimum: 125, profitSplit: 90, payoutPercent: 50,
-  standard: { winningDays: 5, minDayProfit: 150 }, consistency: { tradingDays: 3, bestDayPercent: 40 } };
+  standard: { winningDays: 5, minDayProfit: 150 }, consistency: { tradingDays: 3, bestDayPercent: 40 }, maxActive: 5, inactivityDays: 30 };
 const topstep = (product: string, price: Fee3, reset: Fee3, activation: number): PropRules => {
   const size = (i: number, key: string, label: string, start: number, target: number, mll: number, minis: number, dll: number): PropSize =>
     ({ key, label, startingBalance: start, profitTarget: target, maxLossLimit: mll, maxMinis: minis, dailyLossLimit: dll, fees: { price: price[i], reset: reset[i], activation }, xfa: XFA_SIZES[i] });
@@ -187,17 +192,27 @@ function journeyView(db: Db, row: JourneyRow) {
   const spent = ledger.filter(l => l.amount < 0).reduce((s, l) => s + cents(-l.amount), 0);
   const received = ledger.filter(l => l.kind === 'payout').reduce((s, l) => s + cents(l.amount), 0);
   const balance = row.budget_cents + ledger.reduce((s, l) => s + cents(l.amount), 0);
-  const latest = accounts.filter(a => a.stage === 'combine').at(-1), last = accounts.at(-1);
   const fees = JSON.parse(row.fees_json) as Fees;
-  // What the journey can do next: reset a failed Combine, activate the XFA
-  // of a passed one, or buy a new Combine after a lost XFA.
-  const canReset = last?.stage === 'combine' && last.status === 'failed' && rules.resetsAllowed && fees.reset != null && balance >= cents(fees.reset);
-  const xfaPending = last?.stage === 'combine' && last.status === 'passed' && !!rules.xfa;
-  const canStartXfa = xfaPending && balance >= cents(fees.activation);
-  const canNewCombine = last?.stage === 'xfa' && last.status === 'failed' && balance >= cents(fees.price);
-  const over = !!last && last.status === 'failed' && !canReset && !canNewCombine;
-  void latest;
-  return { id: row.id, name: row.name, ruleSet: { id: row.rule_set_id, version: row.rule_set_version }, rules, canReset, canStartXfa, xfaPending, canNewCombine, over,
+  // What the journey can do next. One Combine runs at a time; each passed
+  // Combine can activate one XFA, and XFAs may run side by side up to the
+  // rule set's limit. Reset a failed Combine, activate the XFA of a passed
+  // one, or buy a new Combine once the latest Combine has its XFA.
+  const latest = accounts.filter(a => a.stage === 'combine').at(-1);
+  const xfas = accounts.filter(a => a.stage === 'xfa');
+  const activeXfas = xfas.filter(a => a.status === 'active').length;
+  const maxXfas = rules.xfa?.maxActive ?? null;
+  const xfaRoom = maxXfas == null || activeXfas < maxXfas;
+  const latestUsed = latest?.status === 'passed' && xfas.some(x => x.parentAccountId === latest.accountId);
+  const canReset = latest?.status === 'failed' && rules.resetsAllowed && fees.reset != null && balance >= cents(fees.reset);
+  const xfaPending = latest?.status === 'passed' && !latestUsed && !!rules.xfa;
+  const canStartXfa = xfaPending && xfaRoom && balance >= cents(fees.activation);
+  const newCombineReady = latestUsed && xfaRoom;
+  const canNewCombine = newCombineReady && balance >= cents(fees.price);
+  const anyActive = accounts.some(a => a.status === 'active');
+  const over = !!latest && !anyActive && !xfaPending && !canReset && !canNewCombine;
+  const xfaLimitReached = !xfaRoom && (xfaPending || latestUsed);
+  return { id: row.id, name: row.name, ruleSet: { id: row.rule_set_id, version: row.rule_set_version }, rules, canReset, canStartXfa, xfaPending, canNewCombine, newCombineReady, over,
+    activeXfas, maxXfas, xfaLimitReached,
     size: rules.sizes.find(s => s.key === row.size_key)!, fees, options: JSON.parse(row.options_json) as Options,
     budget: row.budget_cents / 100, budgetLeft: balance / 100, feesPaid: spent / 100, payoutsReceived: received / 100,
     net: (received - spent) / 100, createdAt: row.created_at, endedAt: row.ended_at, accounts, ledger };
@@ -286,8 +301,8 @@ export function resetPropCombine(db: Db, owner: string, journeyId: string) {
   return db.transaction(() => {
     const journey = getPropJourney(db, owner, journeyId);
     if (!journey) return { error: 'Journey not found.', status: 404 } as const;
-    const last = journey.accounts.at(-1);
-    if (last?.stage !== 'combine' || last.status !== 'failed') return { error: 'Only a failed Combine can be reset.', status: 409 } as const;
+    const last = journey.accounts.filter(a => a.stage === 'combine').at(-1);
+    if (last?.status !== 'failed') return { error: 'Only a failed Combine can be reset.', status: 409 } as const;
     if (!journey.rules.resetsAllowed || journey.fees.reset == null) return { error: 'This rule set has no resets.', status: 409 } as const;
     if (!journey.canReset) return { error: 'The budget does not cover the reset.', status: 409 } as const;
     const { session, attempt } = openNext(db, owner, journey, 'combine', null);
@@ -304,8 +319,9 @@ export function startPropXfa(db: Db, owner: string, journeyId: string, raw: unkn
     const path = record(raw) ? raw.payoutPath : null;
     if (path !== 'standard' && path !== 'consistency') return { error: 'Choose a payout path.', status: 400 } as const;
     if (!journey.xfaPending) return { error: 'Only a passed Combine can start an XFA.', status: 409 } as const;
+    if (journey.xfaLimitReached) return { error: 'Most XFAs at once reached. Close an XFA first.', status: 409 } as const;
     if (!journey.canStartXfa) return { error: 'The budget does not cover the activation fee.', status: 409 } as const;
-    const combine = journey.accounts.at(-1)!;
+    const combine = journey.accounts.filter(a => a.stage === 'combine').at(-1)!;
     const { session, attempt } = openNext(db, owner, journey, 'xfa', combine.accountId);
     db.prepare('INSERT INTO prop_xfa_accounts(account_id,payout_path) VALUES(?,?)').run(session.accountId, path);
     charge(db, journeyId, session.accountId, 'activation', journey.fees.activation, 'XFA ' + attempt + ' activation');
@@ -317,13 +333,27 @@ export function newPropCombine(db: Db, owner: string, journeyId: string) {
   return db.transaction(() => {
     const journey = getPropJourney(db, owner, journeyId);
     if (!journey) return { error: 'Journey not found.', status: 404 } as const;
-    const last = journey.accounts.at(-1);
-    if (last?.stage !== 'xfa' || last.status !== 'failed') return { error: 'A new Combine follows a closed XFA.', status: 409 } as const;
+    if (journey.xfaLimitReached) return { error: 'Most XFAs at once reached. Close an XFA first.', status: 409 } as const;
+    if (!journey.newCombineReady) return { error: 'A new Combine follows the XFA of the latest Combine.', status: 409 } as const;
     if (!journey.canNewCombine) return { error: 'The budget does not cover a new Combine.', status: 409 } as const;
     const { session, attempt } = openNext(db, owner, journey, 'combine', null);
     charge(db, journeyId, session.accountId, 'subscription', journey.fees.price, 'Combine ' + attempt + (journey.rules.priceModel === 'monthly' ? ', first month' : ''));
     return { journey: getPropJourney(db, owner, journeyId)!, session };
   })();
+}
+// The trader may close an active XFA, for example to free a place. The
+// account becomes read-only; its trades and payouts stay.
+export function closePropXfa(db: Db, owner: string, journeyId: string, raw: unknown) {
+  const accountId = record(raw) && typeof raw.accountId === 'string' ? raw.accountId : null;
+  if (!accountId) return { error: 'Choose an XFA.', status: 400 } as const;
+  const journey = getPropJourney(db, owner, journeyId);
+  if (!journey) return { error: 'Journey not found.', status: 404 } as const;
+  const xfa = journey.accounts.find(a => a.accountId === accountId && a.stage === 'xfa');
+  if (!xfa) return { error: 'XFA not found.', status: 404 } as const;
+  if (xfa.status !== 'active') return { error: 'This XFA is already closed.', status: 409 } as const;
+  if (propAccountHasPosition(db, owner, accountId)) return { error: 'Close the open positions first.', status: 409 } as const;
+  db.prepare("UPDATE prop_accounts SET status='closed',ended_at=? WHERE account_id=? AND status='active'").run(new Date().toISOString(), accountId);
+  return { journey: getPropJourney(db, owner, journeyId)! };
 }
 export function safely<T>(run: () => T) {
   try { return run(); }
