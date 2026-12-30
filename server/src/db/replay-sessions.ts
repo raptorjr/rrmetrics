@@ -826,3 +826,14 @@ export function requestPropPayout(db:Db,owner:string,sessionId:string,raw:unknow
     return {prop:propLink(db,owner,accountId)!};
   })();
 }
+
+// Totals of a prop account over all its months, for the journey rows.
+export function propAccountTotals(db:Db,owner:string,accountId:string){
+  const {tradeDay}=require('../../../client/utils/propCombineRules') as {tradeDay:(t:Json)=>string};
+  const trades=accountRows(db,owner,accountId).flatMap(r=>allTrades(db,r.id));
+  const days=new Map<string,number>();
+  for(const t of trades)days.set(tradeDay(t),(days.get(tradeDay(t))??0)+Math.round(t.pnl*100));
+  const paid=db.prepare('SELECT COUNT(*) n,COALESCE(SUM(amount_cents),0) c FROM prop_payouts WHERE account_id=?').get(accountId) as {n:number;c:number};
+  return {tradingDays:days.size,tradeCount:trades.length,winningTradeCount:trades.filter(t=>t.pnl>0).length,decisiveTradeCount:trades.filter(t=>t.pnl!==0).length,
+    pnl:trades.reduce((n,t)=>n+Math.round(t.pnl*100),0)/100,bestDay:Math.max(0,...days.values())/100,payouts:paid.n,paidOut:paid.c/100};
+}

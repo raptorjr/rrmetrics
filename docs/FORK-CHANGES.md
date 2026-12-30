@@ -1,3 +1,9 @@
+## Prop journeys in the Virtual account list (2026-12-30)
+
+- Owner decision: a prop journey is one entry in the Virtual Trading list, mixed in with virtual accounts and backtests. Its row shows the budget, budget left, net result, trades, win rate, trading days and what the journey is doing now, with Reset, Start XFA, New Combine and Add money on the row.
+- Expanding it shows its Combines and XFAs as child rows, each like a virtual account (play, months, statistics, delete) but labelled "Combine 2" or "XFA 1 · Standard" with trading days and how it ended, for example "Passed in 6 trading days" or "Closed after 18 trading days · Maximum Loss Limit · 2 payouts $1,800".
+- The separate Prop journeys section above the list is gone. The journey API now returns per-account trading days, trades, P/L, best day and payouts.
+
 ## Prop journeys, stage 2: Express Funded Account (2026-12-29)
 
 - After a passed Combine the journey offers **Start XFA** (activation fee from the budget) with a choice of payout path, Standard or Consistency, fixed for that XFA.

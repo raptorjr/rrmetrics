@@ -1,6 +1,6 @@
 import type { Db } from './connection';
 import { randomUUID } from 'node:crypto';
-import { createReplaySession, getReplaySession } from './replay-sessions';
+import { createReplaySession, getReplaySession, propAccountTotals } from './replay-sessions';
 
 // Simulated prop firm accounts (docs/VIRTUAL-PROP-ACCOUNTS.md). Firm rules
 // are data, never hard-coded behaviour: built-in templates are immutable
@@ -169,7 +169,7 @@ export function deletePropRuleSet(db: Db, owner: string, id: string, raw: unknow
   return { deleted: true as const };
 }
 
-type JourneyRow = { id: string; name: string; rule_set_id: string; rule_set_version: number; rules_json: string; size_key: string;
+type JourneyRow = { id: string; user_id: string; name: string; rule_set_id: string; rule_set_version: number; rules_json: string; size_key: string;
   budget_cents: number; fees_json: string; options_json: string; created_at: string; ended_at: string | null };
 type Fees = { price: number; reset: number | null; activation: number };
 type Options = { dailyLossLimit: boolean; practice?: Json };
@@ -182,7 +182,8 @@ function journeyView(db: Db, row: JourneyRow) {
     FROM prop_accounts p JOIN replay_accounts a ON a.id=p.account_id LEFT JOIN prop_xfa_accounts x ON x.account_id=p.account_id
     WHERE p.journey_id=? ORDER BY p.started_at,p.rowid`).all(row.id) as Json[])
     .map(a => ({ accountId: a.account_id, name: a.name, stage: a.stage, attempt: a.attempt, parentAccountId: a.parent_account_id,
-      status: a.status, startedAt: a.started_at, endedAt: a.ended_at, ...(a.stage === 'xfa' ? { payoutPath: a.payout_path } : {}) }));
+      status: a.status, startedAt: a.started_at, endedAt: a.ended_at, ...(a.stage === 'xfa' ? { payoutPath: a.payout_path } : {}),
+      ...propAccountTotals(db, row.user_id, a.account_id) }));
   const spent = ledger.filter(l => l.amount < 0).reduce((s, l) => s + cents(-l.amount), 0);
   const received = ledger.filter(l => l.kind === 'payout').reduce((s, l) => s + cents(l.amount), 0);
   const balance = row.budget_cents + ledger.reduce((s, l) => s + cents(l.amount), 0);
