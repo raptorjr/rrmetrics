@@ -177,7 +177,7 @@ test('routine provider verification stays out of the trading panel; diagnostics 
  const p=read('../components/pages/PracticeEntryTicket.jsx');
  assert.match(p,/useState\(true\),fastEnabledRef=useRef\(true\)/);
  assert.match(p,/void settleAcknowledged\(s,c,task,measured,captureStarted\)/);
- assert.match(p,/blocked&&!settling&&/);assert.match(p,/settling&&settlingSlow\?\{text:/);
+ assert.match(p,/blocked&&!settling&&/);assert.match(p,/workLong\?\{text:/);
  assert.match(p,/preflightSource:ack.preflightSource/);assert.match(p,/fastFallbackReason:ack.fastFallbackReason/);
  assert.doesNotMatch(p,/Submitting Practice order…|Provider acknowledged ·.*Verifying outcome/);
  assert.match(p,/if\(verified.problem\)setError\(verified.problem\)/);
@@ -299,7 +299,11 @@ test('Close all: "everything is closed" goes by itself after 6 s, a problem stay
 });
 test('ticket: messages float or cover the Buy/Sell row instead of pushing controls; no trading-closed line; hidden orders stay out of Working orders',()=>{
  const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
- assert.match(p,/connected&&!marketReady&&!ownedTarget&&!\['market-closed','market-checking'\]\.includes\(readiness\.code\)\?\{text:'Paused · '\+readiness\.reason\}/);
+ assert.match(p,/pausedNow=connected&&!marketReady&&!ownedTarget&&!\['market-closed','market-checking'\]\.includes\(readiness\.code\)/);
+ assert.match(p,/:pausedLong\?\{text:'Paused · '\+readiness\.reason\}/);
+ // Routine work has a text only once it lasts, and never decides about trading.
+ for(const name of ['otherOrder','work','connecting','prefs','release','account','paused'])assert.match(p,new RegExp(name+'Long=useLasting\\('));
+ assert.match(p,/const unavailable=!!\(reservation\?\.busy&&!reservation\.owned\)\|\|/);
  assert.match(p,/ notice=\{ticketNotice\} toast=\{ticketToast\}/);
  assert.match(p,/<OpenTradingPositions [^\n]*orders=\{orders\.filter\(o=>!bracketHidden\(o\)\)\.map\(/);
  // Success receipts, the Close all note and the working-orders help line are gone.
