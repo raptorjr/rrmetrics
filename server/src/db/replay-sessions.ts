@@ -295,6 +295,21 @@ export function replayAnalytics(db: Db, owner: string) {
         status:s.status,progress:s.progress,instrument:singleInstrument(cp??null),
         position:cp?.position??null,...([2,3].includes(cp?.version)?{executionVersion:cp.version,executionIntervals:Object.fromEntries(cp.cursor.sources.map((source:Json)=>[source.key,source.intervalSeconds])),positions:executionSummary(cp).positions}:{}),trades:entry.trades??[]};
     });
+    // A prop journey is also offered as one virtual account: its Combines and
+    // XFAs in journey order, renumbered as consecutive periods.
+    const journeys=db.prepare('SELECT id,name FROM prop_journeys WHERE user_id=? ORDER BY created_at').all(owner) as {id:string;name:string}[];
+    for(const j of journeys){
+      const ids=(db.prepare('SELECT account_id FROM prop_accounts WHERE journey_id=? ORDER BY started_at,rowid').all(j.id) as {account_id:string}[]).map(r=>r.account_id);
+      const periods=ids.flatMap(id=>practicePeriods.filter(p=>p.accountId===id));
+      const members=ids.map(id=>accounts.find(a=>a.id===id)).filter(Boolean) as Json[];
+      if(!periods.length||!members.length)continue;
+      const id='journey:'+j.id,all=ids.flatMap(a=>(membersByAccount.get(a)??[]).flatMap(s=>s.trades??[]));
+      const outcomes=calculateTradeStats(all),last=members.at(-1)!;
+      accounts.push({...last,id,accountId:id,name:j.name+' · journey',accountName:j.name+' · journey',key:'replay::'+id,journeyId:j.id,
+        startingBalance:members[0].startingBalance,realizedPnl:members.reduce((n,a)=>n+a.realizedPnl,0),
+        tradeCount:all.length,winRate:outcomes.winRate,winningTradeCount:outcomes.wins,decisiveTradeCount:outcomes.wins+outcomes.losses} as any);
+      periods.forEach((p,i)=>practicePeriods.push({...p,accountId:id,sequence:i+1}));
+    }
     return {accounts,trades,...(practicePeriods.length?{practicePeriods}:{})};
   })();
 }
