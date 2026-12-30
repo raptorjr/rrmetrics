@@ -22,7 +22,7 @@ async function run(){
    const context=await browser.newContext({viewport,locale:'en-US',serviceWorkers:'block',deviceScaleFactor:2}),page=await context.newPage(),errors=[],posts=[];
    page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
    const state={journeys:[]};
-   const journey=(over={})=>({id:'j1',name:'Topstep 50K',rules:ruleSets[0].rules,size:ruleSets[0].rules.sizes[0],fees:{price:49,reset:49,activation:149},budget:1000,budgetLeft:951,feesPaid:49,payoutsReceived:0,net:-49,canReset:false,over:false,
+   const journey=(over={})=>({id:'j1',name:'Topstep 50K',rules:ruleSets[0].rules,size:ruleSets[0].rules.sizes[0],fees:{price:49,reset:49,activation:149},budget:1000,budgetLeft:951,feesPaid:49,payoutsReceived:0,net:-49,canReset:false,over:false,ledger:[{id:1,kind:'subscription',amount:-49,note:'Combine 1, first month',accountId:'a1'}],
     accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'active',tradingDays:3,tradeCount:5,winningTradeCount:3,decisiveTradeCount:5}],...over});
    await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url()),p=url.pathname;
@@ -97,6 +97,12 @@ async function run(){
    await page.getByRole('dialog').getByRole('button',{name:'Add',exact:true}).click();
    await list.getByText('$1,002').waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/deposit',{amount:100}]);
+   await list.getByRole('button',{name:'Summary'}).click();
+   const summary=page.getByRole('dialog');
+   await summary.getByText('Pass rate').waitFor();await summary.getByText('Combine 1, first month').waitFor();
+   await summary.getByRole('region',{name:'Combines'}).getByText('0 passed · 1 failed').waitFor();
+   await shot('3b-summary');
+   await summary.getByRole('button',{name:'Close'}).click();
    await shot('3-after-reset');
    // XFA card: history of four winning days; today -300 closed. Standard needs five.
    const xfa=page.locator('[data-xfa]');

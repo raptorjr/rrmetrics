@@ -3,6 +3,7 @@ const {useState,useEffect,useRef}=React;
 const {AppModal}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
 const {authFetch}=require('../../helper');
+const {journeySummary}=require('../../utils/propJourneySummary');
 
 // Simulated prop firm journeys (docs/VIRTUAL-PROP-ACCOUNTS.md): creation
 // dialog and the journey list on the Virtual Trading page.
@@ -98,6 +99,7 @@ const statusTone={active:'text-text-secondary',passed:'text-positive',failed:'te
 // dialogs, shared by the journey rows of the Virtual Trading list.
 function usePropJourneyActions({disabled,onOpened,onChanged}){
  const [xfaFor,setXfaFor]=useState(null),[payoutPath,setPayoutPath]=useState('standard');
+ const [summary,setSummary]=useState(null);
  const [deposit,setDeposit]=useState(null),[amount,setAmount]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const lock=useRef(false);
  const run=async(fn)=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');try{await fn();}catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}};
@@ -107,8 +109,10 @@ function usePropJourneyActions({disabled,onOpened,onChanged}){
   {j.xfaPending&&<button type="button" className={primary+small} disabled={disabled||busy||!j.canStartXfa} onClick={()=>{setPayoutPath('standard');setXfaFor(j);}}>Start XFA{j.fees.activation>0?' · '+money(j.fees.activation):''}</button>}
   {j.canNewCombine&&<button type="button" className={primary+small} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/new-combine');onChanged();onOpened(r.session);})}>New Combine · {money(j.fees.price)}</button>}
   <button type="button" className={secondary+small} disabled={disabled||busy} onClick={()=>{setAmount('');setDeposit(j);}}>Add money</button>
+  <button type="button" className={secondary+small} onClick={()=>setSummary(j)}>Summary</button>
  </div>;
  const modals=<>
+  {summary&&<PropJourneySummary journey={summary} onClose={()=>setSummary(null)}/>}
   {error&&<AppModal title="Prop journey" onCancel={()=>setError('')}><p role="alert" className="text-sm text-negative">{error}</p><div className="flex justify-end mt-3"><button type="button" className={secondary} onClick={()=>setError('')}>Close</button></div></AppModal>}
   {xfaFor&&<AppModal title="Start the Express Funded Account" busy={busy} onCancel={()=>{if(!lock.current)setXfaFor(null);}}><form className="space-y-3" onSubmit={e=>{e.preventDefault();void run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(xfaFor.id)+'/xfa',{payoutPath});setXfaFor(null);onChanged();onOpened(r.session);});}}>
    <p className="text-sm text-text-secondary">The XFA starts at a $0 balance with a {money(xfaFor.size.maxLossLimit)} Maximum Loss Limit and the Scaling Plan. Choose how you want to earn payouts; it is fixed for this XFA.</p>
@@ -122,6 +126,41 @@ function usePropJourneyActions({disabled,onOpened,onChanged}){
   </form></AppModal>}
  </>;
  return {actions,modals};
+}
+
+// Journey summary: what the prop path cost and paid, and how the Combines
+// and XFAs went, in trading days rather than calendar months.
+function PropJourneySummary({journey:j,onClose}){
+ const s=journeySummary(j);
+ const Stat=({label,value,hint})=><div className="rounded-lg border border-border p-2"><div className="text-[11px] text-text-secondary">{label}</div><div className="text-sm font-semibold tabular-nums">{value}</div>{hint&&<div className="text-[11px] text-text-muted">{hint}</div>}</div>;
+ const days=n=>n==null?'—':n+(n===1?' day':' days');
+ let balance=j.budget;
+ const rows=j.ledger.map(l=>{balance+=l.amount;return {...l,balance};});
+ return <AppModal title={j.name+' · summary'} onCancel={onClose}><div className="space-y-4 text-sm">
+  <section className="space-y-2" aria-label="Money"><h4 className="font-semibold">Money</h4>
+   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+    <Stat label="Net" value={money(j.net)} hint={'payouts minus fees'}/><Stat label="Budget left" value={money(j.budgetLeft)} hint={'of '+money(j.budget)+(s.deposits?' + '+money(s.deposits)+' added':'')}/>
+    <Stat label="Fees" value={money(j.feesPaid)} hint={[s.fees.subscription&&'subscriptions '+money(s.fees.subscription),s.fees.reset&&'resets '+money(s.fees.reset),s.fees.activation&&'activations '+money(s.fees.activation)].filter(Boolean).join(' · ')||null}/>
+    <Stat label="Payouts received" value={money(j.payoutsReceived)} hint={s.payouts?s.payouts+(s.payouts===1?' payout':' payouts')+' of '+money(s.paidOut):null}/>
+   </div></section>
+  <section className="space-y-2" aria-label="Combines"><h4 className="font-semibold">Combines</h4>
+   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+    <Stat label="Attempts" value={s.combines} hint={s.passed+' passed · '+s.failed+' failed'}/><Stat label="Pass rate" value={s.passRate==null?'—':s.passRate+'%'}/>
+    <Stat label="Days to pass" value={days(s.daysToPass)} hint="average trading days"/><Stat label="Days to fail" value={days(s.daysToFail)} hint={s.failed?'Maximum Loss Limit':null}/>
+   </div></section>
+  {s.xfas>0&&<section className="space-y-2" aria-label="Express Funded Accounts"><h4 className="font-semibold">Express Funded Accounts</h4>
+   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+    <Stat label="XFAs" value={s.xfas} hint={s.xfaClosed+' closed'}/><Stat label="Lasted" value={days(s.xfaDays)} hint="average trading days"/>
+    <Stat label="Payouts" value={s.payouts} hint={money(s.paidOut)+' gross'}/><Stat label="You received" value={money(j.payoutsReceived)}/>
+   </div></section>}
+  <section className="space-y-2" aria-label="Ledger"><h4 className="font-semibold">Ledger</h4>
+   <div className="max-h-56 overflow-auto"><table className="w-full text-xs"><thead className="text-text-muted"><tr><th className="text-left p-1">Entry</th><th className="text-right p-1">Amount</th><th className="text-right p-1">Budget</th></tr></thead>
+    <tbody><tr className="border-t border-border"><td className="p-1">Starting budget</td><td/><td className="p-1 text-right tabular-nums">{money(j.budget)}</td></tr>
+     {rows.map(l=><tr key={l.id} className="border-t border-border"><td className="p-1">{l.note||l.kind}</td><td className={'p-1 text-right tabular-nums '+(l.amount<0?'text-negative':'text-positive')}>{money(l.amount)}</td><td className="p-1 text-right tabular-nums">{money(l.balance)}</td></tr>)}</tbody></table></div>
+  </section>
+  <p className="text-xs text-text-secondary">The journey's trades are in Dashboard and Analytics as the virtual account "{j.name} · journey".</p>
+  <div className="flex justify-end"><button type="button" className={secondary} onClick={onClose}>Close</button></div>
+ </div></AppModal>;
 }
 
 // What a journey or one of its accounts is doing now, in a few words.
@@ -158,4 +197,4 @@ function PropJourneyRow({journey:j,expanded,onToggle,actions}){
   <td className="p-3 text-right">{actions(j)}</td>
  </tr>;
 }
-module.exports={PropJourneyDialog,PropJourneyRow,usePropJourneyActions,journeyProgress,accountSummary,accountLabel};
+module.exports={PropJourneySummary,PropJourneyDialog,PropJourneyRow,usePropJourneyActions,journeyProgress,accountSummary,accountLabel};

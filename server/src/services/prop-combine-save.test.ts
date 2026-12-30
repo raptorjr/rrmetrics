@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getReplaySession, saveMultiMarketReplaySession, createReplaySession, requestPropPayout } from '../db/replay-sessions';
+import { getReplaySession, saveMultiMarketReplaySession, createReplaySession, requestPropPayout, replayAnalytics } from '../db/replay-sessions';
 import { createPropJourney, writePropRuleSet, listPropRuleSets, getPropJourney, resetPropCombine, depositPropBudget, startPropXfa, newPropCombine } from '../db/prop-accounts';
 import { writeOhlcvBarsToParquet } from './market-data-parquet';
 import { selectPagedReplayDatasets, pagedReplayFingerprint } from './replay-source-validation';
@@ -229,6 +229,13 @@ test('a passed Combine activates an XFA at $0; a payout pays the trader share in
     assert.equal(pay(500).status, 409, 'the winning-day count restarted');
     const after = getReplaySession(db as any, 'owner', x.session.id)!;
     assert.deepEqual((after.prop as any).payouts, paid.prop.payouts);
+    // Analytics offers the whole journey as one virtual account: Combine then XFA, renumbered.
+    const analytics = replayAnalytics(db as any, 'owner') as any;
+    const journeyAccount = analytics.accounts.find((a: any) => a.id === 'journey:' + combine.journeyId);
+    assert.equal(journeyAccount.name, 'J · journey'); assert.equal(journeyAccount.tradeCount, 2); assert.equal(journeyAccount.mode, 'practice');
+    const periods = analytics.practicePeriods.filter((p: any) => p.accountId === journeyAccount.id);
+    assert.deepEqual(periods.map((p: any) => [p.id, p.sequence]), [[combine.session.id, 1], [x.session.id, 2]]);
+    assert.equal(analytics.practicePeriods.filter((p: any) => p.accountId === combine.session.accountId).length, 1, 'the accounts stay as they are');
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

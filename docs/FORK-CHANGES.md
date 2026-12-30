@@ -1,3 +1,8 @@
+## Prop journeys, stage 3: summary and analytics (2026-12-30)
+
+- **Summary** on the journey row opens the journey summary: net result, budget left (and money added), fees by kind, payouts received; Combine attempts, pass rate, average trading days to pass and to fail; XFAs, how many trading days they lasted, payouts taken; and the full ledger with the running budget.
+- Dashboard and Analytics offer each journey as one virtual account, "<name> · journey": its Combines and XFAs in journey order as consecutive periods, so all its trades can be reviewed together. The individual accounts stay available as before.
+
 ## Prop journeys continue on one timeline (2026-12-30)
 
 - A reset, a new XFA after a pass and a new Combine after a lost XFA now start at the next trading day's open (17:00 Central) after the previous account's last replay moment, in the same historical month (owner decision: next trading day). If less than a full trading day is left in that month, the next account starts on the journey's next month instead.
