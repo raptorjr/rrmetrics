@@ -3,7 +3,9 @@
 - A reset, a new XFA after a pass and a new Combine after a lost XFA now start at the next trading day's open (17:00 Central) after the previous account's last replay moment, in the same historical month (owner decision: next trading day). If less than a full trading day is left in that month, the next account starts on the journey's next month instead.
 - All accounts of a journey share its month order, so a month already played by the journey is not drawn again before the pool is used up.
 - Blind practice: the price shift belongs to the journey and month, so the next account's prices line up with the previous account's.
-- The next account's chart layout and settings come from the previous account's last month, as between months of one account. Drawings still do not carry over.
+- The next account's chart layout and settings come from the previous account's last month, as between months of one account.
+- When it continues inside the same month, the previous account's drawings come along too, matched by market (chart symbol names differ per session with hidden dates). Months of an ordinary account still start without drawings.
+- Hidden dates: an account that starts inside a month numbers its days from the month's start, so Day 09 follows Day 08.
 
 ## Prop journeys in the Virtual account list (2026-12-30)
 

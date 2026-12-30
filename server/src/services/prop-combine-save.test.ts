@@ -192,7 +192,11 @@ test('a passed Combine activates an XFA at $0; a payout pays the trader share in
     const combine = await openCombine(db, bars, { id: own.ruleSet.id, version: 1 });
     assert.equal((startPropXfa(db as any, 'owner', combine.journeyId, { payoutPath: 'standard' }) as any).status, 409, 'not passed yet');
     let r = await winDay(combine.merged, combine.r, combine.ctx, combine.session);
-    assert.deepEqual(await saveMultiMarketReplaySession(db as any, 'owner', combine.session.id, payload(r.state, r.cursor, 0), dir), { revision: 1 });
+    // A level drawn in the Combine comes along to the XFA in the same month.
+    const drawn = payload(r.state, r.cursor, 0) as any;
+    const level = { id: 'level-1', type: 'horizontalLine', points: [{ time: atMove(combine.session, 1), price: 20100 }] };
+    drawn.checkpoint.layout = { ...drawn.checkpoint.layout, rrDrawings: { MNQ: [level] } };
+    assert.deepEqual(await saveMultiMarketReplaySession(db as any, 'owner', combine.session.id, drawn, dir), { revision: 1 });
     assert.equal((startPropXfa(db as any, 'owner', combine.journeyId, { payoutPath: 'weekly' }) as any).status, 400);
     const started = startPropXfa(db as any, 'owner', combine.journeyId, { payoutPath: 'standard' }) as any;
     assert.equal(started.session.startingBalance, 50000);
@@ -208,6 +212,7 @@ test('a passed Combine activates an XFA at $0; a payout pays the trader share in
     const xStart = Date.parse(x.session.startTime) / 1000;
     assert.equal(chicagoMinutes(xStart), 17 * 60, '17:00 Central'); assert.ok(xStart > atMove(combine.session, 4) && xStart < atMove(combine.session, 0) + 86400, 'the same evening');
     assert.equal(x.session.endTime, combine.session.endTime);
+    assert.deepEqual((x.session.priorSetup as any).drawingsByMarket, { 'MNQ::': [level] });
     // It starts on the Scaling Plan's lowest tier: 2 minis = 20 micros.
     let xr = await step(x.merged, x.r, x.ctx, (v: any) => v.state.clock >= atMove(x.session, 1, 9));
     assert.match((await submitLifecycleOrder(x.merged, xr.state, xr.cursor, 'MNQ::', { type: 'market', direction: 'long', quantity: 21 }, x.ctx)).error, /Max 2 contracts/);

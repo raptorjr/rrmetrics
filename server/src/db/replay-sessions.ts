@@ -175,7 +175,7 @@ function view(db: Db, row: Row, full = false) {
   const prop=propLink(db,row.user_id,m.accountId);
   return { id: row.id, accountId:m.accountId, accountName:m.accountName, accountStartingBalance:m.accountStartingBalanceCents/100,
     requiredMarkets:m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):null,
-    mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices,...(prop&&m.monthPoolJson?{seed:prop.journeyId+'|'+poolMonthOf(JSON.parse(m.monthPoolJson),row.start_time)}:{})}:null,
+    mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices,...(prop&&m.monthPoolJson?{seed:prop.journeyId+'|'+poolMonthOf(JSON.parse(m.monthPoolJson),row.start_time),dayStart:poolMonthOf(JSON.parse(m.monthPoolJson),row.start_time)}:{})}:null,
     mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':failed?'liquidating':'active',
     canContinue:m.mode==='practice' && !sealed && finished && !depleted && !failed && Math.round(row.starting_balance_cents+realized*100)>0 && (!prop||prop.status==='active'),
     prop:prop?{...prop,...(full?{history:propHistory(db,row.user_id,m.accountId,row.id)}:{})}:null,
@@ -210,6 +210,10 @@ export function getReplaySession(db: Db, owner: string, session: string) {
     // A journey's next account continues from the previous account's last month.
     const previous=detail.sequence>1?accountRows(db,owner,detail.accountId)[detail.sequence-2]:previousJourneySession(db,owner,detail.accountId);
     const c=previous?.checkpoint_json?JSON.parse(previous.checkpoint_json):null;
+    // A journey account that continues inside the same month keeps the
+    // previous account's drawings, by market (chart symbols are per session).
+    const pool=JSON.parse(membership(db,rowFor(db,owner,detail.id)!).monthPoolJson||'[]') as PracticeMonth[];
+    const continuesMonth=detail.sequence===1&&!!previous&&!!c&&pool.length>0&&poolMonthOf(pool,previous.start_time)===poolMonthOf(pool,detail.startTime);
     if(c){
       strategyRef=c.strategyChecklist??null;
       const l=c.layout;
@@ -223,7 +227,18 @@ export function getReplaySession(db: Db, owner: string, session: string) {
           ...(typeof cell.indicatorLegendCollapsed==='boolean'?{indicatorLegendCollapsed:cell.indicatorLegendCollapsed}:{}),
           chart:chart?{version:chart.version,chartType:chart.chartType,chartTypeOptions:chart.chartTypeOptions,overrides:chart.overrides,locale:chart.locale,indicators,drawings:[],orders:[],positions:[],alerts:[]}:null};
       });
-      priorSetup={marketKey:[2,3].includes(c.version)?null:c.marketKey,speed:c.speed,speedMode:c.speedMode,timeframe:[2,3].includes(c.version)?null:c.timeframe,quantity:c.quantity,quantityPresets:c.quantityPresets,
+      const drawingsByMarket:Record<string,Json[]>={};
+      if(continuesMonth&&l?.rrMultiSymbol){
+        for(const [symbol,list] of Object.entries((l.rrDrawings??{}) as Record<string,unknown>)){
+          const key=l.rrContextSources?.[symbol]?.marketKey;
+          if(typeof key==='string'&&Array.isArray(list))drawingsByMarket[key]=list as Json[];
+        }
+        for(const cell of Array.isArray(l.cells)?l.cells:[]){
+          const key=l.rrContextSources?.[cell.symbol]?.marketKey;
+          if(typeof key==='string'&&!drawingsByMarket[key]&&Array.isArray(cell.chart?.drawings))drawingsByMarket[key]=cell.chart.drawings;
+        }
+      }
+      priorSetup={...(Object.keys(drawingsByMarket).length?{drawingsByMarket}:{}),marketKey:[2,3].includes(c.version)?null:c.marketKey,speed:c.speed,speedMode:c.speedMode,timeframe:[2,3].includes(c.version)?null:c.timeframe,quantity:c.quantity,quantityPresets:c.quantityPresets,
         ...([2,3].includes(c.version)?{executionVersion:c.version}:{}),
         layout:l?.kind==='grid'&&cells.length?{v:1,kind:'grid',layout:l.layout,active:l.active,sync:l.sync,cells}:null};
     }
