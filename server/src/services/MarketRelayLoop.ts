@@ -10,9 +10,10 @@ type Loop={
  wait:(ms:number)=>Promise<void>;
  sleep:(ms:number)=>Promise<void>;
  active:()=>boolean;
- // Drains pending notices; returns whether the frame has events.
- next:()=>{events:unknown[]};
- write:(batch:{events:unknown[]})=>Promise<void>;
+ // Drains pending notices. `due`: a heartbeat is written in any case. A
+ // changed price-feed state is written at once, without waiting for one.
+ next:(due:boolean)=>{events:unknown[];feed?:unknown};
+ write:(batch:{events:unknown[];feed?:unknown})=>Promise<void>;
  now?:()=>number;
  minFrameMs?:number;checkMs?:number;heartbeatMs?:number;
 };
@@ -24,7 +25,7 @@ export async function runMarketRelayLoop({wait,sleep,active,next,write,now=()=>p
   const spacing=minFrameMs-(now()-lastWrite);
   if(spacing>0)await sleep(spacing);
   if(!active())break;
-  const batch=next();
-  if(batch.events.length||now()-lastWrite>=heartbeatMs){await write(batch);lastWrite=now();}
+  const due=now()-lastWrite>=heartbeatMs,batch=next(due);
+  if(batch.events.length||batch.feed||due){await write(batch);lastWrite=now();}
  }
 }

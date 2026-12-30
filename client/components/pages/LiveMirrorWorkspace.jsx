@@ -4,6 +4,7 @@ const {AppModal}=require('../shared/AppModal');
 const ChartNotice=require('./ChartNotice');
 const ChartStatusInfo=require('../shared/ChartStatusInfo');
 const useWorkspaceFullscreen=require('../shared/useWorkspaceFullscreen');
+const {marketFaultText}=require('../../utils/marketFault');
 const {chartStatusInfo}=require('../../utils/chartFullScreen');
 const {accountMaxAgeMs}=require('../../utils/accountFreshness');
 const {markWaiting,waitingBook,waitingGesture,otherMarketsToSettle,pendingWaitingBook,waitingPendingOver,settlingBracket,SETTLE_DISPLAY_MS}=require('../../utils/practiceWaitingEntries');
@@ -328,8 +329,8 @@ function LiveMirrorWorkspace({onTradingAccounts,restoring=false,onStartup,snapsh
    </div>:<>
     <div className="relative flex flex-1 min-w-0 min-h-0 items-center justify-center p-6 text-center"><div role="status" className="space-y-2">{chartLoading&&<div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-accent border-t-transparent"/>}<p className="text-sm font-semibold text-text-secondary">{restoring?'Checking access…':locked?'Unlock Live':layoutError||chartStatus}</p>{!locked&&chartEnabled&&<button type="button" className="text-xs underline" onClick={()=>setChartRevision(n=>n+1)}>Retry charts</button>}</div></div>
    </>}
-   {chartReady&&gridReady&&(layoutError||(layout&&!compatibleLiveLayout(layout,chartData.markets))||/disconnected|unavailable|revoked|failed/i.test(chartStatus))&&<div role="status" className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-warning">
-    {/disconnected|unavailable|revoked|failed/i.test(chartStatus)&&<><span>Market data unavailable</span>{isStreamingMode(transport)&&<button type="button" className="underline" onClick={()=>sourceRef.current?.reconnect?.()}>Reconnect charts</button>}</>}
+   {chartReady&&gridReady&&(layoutError||(layout&&!compatibleLiveLayout(layout,chartData.markets))||marketFaultText(chartStatus))&&<div role="status" className="shrink-0 border-t border-border px-3 py-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-warning">
+    {marketFaultText(chartStatus)&&<><span>{marketFaultText(chartStatus)}</span>{isStreamingMode(transport)&&<button type="button" className="underline" onClick={()=>sourceRef.current?.reconnect?.()}>Reconnect charts</button>}</>}
     {layoutError&&<><span>{layoutError}</span><button type="button" className="underline" disabled={layoutSaving} onClick={()=>layoutLoaded?void saveLayout(true):setChartRevision(n=>n+1)}>Retry layout</button></>}
     {layout&&!compatibleLiveLayout(layout,chartData.markets)&&<><span>Saved layout contains unavailable contracts.</span><button type="button" className="underline" disabled={layoutSaving||!layoutLoaded} onClick={()=>void saveLayout(true,true)}>Replace saved layout</button></>}
    </div>}

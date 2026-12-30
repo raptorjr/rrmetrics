@@ -299,7 +299,7 @@ test('Close all: "everything is closed" goes by itself after 6 s, a problem stay
 });
 test('ticket: messages float or cover the Buy/Sell row instead of pushing controls; no trading-closed line; hidden orders stay out of Working orders',()=>{
  const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
- assert.match(p,/connected&&!marketReady&&!ownedTarget&&readiness\.code!=='market-closed'\?\{text:'Paused · '\+readiness\.reason\}/);
+ assert.match(p,/connected&&!marketReady&&!ownedTarget&&!\['market-closed','market-checking'\]\.includes\(readiness\.code\)\?\{text:'Paused · '\+readiness\.reason\}/);
  assert.match(p,/ notice=\{ticketNotice\} toast=\{ticketToast\}/);
  assert.match(p,/<OpenTradingPositions [^\n]*orders=\{orders\.filter\(o=>!bracketHidden\(o\)\)\.map\(/);
  // Success receipts, the Close all note and the working-orders help line are gone.

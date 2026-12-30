@@ -185,7 +185,7 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
  // Everything below is invisible while the phone shows only the chart, so the
  // workspace also gets the one message that matters.
  const hiddenMessage=hiddenTicketMessage({blocked,busy,settling,settlingSlow,owned:guard.owns(),otherMarket:blocked&&!guard.owns()&&!canRecover,error,result,closeAll:closeAllResult,otherDevice:reservation?.busy===true&&!reservation.owned,trailWarning});
- const messageText=hiddenMessage?.text??'',messageSticky=hiddenMessage?.sticky===true,ticketPaused=connected&&!marketReady&&!ownedTarget;
+ const messageText=hiddenMessage?.text??'',messageSticky=hiddenMessage?.sticky===true,ticketPaused=connected&&!marketReady&&readiness.code!=='market-checking'&&!ownedTarget;
  useEffect(()=>{onTicketMessage?.(messageText?{text:messageText,sticky:messageSticky}:null);return()=>onTicketMessage?.(null);},[messageText,messageSticky,onTicketMessage]);
  useEffect(()=>{onTicketState?.({locked:blocked&&!settling&&!busy,paused:ticketPaused});return()=>onTicketState?.(null);},[blocked,busy,settling,ticketPaused,onTicketState]);
  function disconnect(){
@@ -310,7 +310,7 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
   :reservation?.localReservation&&!reservation.sameScope?{text:'Reopen the earlier account and market to finish its order.'}
   :reservation?.canRetryRelease&&reservation.owned&&!busy&&!settling&&!blocked?{text:'Order reservation awaiting release.',action:<button type="button" className="shrink-0 underline" onClick={()=>void guard.retryRelease().then(()=>guard.status()).then(setReservation).catch(e=>setError(e.message))}>Retry</button>}
   :!connected&&!busy&&!blocked&&!ready?{text:'Waiting for synchronized account data.'}
-  :connected&&!marketReady&&!ownedTarget&&readiness.code!=='market-closed'?{text:'Paused · '+readiness.reason}
+  :connected&&!marketReady&&!ownedTarget&&!['market-closed','market-checking'].includes(readiness.code)?{text:'Paused · '+readiness.reason}
   :null;
  // While trading is closed the whole ticket is covered. Topstep flattens
  // everything before the close, so nothing can be left to manage (owner,
