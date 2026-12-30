@@ -1,3 +1,10 @@
+## Prop journeys continue on one timeline (2026-12-30)
+
+- A reset, a new XFA after a pass and a new Combine after a lost XFA now start at the next trading day's open (17:00 Central) after the previous account's last replay moment, in the same historical month (owner decision: next trading day). If less than a full trading day is left in that month, the next account starts on the journey's next month instead.
+- All accounts of a journey share its month order, so a month already played by the journey is not drawn again before the pool is used up.
+- Blind practice: the price shift belongs to the journey and month, so the next account's prices line up with the previous account's.
+- The next account's chart layout and settings come from the previous account's last month, as between months of one account. Drawings still do not carry over.
+
 ## Prop journeys in the Virtual account list (2026-12-30)
 
 - Owner decision: a prop journey is one entry in the Virtual Trading list, mixed in with virtual accounts and backtests. Its row shows the budget, budget left, net result, trades, win rate, trading days and what the journey is doing now, with Reset, Start XFA, New Combine and Add money on the row.

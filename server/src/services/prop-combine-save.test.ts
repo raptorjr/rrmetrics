@@ -12,7 +12,7 @@ const { createMergedReplayCursor } = require('../../../client/utils/mergedReplay
 const { createMultiMarketReplay, closeMarketReplayPosition, marketBook } = require('../../../client/utils/multiMarketReplay');
 const { advanceLifecycleFrame, submitLifecycleOrder } = require('../../../client/utils/multiMarketLifecycle');
 const { createMarketExecutionCheckpoint } = require('../../../client/utils/multiMarketCheckpoint');
-const { MLL_EXIT } = require('../../../client/utils/propCombineRules');
+const { MLL_EXIT, chicagoMinutes } = require('../../../client/utils/propCombineRules');
 
 // Each 2025 month: boundary bars, a midday move on the 2nd (Central time)
 // and one candle after the 15:10 Central close. MNQ is $2 a point.
@@ -24,10 +24,13 @@ async function setup(lows: (m: number) => number[], closes = MOVE) {
   db.prepare("INSERT INTO profiles(id,email,password_hash) VALUES('owner','owner@example.test','')").run();
   db.prepare("INSERT INTO market_data_providers(id,user_id,provider_type,display_name) VALUES('p','owner','historical_futures','Historical Futures')").run();
   const bars = Array.from({ length: 12 }, (_, m) => {
-    const day = (h: number, min: number) => Date.UTC(2025, m, 2, h, min) / 1000;
-    const moves = closes.map((p, i) => ({ time: day(18, i), open: p, high: Math.max(p, 20150), low: Math.min(lows(m)[i] ?? p, p), close: p, volume: 1 }));
+    // The same move on the 2nd and the 9th, so a journey can continue in the month.
     const flat = (time: number) => ({ time, open: 20150, high: 20150, low: 20150, close: 20150, volume: 1 });
-    return [flat(Date.UTC(2025, m, 1) / 1000), ...moves, flat(day(21, 15)), flat(Date.UTC(2025, m + 1, 1) / 1000 - 60)];
+    const moveOn = (d: number) => {
+      const day = (h: number, min: number) => Date.UTC(2025, m, d, h, min) / 1000;
+      return [...closes.map((p, i) => ({ time: day(18, i), open: p, high: Math.max(p, 20150), low: Math.min(lows(m)[i] ?? p, p), close: p, volume: 1 })), flat(day(21, 15))];
+    };
+    return [flat(Date.UTC(2025, m, 1) / 1000), ...moveOn(2), ...moveOn(9), flat(Date.UTC(2025, m + 1, 1) / 1000 - 60)];
   }).flat();
   await writeOhlcvBarsToParquet(path.join(dir, 'MNQ.parquet'), bars.map(b => ({ ...b, timestamp: b.time * 1000 })));
   db.prepare("INSERT INTO market_data_files(id,user_id,provider_id,original_filename,input_format,file_size_bytes,content_sha256,import_status,original_storage_key) VALUES('MNQ','owner','p','MNQ.parquet','parquet',1,'hash','ready','originals/MNQ.parquet')").run();
@@ -35,8 +38,8 @@ async function setup(lows: (m: number) => number[], closes = MOVE) {
     .run(bars.length, new Date(Date.UTC(2025, 0, 1)).toISOString(), new Date(Date.UTC(2026, 0, 1) - 60000).toISOString());
   return { db, dir, bars };
 }
-async function openCombine(db: Database.Database, bars: any[], ruleSet: { id: string; version: number }, budget = 500) {
-  const created = createPropJourney(db as any, 'owner', { name: 'J', ruleSet, sizeKey: '50k', budget, fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'] } });
+async function openCombine(db: Database.Database, bars: any[], ruleSet: { id: string; version: number }, budget = 500, shift = false) {
+  const created = createPropJourney(db as any, 'owner', { name: 'J', ruleSet, sizeKey: '50k', budget, fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'], ...(shift ? { mask: { version: 1, hideDates: false, shiftPrices: true } } : {}) } });
   assert.ok(!('error' in created));
   const session = getReplaySession(db as any, 'owner', (created as any).session.id)!;
   const a = Date.parse(session.startTime), b = Date.parse(session.endTime);
@@ -48,13 +51,13 @@ async function openCombine(db: Database.Database, bars: any[], ruleSet: { id: st
   const r = await advanceLifecycleFrame(merged, createMultiMarketReplay(sources, { multipleOrders: true }), merged.initial(), ctx);
   return { session, merged, ctx, r, journeyId: (created as any).journey.id };
 }
-const payload = (state: any, cursor: any, revision: number, events: any[] = []) => ({ revision, checkpoint: { ...createMarketExecutionCheckpoint(state, cursor), speedMode: 'time', speed: 83, quantity: 1, quantityPresets: [1, 2, 3, 5, 10], orderType: 'market', orderPrice: '',
+const payload = (state: any, cursor: any, revision: number, events: any[] = [], masked = false) => ({ revision, checkpoint: { ...createMarketExecutionCheckpoint(state, cursor), ...(masked ? { maskVersion: 1 } : {}), speedMode: 'time', speed: 83, quantity: 1, quantityPresets: [1, 2, 3, 5, 10], orderType: 'market', orderPrice: '',
   layout: { kind: 'grid', v: 1, layout: '1x1', rrMultiSymbol: true, rrContextSources: { MNQ: { marketKey: 'MNQ::' } }, cells: [{ symbol: 'MNQ', timeframe: '1m' }] }, riskEvents: events }, trades: state.trades });
 async function step(merged: any, r: any, ctx: any, until: (r: any) => boolean) {
   while (!until(r)) { r = await advanceLifecycleFrame(merged, r.state, r.cursor, ctx); assert.equal(r.error, undefined); }
   return r;
 }
-const atMove = (session: any, i: number) => { const m = new Date(session.startTime).getUTCMonth(); return Date.UTC(2025, m, 2, 18, i) / 1000 + 60; };
+const atMove = (session: any, i: number, day = 2) => { const m = new Date(session.startTime).getUTCMonth(); return Date.UTC(2025, m, day, 18, i) / 1000 + 60; };
 
 test('a wick through the MLL fails the Combine on the server', async () => {
   // A low of 19800 on the third move candle: long 10 MNQ from 20000 touches -$4,000 at the worst price.
@@ -77,6 +80,11 @@ test('a wick through the MLL fails the Combine on the server', async () => {
     assert.equal((resetPropCombine(db as any, 'owner', 'missing') as any).status, 404);
     const reset = resetPropCombine(db as any, 'owner', journeyId) as any;
     assert.equal(reset.session.startingBalance, 50000); assert.deepEqual(reset.session.requiredMarkets, ['MNQ']);
+    // The reset continues the timeline: the next trading day's open, same month, same price shift seed.
+    const resetStart = Date.parse(reset.session.startTime) / 1000;
+    assert.equal(chicagoMinutes(resetStart), 17 * 60); assert.ok(resetStart > r.state.clock && resetStart < r.state.clock + 86400);
+    assert.equal(reset.session.endTime, session.endTime);
+
     assert.deepEqual(reset.journey.accounts.map((a: any) => [a.attempt, a.status]), [[1, 'failed'], [2, 'active']]);
     assert.deepEqual(reset.journey.ledger.map((l: any) => [l.kind, l.amount]), [['subscription', -49], ['reset', -49]]);
     assert.equal(reset.journey.budgetLeft, 402); assert.equal(reset.journey.canReset, false);
@@ -167,12 +175,12 @@ async function openSession(db: Database.Database, bars: any[], sessionId: string
   const r = await advanceLifecycleFrame(merged, createMultiMarketReplay(sources, { multipleOrders: true }), merged.initial(), ctx);
   return { session, merged, ctx, r };
 }
-async function winDay(merged: any, r: any, ctx: any, session: any) {
-  r = await step(merged, r, ctx, (x: any) => x.state.clock >= atMove(session, 1));
-  r = { ...r, state: (await submitLifecycleOrder(merged, r.state, r.cursor, 'MNQ::', { type: 'market', direction: 'long', quantity: 10 }, ctx)).state };
-  r = await step(merged, r, ctx, (x: any) => x.state.clock >= atMove(session, 2));
+async function winDay(merged: any, r: any, ctx: any, session: any, day = 2, quantity = 10) {
+  r = await step(merged, r, ctx, (x: any) => x.state.clock >= atMove(session, 1, day));
+  r = { ...r, state: (await submitLifecycleOrder(merged, r.state, r.cursor, 'MNQ::', { type: 'market', direction: 'long', quantity }, ctx)).state };
+  r = await step(merged, r, ctx, (x: any) => x.state.clock >= atMove(session, 2, day));
   r = { ...r, state: closeMarketReplayPosition(r.state, 'MNQ::', marketBook(r.state, 'MNQ::').position.id).state };
-  return step(merged, r, ctx, (x: any) => x.state.clock > atMove(session, 4) + 3 * 3600);
+  return step(merged, r, ctx, (x: any) => x.state.clock > atMove(session, 4, day) + 3 * 3600);
 }
 
 test('a passed Combine activates an XFA at $0; a payout pays the trader share into the budget and moves the MLL to $0', async () => {
@@ -194,11 +202,16 @@ test('a passed Combine activates an XFA at $0; a payout pays the trader share in
     assert.deepEqual(started.journey.ledger.map((l: any) => [l.kind, l.amount]), [['subscription', -49], ['activation', -149]]);
     assert.equal((startPropXfa(db as any, 'owner', combine.journeyId, { payoutPath: 'standard' }) as any).status, 409, 'only once');
     assert.equal((newPropCombine(db as any, 'owner', combine.journeyId) as any).status, 409, 'the XFA is still active');
-    // The XFA starts on the Scaling Plan's lowest tier: 2 minis = 20 micros.
+    // The XFA continues the journey's timeline: same month, from the next trading day's open.
     const x = await openSession(db, bars, started.session.id);
-    let xr = await step(x.merged, x.r, x.ctx, (v: any) => v.state.clock >= atMove(x.session, 1));
+    assert.equal(new Date(x.session.startTime).getUTCMonth(), new Date(combine.session.startTime).getUTCMonth());
+    const xStart = Date.parse(x.session.startTime) / 1000;
+    assert.equal(chicagoMinutes(xStart), 17 * 60, '17:00 Central'); assert.ok(xStart > atMove(combine.session, 4) && xStart < atMove(combine.session, 0) + 86400, 'the same evening');
+    assert.equal(x.session.endTime, combine.session.endTime);
+    // It starts on the Scaling Plan's lowest tier: 2 minis = 20 micros.
+    let xr = await step(x.merged, x.r, x.ctx, (v: any) => v.state.clock >= atMove(x.session, 1, 9));
     assert.match((await submitLifecycleOrder(x.merged, xr.state, xr.cursor, 'MNQ::', { type: 'market', direction: 'long', quantity: 21 }, x.ctx)).error, /Max 2 contracts/);
-    xr = await winDay(x.merged, x.r, x.ctx, x.session);
+    xr = await winDay(x.merged, x.r, x.ctx, x.session, 9);
     assert.deepEqual(await saveMultiMarketReplaySession(db as any, 'owner', x.session.id, payload(xr.state, xr.cursor, 0), dir), { revision: 1 });
     const pay = (amount: number, revision = 1) => requestPropPayout(db as any, 'owner', x.session.id, { amount, revision }) as any;
     assert.equal(pay(1000, 0).status, 409, 'save first');
@@ -211,5 +224,21 @@ test('a passed Combine activates an XFA at $0; a payout pays the trader share in
     assert.equal(pay(500).status, 409, 'the winning-day count restarted');
     const after = getReplaySession(db as any, 'owner', x.session.id)!;
     assert.deepEqual((after.prop as any).payouts, paid.prop.payouts);
+  } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('blind practice: a journey keeps one price shift per month across its accounts', async () => {
+  const { db, dir, bars } = await setup(() => MOVE);
+  try {
+    const { session, journeyId } = await openCombine(db, bars, { id: 'topstep-standard', version: 1 }, 500, true);
+    const seed = (id: string) => (getReplaySession(db as any, 'owner', id)!.mask as any)?.seed;
+    assert.equal(seed(session.id), journeyId + '|' + session.startTime);
+    db.prepare("UPDATE prop_accounts SET status='failed' WHERE account_id=?").run(session.accountId);
+    const reset = resetPropCombine(db as any, 'owner', journeyId) as any;
+    assert.notEqual(reset.session.startTime, session.startTime, 'starts inside the month');
+    assert.equal(seed(reset.session.id), seed(session.id));
+    const { priceMaskOffset } = require('../../../client/utils/replayPracticeMask');
+    assert.equal(priceMaskOffset(getReplaySession(db as any, 'owner', reset.session.id), 'MNQ'), priceMaskOffset(getReplaySession(db as any, 'owner', session.id), 'MNQ'));
+    assert.ok(priceMaskOffset(getReplaySession(db as any, 'owner', session.id), 'MNQ') > 0);
   } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

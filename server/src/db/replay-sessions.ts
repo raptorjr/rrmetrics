@@ -84,6 +84,52 @@ function propMonthlyCharge(db:Db,owner:string,accountId:string){
   if(!row||JSON.parse(row.rules_json).priceModel!=='monthly')return null;
   return {journeyId:row.journey_id,attempt:row.attempt,price:Math.round(JSON.parse(row.fees_json).price*100),left:row.budget_cents+row.ledger};
 }
+// The pool month a session belongs to: a journey account can start inside a month.
+function previousJourneySession(db:Db,owner:string,accountId:string){
+  const link=propLink(db,owner,accountId);
+  if(!link)return null;
+  const ids=(db.prepare('SELECT account_id FROM prop_accounts WHERE journey_id=? ORDER BY started_at,rowid').all(link.journeyId) as {account_id:string}[]).map(r=>r.account_id);
+  const i=ids.indexOf(accountId);
+  return i>0?accountRows(db,owner,ids[i-1]).at(-1)??null:null;
+}
+function poolMonthOf(pool:PracticeMonth[],start:string){
+  return pool.find(m=>m.startTime<=start&&start<m.endTime)?.startTime??start;
+}
+// Months already played by this account and, for a prop journey, by every
+// earlier account of the journey, so the journey never repeats a month early.
+function journeyMonthHistory(db:Db,owner:string,accountId:string,pool:PracticeMonth[],own:string[]){
+  const link=propLink(db,owner,accountId);
+  const accounts=link?(db.prepare('SELECT account_id FROM prop_accounts WHERE journey_id=? ORDER BY started_at,rowid').all(link.journeyId) as {account_id:string}[]).map(r=>r.account_id):[accountId];
+  const starts=accounts.flatMap(id=>id===accountId?own:accountRows(db,owner,id).map(r=>r.start_time));
+  const months:string[]=[];
+  for(const m of starts.map(x=>poolMonthOf(pool,x)))if(months.at(-1)!==m)months.push(m);
+  return months;
+}
+// The next trading day's open (17:00 Central) after a replay clock.
+function nextTradingOpen(clock:number){
+  const {chicagoMinutes}=require('../../../client/utils/propCombineRules') as {chicagoMinutes:(t:number)=>number};
+  let t=Math.floor(clock/60)*60+60;
+  for(let i=0;i<5000&&chicagoMinutes(t)!==17*60;i++)t+=60;
+  return t;
+}
+// Where a journey's next account starts: the next trading day after the
+// previous account's last replay clock, in the same month, or the journey's
+// next month when too little of it is left.
+function journeyTimeline(db:Db,owner:string,previousAccountId:string){
+  const rows=accountRows(db,owner,previousAccountId),last=rows.at(-1);
+  if(!last)return null;
+  const m=membership(db,last);
+  if(m.mode!=='practice'||!m.monthPoolJson)return null;
+  const monthPool=JSON.parse(m.monthPoolJson) as PracticeMonth[];
+  const requiredMarkets=m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson) as string[]:null;
+  const c=last.checkpoint_json?JSON.parse(last.checkpoint_json):null;
+  const clock=Number.isSafeInteger(c?.cursor?.clock)?c.cursor.clock:Math.floor(Date.parse(last.start_time)/1000);
+  const open=nextTradingOpen(clock),end=Date.parse(last.end_time)/1000;
+  // At least one full trading day must remain in the month.
+  if(open+86400<end)return {monthPool,requiredMarkets,range:{startTime:new Date(open*1000).toISOString(),endTime:last.end_time}};
+  const range=pickPracticeMonth(monthPool,journeyMonthHistory(db,owner,previousAccountId,monthPool,rows.map(r=>r.start_time)));
+  return range?{monthPool,requiredMarkets,range}:null;
+}
 function propHistory(db:Db,owner:string,accountId:string,sessionId:string){
   const rows=accountRows(db,owner,accountId);
   const before=rows.slice(0,rows.findIndex(r=>r.id===sessionId));
@@ -129,7 +175,7 @@ function view(db: Db, row: Row, full = false) {
   const prop=propLink(db,row.user_id,m.accountId);
   return { id: row.id, accountId:m.accountId, accountName:m.accountName, accountStartingBalance:m.accountStartingBalanceCents/100,
     requiredMarkets:m.requiredMarketsJson?JSON.parse(m.requiredMarketsJson):null,
-    mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices}:null,
+    mask:m.maskVersion===1?{version:1,hideDates:!!m.hideDates,shiftPrices:!!m.shiftPrices,...(prop&&m.monthPoolJson?{seed:prop.journeyId+'|'+poolMonthOf(JSON.parse(m.monthPoolJson),row.start_time)}:{})}:null,
     mode:m.mode,developmentTest:m.mode==='practice'&&JSON.parse(m.monthPoolJson||'[]').length===3,sequence:m.sequence,sessionCount:m.sessionCount,sealed,accountStatus:depleted?'depleted':failed?'liquidating':'active',
     canContinue:m.mode==='practice' && !sealed && finished && !depleted && !failed && Math.round(row.starting_balance_cents+realized*100)>0 && (!prop||prop.status==='active'),
     prop:prop?{...prop,...(full?{history:propHistory(db,row.user_id,m.accountId,row.id)}:{})}:null,
@@ -160,8 +206,9 @@ export function getReplaySession(db: Db, owner: string, session: string) {
   // preceding sealed month, never an execution checkpoint or old source data.
   let priorSetup=null;
   let strategyRef=detail.checkpoint?.strategyChecklist??null;
-  if(detail.mode==='practice'&&!detail.checkpoint&&detail.sequence>1){
-    const previous=accountRows(db,owner,detail.accountId)[detail.sequence-2];
+  if(detail.mode==='practice'&&!detail.checkpoint&&(detail.sequence>1||previousJourneySession(db,owner,detail.accountId))){
+    // A journey's next account continues from the previous account's last month.
+    const previous=detail.sequence>1?accountRows(db,owner,detail.accountId)[detail.sequence-2]:previousJourneySession(db,owner,detail.accountId);
     const c=previous?.checkpoint_json?JSON.parse(previous.checkpoint_json):null;
     if(c){
       strategyRef=c.strategyChecklist??null;
@@ -241,7 +288,9 @@ export function practiceAvailability(db: Db, owner: string) {
   return {availableMonths,requiredMonths:PRACTICE_POOL_SIZE,ready:choices.length>0,testMonths,testReady:testMonths>=3,
     importedMarkets:imported,marketChoices:choices.map(c=>({instruments:c.instruments,commonMonths:c.months.length})),automaticMarkets:automatic?.instruments??null};
 }
-export function createReplaySession(db: Db, owner: string, input: unknown) {
+// continueFrom (prop journeys only, never from the API): open the new
+// account on the previous journey account's timeline instead of a random month.
+export function createReplaySession(db: Db, owner: string, input: unknown, continueFrom: string | null = null) {
   if (!record(input) || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 120
     || (input.description != null && (typeof input.description !== 'string' || input.description.length > 2000))
     || (input.accountId == null && (!number(input.startingBalance) || input.startingBalance < .01 || input.startingBalance > 1e9))
@@ -271,7 +320,7 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
       const stored=previousMembership.monthPoolJson;
       if(!stored)return null;
       monthPool=JSON.parse(stored) as PracticeMonth[];
-      range=pickPracticeMonth(monthPool,members.map(row=>row.start_time));
+      range=pickPracticeMonth(monthPool,journeyMonthHistory(db,owner,accountId,monthPool,members.map(row=>row.start_time)));
       if(!range)return null;
       cents=Math.round(summary.balance*100);sequence=members.length+1;
       // A prop Combine on a monthly price pays each new virtual month from
@@ -280,7 +329,12 @@ export function createReplaySession(db: Db, owner: string, input: unknown) {
       if(monthlyCharge&&monthlyCharge.left<monthlyCharge.price)return null;
     }else{
       cents=Math.round(input.startingBalance*100);
-      if(mode==='practice'){
+      if(mode==='practice'&&continueFrom){
+        if(input.startTime!=null||input.endTime!=null)return null;
+        const timeline=journeyTimeline(db,owner,continueFrom);
+        if(!timeline)return null;
+        ({monthPool,requiredMarkets,range}=timeline);
+      }else if(mode==='practice'){
         if(input.startTime!=null||input.endTime!=null)return null;
         const test=input.developmentTest===true;
         const required=test?3:PRACTICE_POOL_SIZE;
