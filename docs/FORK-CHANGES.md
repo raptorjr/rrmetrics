@@ -1,3 +1,9 @@
+## Prop journeys: Back2Funded (2026-12-30)
+
+- An XFA lost to the Maximum Loss Limit before any payout shows **Back2Funded · $price** on its row; after a confirmation it opens a fresh XFA of the same size and payout path at the next trading day ("XFA 1 · Back2Funded 1") and charges the journey budget
+- Topstep defaults: $599 / $699 / $829 (50K / 100K / 150K), $50 off with the Daily Loss Limit, at most 2 per XFA; editable in the rule set editor, empty means none
+- Needs a free XFA place and the budget; the journey summary counts Back2Funded XFAs and fees; `POST /api/prop/journeys/:id/back2funded`
+
 ## Prop journeys: several XFAs and closing an XFA (2026-12-30)
 
 - After the latest Combine's XFA is activated, **New Combine** is available while the XFA keeps going; XFAs run side by side up to the rule set's **Most XFAs at once** (Topstep: 5)

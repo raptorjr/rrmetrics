@@ -62,6 +62,7 @@ function PropRuleSetEditor({initial,editingOwn,busy,error,onSave,onDelete,onBack
      <Field label="… with Daily Loss Limit">{number(s.standardWithDll,v=>setSize(i,'standardWithDll',v))}</Field>
      <Field label="Consistency cap ($)">{number(s.consistencyCap,v=>setSize(i,'consistencyCap',v))}</Field>
      <Field label="… with Daily Loss Limit">{number(s.consistencyWithDll,v=>setSize(i,'consistencyWithDll',v))}</Field>
+     <Field label="Back2Funded ($)" hint="Price to reactivate a lost XFA of this size. Leave empty for none.">{number(s.back2FundedFee,v=>setSize(i,'back2FundedFee',v))}</Field>
     </div>}
    </div>)}
    {d.sizes.length<12&&<button type="button" className={secondary} disabled={busy} onClick={()=>setD(old=>({...old,sizes:[...old.sizes,blankSize(old.sizes.length+1)]}))}>+ Add size</button>}
@@ -77,6 +78,8 @@ function PropRuleSetEditor({initial,editingOwn,busy,error,onSave,onDelete,onBack
     <Field label="Consistency: best day (%)">{number(d.xfa.bestDayPercent,v=>setX('bestDayPercent',v))}</Field>
     <Field label="Most XFAs at once" hint="Leave empty for no limit.">{number(d.xfa.maxActive,v=>setX('maxActive',v))}</Field>
     <Field label="Close after days without a trade" hint="Replay days counted across the XFA's months. Leave empty to never close.">{number(d.xfa.inactivityDays,v=>setX('inactivityDays',v))}</Field>
+    <Field label="Back2Funded per XFA" hint="How many times a lost XFA can be reactivated, if it had no payout. Leave empty for none.">{number(d.xfa.back2FundedMax,v=>setX('back2FundedMax',v))}</Field>
+    <Field label="Back2Funded discount with DLL ($)" hint="Taken off the Back2Funded price when the journey uses the Daily Loss Limit.">{number(d.xfa.back2FundedDllDiscount,v=>setX('back2FundedDllDiscount',v))}</Field>
    </div>}
   </section>
   {(errors.length>0||error)&&<div role="alert" className="text-sm text-negative space-y-0.5">{errors.map(e=><p key={e}>{e}</p>)}{error&&<p>{error}</p>}</div>}

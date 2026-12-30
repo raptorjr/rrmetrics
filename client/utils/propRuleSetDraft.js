@@ -13,16 +13,17 @@ function toDraft(rules,name){
   xfa:{payoutMinimum:text(rules.xfa?.payoutMinimum??125),profitSplit:text(rules.xfa?.profitSplit??90),payoutPercent:text(rules.xfa?.payoutPercent??50),
    winningDays:text(rules.xfa?.standard.winningDays??5),minDayProfit:text(rules.xfa?.standard.minDayProfit??150),
    consistencyDays:text(rules.xfa?.consistency.tradingDays??3),bestDayPercent:text(rules.xfa?.consistency.bestDayPercent??40),
-   maxActive:text(rules.xfa?rules.xfa.maxActive:5),inactivityDays:text(rules.xfa?rules.xfa.inactivityDays:30)},
+   maxActive:text(rules.xfa?rules.xfa.maxActive:5),inactivityDays:text(rules.xfa?rules.xfa.inactivityDays:30),
+   back2FundedMax:text(rules.xfa?rules.xfa.back2FundedMax:2),back2FundedDllDiscount:text(rules.xfa?rules.xfa.back2FundedDllDiscount:50)},
   sizes:rules.sizes.map(s=>({key:s.key,label:s.label,startingBalance:text(s.startingBalance),profitTarget:text(s.profitTarget),maxLossLimit:text(s.maxLossLimit),
    maxMinis:text(s.maxMinis),dailyLossLimit:text(s.dailyLossLimit),price:text(s.fees.price),reset:text(s.fees.reset),activation:text(s.fees.activation),
    scaling:tiersText(s.xfa?.scaling),standardCap:text(s.xfa?.payoutCaps.standard),standardWithDll:text(s.xfa?.payoutCaps.standardWithDll),
-   consistencyCap:text(s.xfa?.payoutCaps.consistency),consistencyWithDll:text(s.xfa?.payoutCaps.consistencyWithDll)})),
+   consistencyCap:text(s.xfa?.payoutCaps.consistency),consistencyWithDll:text(s.xfa?.payoutCaps.consistencyWithDll),back2FundedFee:text(s.xfa?.back2FundedFee)})),
  };
 }
 function blankSize(n){
  return {key:'',label:'Size '+n,startingBalance:'',profitTarget:'',maxLossLimit:'',maxMinis:'',dailyLossLimit:'',price:'',reset:'',activation:'',
-  scaling:'0:1',standardCap:'',standardWithDll:'',consistencyCap:'',consistencyWithDll:''};
+  scaling:'0:1',standardCap:'',standardWithDll:'',consistencyCap:'',consistencyWithDll:'',back2FundedFee:''};
 }
 const slug=label=>String(label).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,20);
 function fromDraft(d){
@@ -52,7 +53,8 @@ function fromDraft(d){
     errors.push(at+'Scaling Plan must read like "0:2, 1500:3, 2000:5" (balance from : contracts), starting at 0 and rising.');
    else if(size.maxMinis!=null&&tiers.some(t=>t.minis>size.maxMinis))errors.push(at+'Scaling Plan cannot exceed the max contracts.');
    size.xfa={scaling:tiers,payoutCaps:{standard:num(s.standardCap,at+'Standard payout cap',{min:.01}),standardWithDll:num(s.standardWithDll,at+'Standard cap with Daily Loss Limit',{min:.01}),
-    consistency:num(s.consistencyCap,at+'Consistency payout cap',{min:.01}),consistencyWithDll:num(s.consistencyWithDll,at+'Consistency cap with Daily Loss Limit',{min:.01})}};
+    consistency:num(s.consistencyCap,at+'Consistency payout cap',{min:.01}),consistencyWithDll:num(s.consistencyWithDll,at+'Consistency cap with Daily Loss Limit',{min:.01})},
+    back2FundedFee:num(s.back2FundedFee,at+'Back2Funded price',{optional:true})};
   }
   return size;
  });
@@ -68,7 +70,8 @@ function fromDraft(d){
   ...(d.hasXfa?{xfa:{payoutMinimum:num(x.payoutMinimum,'Minimum payout',{min:.01}),profitSplit:num(x.profitSplit,'Profit split',{whole:true,min:1}),payoutPercent:num(x.payoutPercent,'Payout share of balance',{whole:true,min:1}),
    standard:{winningDays:num(x.winningDays,'Standard winning days',{whole:true,min:1}),minDayProfit:num(x.minDayProfit,'Standard winning day profit')},
    consistency:{tradingDays:num(x.consistencyDays,'Consistency trading days',{whole:true,min:1}),bestDayPercent:num(x.bestDayPercent,'Consistency best day',{whole:true,min:1})},
-   maxActive:num(x.maxActive,'Most XFAs at once',{optional:true,whole:true,min:1}),inactivityDays:num(x.inactivityDays,'Days without a trade',{optional:true,whole:true,min:1})}}:{})};
+   maxActive:num(x.maxActive,'Most XFAs at once',{optional:true,whole:true,min:1}),inactivityDays:num(x.inactivityDays,'Days without a trade',{optional:true,whole:true,min:1}),
+   back2FundedMax:num(x.back2FundedMax,'Back2Funded per XFA',{optional:true,whole:true,min:1}),back2FundedDllDiscount:num(x.back2FundedDllDiscount,'Back2Funded discount',{optional:true})}}:{})};
  if(rules.consistencyPercent!=null&&rules.consistencyPercent>100)errors.push('Consistency Target must be at most 100%.');
  return errors.length?{errors}:{name:String(d.name).trim(),rules};
 }

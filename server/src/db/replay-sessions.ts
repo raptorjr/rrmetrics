@@ -66,15 +66,17 @@ function accountRows(db:Db,owner:string,accountId:string):Row[] {
 // A prop journey's Combine or XFA: the pinned rules and the trades of the
 // account's earlier months, which the rules need. Null for other accounts.
 function propLink(db:Db,owner:string,accountId:string){
-  const row=db.prepare(`SELECT p.journey_id,p.stage,p.attempt,p.status,j.rules_json,j.size_key,j.options_json FROM prop_accounts p
-    JOIN prop_journeys j ON j.id=p.journey_id WHERE p.account_id=? AND j.user_id=?`).get(accountId,owner) as {journey_id:string;stage:string;attempt:number;status:string;rules_json:string;size_key:string;options_json:string}|undefined;
+  const row=db.prepare(`SELECT p.journey_id,p.stage,p.attempt,p.status,j.rules_json,j.size_key,j.options_json,j.name journey_name,a.name account_name FROM prop_accounts p
+    JOIN prop_journeys j ON j.id=p.journey_id JOIN replay_accounts a ON a.id=p.account_id WHERE p.account_id=? AND j.user_id=?`).get(accountId,owner) as {journey_id:string;stage:string;attempt:number;status:string;rules_json:string;size_key:string;options_json:string;journey_name:string;account_name:string}|undefined;
   if(!row)return null;
   const rules=JSON.parse(row.rules_json);
   const xfa=row.stage==='xfa'?{
     payoutPath:(db.prepare('SELECT payout_path FROM prop_xfa_accounts WHERE account_id=?').get(accountId) as {payout_path:string}|undefined)?.payout_path??'standard',
     payouts:(db.prepare('SELECT clock,amount_cents FROM prop_payouts WHERE account_id=? ORDER BY clock,id').all(accountId) as {clock:number;amount_cents:number}[]).map(p=>({clock:p.clock,amount:p.amount_cents/100})),
   }:{};
-  return {journeyId:row.journey_id,stage:row.stage,attempt:row.attempt,status:row.status,rules,size:rules.sizes.find((z:Json)=>z.key===row.size_key),options:JSON.parse(row.options_json),...xfa};
+  // The account's own part of its name, such as "XFA 1 · Back2Funded 1".
+  const prefix=row.journey_name+' · ',label=row.account_name.startsWith(prefix)?row.account_name.slice(prefix.length):(row.stage==='xfa'?'XFA ':'Combine ')+row.attempt;
+  return {journeyId:row.journey_id,stage:row.stage,attempt:row.attempt,label,status:row.status,rules,size:rules.sizes.find((z:Json)=>z.key===row.size_key),options:JSON.parse(row.options_json),...xfa};
 }
 export function propLinkFor(db:Db,owner:string,accountId:string){return propLink(db,owner,accountId);}
 export function propHistoryFor(db:Db,owner:string,accountId:string,sessionId:string){return propHistory(db,owner,accountId,sessionId);}

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { Env, AuthContext } from '../bindings';
 import { requiresLogin } from '../middleware/auth';
-import { listPropRuleSets, writePropRuleSet, deletePropRuleSet, listPropJourneys, getPropJourney, createPropJourneySafely, resetPropCombineSafely, depositPropBudget, startPropXfa, newPropCombine, closePropXfa, safely } from '../db/prop-accounts';
+import { listPropRuleSets, writePropRuleSet, deletePropRuleSet, listPropJourneys, getPropJourney, createPropJourneySafely, resetPropCombineSafely, depositPropBudget, startPropXfa, newPropCombine, closePropXfa, back2FundedPropXfa, safely } from '../db/prop-accounts';
 import { requestPropPayout } from '../db/replay-sessions';
 
 // Simulated prop firm accounts for Virtual Trading. Owner-scoped; no broker access.
@@ -45,6 +45,11 @@ prop.post('/api/prop/journeys/:id/xfa', requiresLogin, async c => {
 });
 prop.post('/api/prop/journeys/:id/new-combine', requiresLogin, c => {
   const result = safely(() => newPropCombine(c.get('db'), c.get('user').id, c.req.param('id')));
+  return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result, 201);
+});
+prop.post('/api/prop/journeys/:id/back2funded', requiresLogin, async c => {
+  const raw = await body(c), db = c.get('db'), owner = c.get('user').id;
+  const result = safely(() => back2FundedPropXfa(db, owner, c.req.param('id'), raw));
   return 'error' in result ? c.json({ error: result.error }, result.status) : c.json(result, 201);
 });
 prop.post('/api/prop/journeys/:id/close-xfa', requiresLogin, async c => {
