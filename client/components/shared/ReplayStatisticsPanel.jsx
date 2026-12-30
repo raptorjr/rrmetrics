@@ -8,7 +8,7 @@ const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undef
 // Identical Today, Month and Account controls for both account modes.
 const EMPTY=[];
 const UNKNOWN={total:null,winRate:null,realizedPnl:null,profitFactor:null,grossProfit:null,grossLoss:null,wins:null,losses:null,breakeven:null,netPnl:null};
-function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,replayTime,unrealizedPnl,legacyInstrument=null,monitorOnly=false,liveRealized=null,liveTodayStats=null,liveJournalStats=null,liveJournalStatus='loading',period,onPeriodChange}){
+function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,replayTime,unrealizedPnl,legacyInstrument=null,monitorOnly=false,liveRealized=null,liveTodayStats=null,liveJournalStats=null,liveJournalStatus='loading',period,onPeriodChange,phone=false}){
  const practice=session.mode==='practice';
  const [localScope,setLocalScope]=useState('today');
  const statsScope=period??localScope;
@@ -34,6 +34,8 @@ function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,re
   imported&&liveJournalStats?.status==='incomplete'?'Some history could not be reconciled.':null,
   imported&&liveJournalStats?.missingCosts?'Missing reported costs treated as zero by the importer.':null
  ].filter(Boolean).join('\n');
+ // The phone shows the source only when the figures may be missing or partial.
+ const sourceProblem=imported&&(liveJournalStatus==='error'||['unimported','incomplete'].includes(liveJournalStats?.status)||!!liveJournalStats?.missingCosts);
  const dayLabel=replayStatisticsDayLabel(tradingDay,session);
  const hasPosition=openBooks.some(b=>b.position);
  const statsProfitFactor=displayStats.profitFactor==null?(displayStats.grossProfit>0?'∞':'—'):displayStats.profitFactor.toFixed(2);
@@ -42,7 +44,7 @@ function ReplayStatisticsPanel({session={},closedTrades=EMPTY,openBooks=EMPTY,re
             <div className="flex rounded-lg bg-bg-input p-0.5 gap-0.5" role="group" aria-label="Statistics period">
               {['today','month','account'].map(scope=><button key={scope} type="button" aria-pressed={statsScope===scope} onClick={()=>setStatsScope(scope)} className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium '+(statsScope===scope?'bg-accent text-accent-text':'text-text-secondary hover:text-text-primary')}>{scope[0].toUpperCase()+scope.slice(1)}</button>)}
             </div>
-            <p className={'text-[10px] text-text-secondary'+(monitorOnly?' truncate':'')} title={monitorOnly?liveSourceTooltip:statsScope==='today'?'Trading day within this replay period; day rolls at 18:00 New York time.':undefined}>{monitorOnly?liveLabel+(imported&&liveJournalStats?.missingCosts?' · costs incomplete':''):statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='month'?'Current month':'All sessions through current replay'}</p>
+            {(!phone||sourceProblem)&&<p className={'text-[10px] text-text-secondary'+(monitorOnly?' truncate':'')} title={monitorOnly?liveSourceTooltip:statsScope==='today'?'Trading day within this replay period; day rolls at 18:00 New York time.':undefined}>{monitorOnly?liveLabel+(imported&&liveJournalStats?.missingCosts?' · costs incomplete':''):statsScope==='today'?dayLabel+' · 18:00 ET rollover':statsScope==='month'?'Current month':'All sessions through current replay'}</p>}
             <div className="grid grid-cols-2 gap-2">
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Closed trades</div><div className="text-xl font-semibold text-text-primary">{displayStats.total??'—'}</div></div>
               <div><div className="text-[10px] uppercase tracking-wider text-text-secondary">Win rate</div><div className="text-xl font-semibold text-text-primary">{displayStats.winRate==null?'—':displayStats.winRate.toFixed(1)+'%'}</div></div>

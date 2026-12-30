@@ -63,13 +63,13 @@ function FrozenDemoWorkspace({mobile=false}){
    <p className="px-2 text-xs text-text-secondary">{market.label} · Frozen price <strong className="text-text-primary tabular-nums">{price.toFixed(spec.decimals)}</strong></p>
    <TradingOrderPanel phone={mobile} {...ticket}/>
    <button type="button" className={control} disabled={!ready||!!position||book.pendingOrders.length>0} onClick={()=>setBracket({key:activeKey,direction:'long',quantity,stop:'40',target:'60'})}>Bracket order…</button>
-   <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel}/>
+   <OpenTradingPositions phone={mobile} positions={positions} orders={orders} onClose={close} onCancel={cancel}/>
    <section className="rounded-lg border border-border bg-bg-surface p-3 space-y-2"><h3 className="text-sm font-semibold">Demo management</h3>
     {positions.map(p=><button type="button" className={control+' w-full'} key={p.id} onClick={()=>setEdit({kind:'protection',key:p.marketKey,id:p.id,stop:p.stopPrice??'',target:p.targetPrice??''})} disabled={!ready}>Manage SL/TP · {p.label}</button>)}
     {orders.map(o=><div className="border-t border-border pt-2 space-y-1" key={o.id}><p className="text-xs">{o.label} · {o.direction} × {o.quantity} · {o.type}</p><div className="flex gap-2"><button className={control+' flex-1'} disabled={!ready} onClick={()=>setEdit({kind:'order',key:o.marketKey,id:o.id,price:o.triggerPrice})}>Modify</button><button className={control+' flex-1'} disabled={!ready} onClick={()=>run(o.marketKey,s=>fillDemoOrder(s,o.marketKey,o.id))}>Simulate fill</button></div></div>)}
     <p className="text-xs text-text-secondary">Market fills use the frozen mark. Working orders stay pending until you simulate a fill. No market ticks are generated.</p>
    </section>
-   <div data-rr-mobile-section="stats" className={mobile?'rr-mobile-stats':'contents'}><ReplayStatisticsPanel session={{id:'demo',mode:'practice'}} closedTrades={state.trades} openBooks={state.books} replayTime={state.clock} unrealizedPnl={totals.unrealized}/></div>
+   <div data-rr-mobile-section="stats" className={mobile?'rr-mobile-stats':'contents'}><ReplayStatisticsPanel phone={mobile} session={{id:'demo',mode:'practice'}} closedTrades={state.trades} openBooks={state.books} replayTime={state.clock} unrealizedPnl={totals.unrealized}/></div>
   </>}/>
   <TradingWorkspaceHistory mobile={mobile} title={'Demo history · '+state.trades.length+' closed'}><div className="p-3"><ReplayTradeHistory compact={mobile} trades={state.trades} session={{id:'demo'}} reviewEnabled={false} showMarket/></div></TradingWorkspaceHistory>
   </div>

@@ -32,7 +32,7 @@ const api={'Auth/loginKey':()=>({token:'t'}),'Account/search':()=>({accounts:[{i
  'Order/modify':b=>{T.orders=T.orders.map(o=>o.id===b.orderId?{...o,...(b.size!=null?{size:b.size}:{}),...(b.stopPrice!=null?{stopPrice:b.stopPrice}:{}),...(b.limitPrice!=null?{limitPrice:b.limitPrice}:{}),updateTimestamp:now()}:o);return {};},
  'Order/cancel':b=>{const o=T.orders.find(o=>o.id===b.orderId);T.orders=T.orders.filter(x=>x!==o);if(o)T.ended.set(o.id,{...o,status:3});return {};},
  'Position/closeContract':()=>{if(T.position)trade(T.position.type===1?1:0,T.position.size,T.mark);return {};},'Position/partialCloseContract':b=>{trade(T.position.type===1?1:0,b.size,T.mark);return {};}};
-T.watching=[];
+T.watching=[];T.refresh=()=>changed();
 if(location.search==='?watching')window.pushManager={getSubscription:async()=>({endpoint:'https://push.example/phone'})};
 window.fetch=async(url,init={})=>{const u=new URL(url,location.href),body=init.body?JSON.parse(init.body):null,json=(v,s=200)=>new Response(JSON.stringify(v),{status:s,headers:{'Content-Type':'application/json'}});
  const route=Object.keys(api).find(k=>u.pathname.endsWith('/'+k));
@@ -61,6 +61,17 @@ function App(){
   if(action==='market-catalogue')return {contracts:[{id:contractId,name:'MGC',description:'Micro Gold',tickSize:.1,tickValue:1,activeContract:true}]};
   if(action==='market-bars'){if(body.history)return {contractId,timeframe:body.history.timeframe,before:body.history.before,receivedAt:Date.now(),bars:[],searchedFrom:0,nextBefore:null};return {contractId,receivedAt:Date.now(),requestedEndAt:Date.now(),bars:Array.from({length:120},(_,i)=>bar(end-(119-i)*60,i,120))};}
   throw Error('no '+action);},[]);
- return <ConfirmationProvider><div style={{height:'100dvh',display:'flex',flexDirection:'column'}}><LiveMirrorWorkspace onTradingAccounts={()=>{T.opened=true;}} mobile={window.innerWidth<768} visible chartEnabled locked={false} connectionId="c1" requestMarket={request} accountGroups={XFA?[{id:'c1',label:'TopstepX',accounts:s.accounts.map(a=>({...a,selectionKey:'c1:'+a.id}))}]:[]} selected="7" selectedKey="c1:7" snapshot={s} refresh={changed} onAdvisory={noop} left={null} right={null}/></div></ConfirmationProvider>;
+ return <ConfirmationProvider><div style={{height:'100dvh',display:'flex',flexDirection:'column'}}><LiveMirrorWorkspace {...(FIT?{requestJournalHistory:FIT.read,journalStatistics:T.partial?{...FIT.statistics,status:'incomplete'}:FIT.statistics,journalStatisticsStatus:'ready',advisories:T.advisories}:{})} onTradingAccounts={()=>{T.opened=true;}} mobile={window.innerWidth<768} visible chartEnabled locked={false} connectionId="c1" requestMarket={request} accountGroups={XFA?[{id:'c1',label:'TopstepX',accounts:s.accounts.map(a=>({...a,selectionKey:'c1:'+a.id}))}]:[]} selected="7" selectedKey="c1:7" snapshot={s} refresh={changed} onAdvisory={noop} left={null} right={null}/></div></ConfirmationProvider>;
 }
+// ?fit: the sections below the ticket, with a journal of two trades today.
+function fitProps(){
+ const day=require('../client/utils/replayDailyStats').replayTradingDay(Date.now()/1000),at=m=>new Date(Date.now()-m*6e4).toISOString(),stats={total:2,winRate:50,realizedPnl:9,netPnl:9,profitFactor:4,grossProfit:12,grossLoss:3,wins:1,losses:1,breakeven:0};
+ const leg=(id,side,price,pnl,m)=>({id,accountId:7,contractId,creationTimestamp:at(m),side,size:1,price,profitAndLoss:pnl,fees:.5,commissions:0,voided:false,orderId:id+50});
+ const history=scope=>({status:'ready',scope,page:0,otherPage:0,total:2,otherTotal:0,lastImportedAt:at(1),trades:[leg(1,0,3640,null,30),leg(2,1,3641.3,13,25),leg(3,1,3641,null,20),leg(4,0,3641.2,-2,15)],
+  grouped:{positions:[[1,2,1,3640,3641.3,30,25,13],[3,4,-1,3641,3641.2,20,15,-2]].map(([a,b,direction,enterPrice,exitPrice,from,to,pnl])=>({positionKey:'p'+a,accountId:7,contractId,direction,quantity:1,tradeIds:[a,b],enterPrice,exitPrice,enterTime:at(from),exitTime:at(to),grossPL:pnl,netPL:pnl-1,fees:1,commissions:0}))}});
+ const statistics={status:'ready',day,lastImportedAt:at(1),scopes:{today:stats,month:stats,account:stats}};
+ const read=async body=>{if(T.historyFails)throw Error('no');return history(body.scope);};
+ return {statistics,read};
+}
+const FIT=location.search==='?fit'?fitProps():null;
 createRoot(document.getElementById('root')).render(<App/>);
