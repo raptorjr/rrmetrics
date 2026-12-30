@@ -1,3 +1,9 @@
+## Arrows show what unfolds, and SL / TP is one line (2026-12-30)
+
+- Every trade in the phone's Trade history has an arrow in front that turns when the trade is open.
+- In order entry the arrow is in front of SL / TP, with the distances on the same line ("SL / TP – SL 120 · TP 240 ticks", or "No SL or TP") and the dollar value below. On the phone the row keeps its height with and without values, so Buy and Sell do not move. The desktop ticket shows the same row.
+- Shared arrow: `client/components/shared/FoldArrow.jsx`. Covered by `scripts/waiting-entries-preview.cjs --fit`.
+
 ## Shorter sections below the phone's order ticket (2026-12-30)
 
 - Without positions or orders the heading and its text share one line ("Open positions – No open positions"), without a 0. With positions or orders the count is back.
