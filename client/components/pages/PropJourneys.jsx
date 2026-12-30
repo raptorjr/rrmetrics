@@ -94,29 +94,22 @@ function PropJourneyDialog({availability,onCancel,onCreated}){
 
 const STATUS={active:'Active',passed:'Passed',failed:'Failed',closed:'Closed'};
 const statusTone={active:'text-text-secondary',passed:'text-positive',failed:'text-negative',closed:'text-text-muted'};
-function PropJourneyList({journeys,disabled,onOpened,onChanged}){
+// Journey actions (reset, start XFA, new Combine, add money) with their
+// dialogs, shared by the journey rows of the Virtual Trading list.
+function usePropJourneyActions({disabled,onOpened,onChanged}){
  const [xfaFor,setXfaFor]=useState(null),[payoutPath,setPayoutPath]=useState('standard');
  const [deposit,setDeposit]=useState(null),[amount,setAmount]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const lock=useRef(false);
  const run=async(fn)=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');try{await fn();}catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}};
- if(!journeys.length)return null;
- return <section className="space-y-2" aria-label="Prop journeys">
-  <div className="flex items-center gap-1"><h2 className="text-sm font-semibold text-text-primary">Prop journeys</h2><InfoTooltip text="Each Combine is a virtual account below, named after its journey. Open it there to trade."/></div>
-  {error&&<p role="alert" className="text-sm text-negative">{error}</p>}
-  <div className="grid gap-2 lg:grid-cols-2">{journeys.map(j=><div key={j.id} className="rounded-xl border border-border bg-bg-surface p-3 space-y-2">
-   <div className="flex items-start justify-between gap-2"><div className="min-w-0 flex-1"><div className="font-semibold truncate">{j.name}</div><div className="text-xs text-text-secondary">{j.rules.firm} · {j.size.label} · {j.rules.product}</div></div>
-    <div className="shrink-0 text-right text-xs"><div className="tabular-nums text-text-primary">Budget {money(j.budgetLeft)}</div><div className={'tabular-nums '+(j.net<0?'text-negative':'text-positive')}>Net {money(j.net)}</div></div></div>
-   <ul className="text-xs space-y-0.5">{j.accounts.map(a=><li key={a.accountId} className="flex justify-between gap-2"><span>{a.stage==='combine'?'Combine':'XFA'} {a.attempt}{a.stage==='xfa'&&<span className="text-text-muted"> · {a.payoutPath==='consistency'?'Consistency':'Standard'} payouts</span>}</span><span className={statusTone[a.status]}>{STATUS[a.status]}</span></li>)}</ul>
-   <div className="flex flex-wrap items-center gap-2">
-    {j.canReset&&<button type="button" className={primary} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/reset');onChanged();onOpened(r.session);})}>Reset · {money(j.fees.reset)}</button>}
-    {j.xfaPending&&<button type="button" className={primary} disabled={disabled||busy||!j.canStartXfa} onClick={()=>{setPayoutPath('standard');setXfaFor(j);}}>Start XFA{j.fees.activation>0?' · '+money(j.fees.activation):''}</button>}
-    {j.xfaPending&&!j.canStartXfa&&<span className="text-xs text-negative">The budget cannot pay the activation fee.</span>}
-    {j.canNewCombine&&<button type="button" className={primary} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/new-combine');onChanged();onOpened(r.session);})}>New Combine · {money(j.fees.price)}</button>}
-    {j.over&&<span className="text-xs text-negative">The budget cannot pay for {j.accounts.at(-1)?.stage==='xfa'?'a new Combine':'a reset'}.</span>}
-    <button type="button" className={secondary} disabled={disabled||busy} onClick={()=>{setAmount('');setDeposit(j);}}>Add money</button>
-    <span className="text-xs text-text-muted ml-auto">Fees {money(j.feesPaid)} · Payouts {money(j.payoutsReceived)}</span>
-   </div>
-  </div>)}</div>
+ const small=' !px-3 !py-1.5 text-xs';
+ const actions=j=><div className="flex flex-wrap items-center justify-end gap-2">
+  {j.canReset&&<button type="button" className={primary+small} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/reset');onChanged();onOpened(r.session);})}>Reset · {money(j.fees.reset)}</button>}
+  {j.xfaPending&&<button type="button" className={primary+small} disabled={disabled||busy||!j.canStartXfa} onClick={()=>{setPayoutPath('standard');setXfaFor(j);}}>Start XFA{j.fees.activation>0?' · '+money(j.fees.activation):''}</button>}
+  {j.canNewCombine&&<button type="button" className={primary+small} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/new-combine');onChanged();onOpened(r.session);})}>New Combine · {money(j.fees.price)}</button>}
+  <button type="button" className={secondary+small} disabled={disabled||busy} onClick={()=>{setAmount('');setDeposit(j);}}>Add money</button>
+ </div>;
+ const modals=<>
+  {error&&<AppModal title="Prop journey" onCancel={()=>setError('')}><p role="alert" className="text-sm text-negative">{error}</p><div className="flex justify-end mt-3"><button type="button" className={secondary} onClick={()=>setError('')}>Close</button></div></AppModal>}
   {xfaFor&&<AppModal title="Start the Express Funded Account" busy={busy} onCancel={()=>{if(!lock.current)setXfaFor(null);}}><form className="space-y-3" onSubmit={e=>{e.preventDefault();void run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(xfaFor.id)+'/xfa',{payoutPath});setXfaFor(null);onChanged();onOpened(r.session);});}}>
    <p className="text-sm text-text-secondary">The XFA starts at a $0 balance with a {money(xfaFor.size.maxLossLimit)} Maximum Loss Limit and the Scaling Plan. Choose how you want to earn payouts; it is fixed for this XFA.</p>
    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Payout path">{[['standard','Standard',xfaFor.rules.xfa.standard.winningDays+' winning days of $'+xfaFor.rules.xfa.standard.minDayProfit+'+'],['consistency','Consistency',xfaFor.rules.xfa.consistency.tradingDays+' trading days, best day max '+xfaFor.rules.xfa.consistency.bestDayPercent+'%']].map(([key,label,hint])=>{const on=payoutPath===key,cap=xfaFor.size.xfa.payoutCaps[key+(xfaFor.options.dailyLossLimit?'WithDll':'')];return <button key={key} type="button" role="radio" aria-checked={on} disabled={busy} onClick={()=>setPayoutPath(key)} className={'rounded-lg border px-3 py-2 text-left disabled:opacity-40 '+(on?'border-accent bg-bg-input':'border-border')}><div className="text-sm font-semibold">{label}</div><div className="text-[11px] text-text-secondary">{hint}</div><div className="text-[11px] text-text-secondary">Up to {money(cap)} per payout</div></button>;})}</div>
@@ -127,6 +120,42 @@ function PropJourneyList({journeys,disabled,onOpened,onChanged}){
    <label className="block text-sm text-text-secondary">Amount ($)<input autoFocus type="number" min="0.01" step=".01" required className={input+' mt-1'} value={amount} onChange={e=>setAmount(e.target.value)}/></label>
    <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setDeposit(null)}>Cancel</button><button className={primary} disabled={busy||!(Number(amount)>0)}>Add</button></div>
   </form></AppModal>}
- </section>;
+ </>;
+ return {actions,modals};
 }
-module.exports={PropJourneyDialog,PropJourneyList};
+
+// What a journey or one of its accounts is doing now, in a few words.
+function journeyProgress(j){
+ const last=j.accounts.at(-1);
+ if(!last)return 'No account';
+ const name=(last.stage==='combine'?'Combine ':'XFA ')+last.attempt;
+ if(j.xfaPending)return name+' passed · start the XFA';
+ if(j.over)return name+(last.stage==='xfa'?' closed':' failed')+' · budget used up';
+ if(last.status==='failed')return name+(last.stage==='xfa'?' closed':' failed');
+ return name+' · day '+(last.tradingDays??0);
+}
+function accountSummary(a){
+ const days=(a.tradingDays??0)+' trading '+((a.tradingDays??0)===1?'day':'days');
+ if(a.stage==='combine')return a.status==='passed'?'Passed in '+days:a.status==='failed'?'Failed after '+days+' · Maximum Loss Limit':'Active · '+days;
+ const paid=a.payouts?' · '+a.payouts+(a.payouts===1?' payout':' payouts')+' '+money(a.paidOut):'';
+ return (a.status==='failed'?'Closed after '+days+' · Maximum Loss Limit':'Active · '+days)+paid;
+}
+const accountLabel=a=>(a.stage==='combine'?'Combine ':'XFA ')+a.attempt+(a.stage==='xfa'?' · '+(a.payoutPath==='consistency'?'Consistency':'Standard'):'');
+// The journey's own row in the account table; its accounts follow as child rows.
+function PropJourneyRow({journey:j,expanded,onToggle,actions}){
+ const trades=j.accounts.reduce((n,a)=>n+(a.tradeCount??0),0),wins=j.accounts.reduce((n,a)=>n+(a.winningTradeCount??0),0),decisive=j.accounts.reduce((n,a)=>n+(a.decisiveTradeCount??0),0);
+ const days=j.accounts.reduce((n,a)=>n+(a.tradingDays??0),0);
+ return <tr className="border-t border-border bg-bg-input/60 text-text-primary" data-prop-journey={j.id}>
+  <td className="p-3 w-12"><button type="button" aria-expanded={expanded} aria-label={(expanded?'Collapse ':'Expand ')+j.name} onClick={onToggle} className="inline-flex items-center justify-center w-9 h-9 rounded-lg hover:bg-bg-input text-text-secondary"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d={expanded?'m6 9 6 6 6-6':'m9 18 6-6-6-6'}/></svg></button></td>
+  <td className="p-3"><strong>{j.name}</strong><p className="text-xs text-text-secondary">Prop journey · {j.rules.firm} {j.rules.product.replace(/^Trading Combine, /,'')} · {j.size.label}</p></td>
+  <td className="p-3 text-xs text-text-secondary">{days} trading {days===1?'day':'days'}</td>
+  <td className="p-3 font-medium" title="Budget">{money(j.budget)}</td>
+  <td className="p-3 font-medium" title="Budget left">{money(j.budgetLeft)}</td>
+  <td className={'p-3 font-medium '+(j.net<0?'text-negative':'text-positive')} title={'Fees '+money(j.feesPaid)+' · payouts '+money(j.payoutsReceived)}>{money(j.net)}</td>
+  <td className="p-3">{trades}</td>
+  <td className="p-3">{decisive?(100*wins/decisive).toFixed(1):'0.0'}%</td>
+  <td className={'p-3 text-xs '+(j.over?'text-negative':'text-text-secondary')}>{journeyProgress(j)}</td>
+  <td className="p-3 text-right">{actions(j)}</td>
+ </tr>;
+}
+module.exports={PropJourneyDialog,PropJourneyRow,usePropJourneyActions,journeyProgress,accountSummary,accountLabel};

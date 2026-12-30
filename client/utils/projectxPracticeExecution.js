@@ -41,18 +41,12 @@ const practiceQuantityCeiling=contractId=>{
 const STANDARD_MICROS=new Set(['MNQ','MGC','MES','M2K','MYM','M6A','M6B','M6E','MCL','MCLE','MNG','MHG']);
 const size=(v,contractId)=>id(v)&&v<=practiceQuantityCeiling(contractId);
 const fail=message=>{throw Error(message);};
-// Topstep documents the PRACTICE label, not an authoritative account-type
-// field in Account/search. The user verified PRAC-V2 is the original
-// provider name prefix for their Practice account. Match that bounded
-// prefix (or exact PRACTICE), never an editable local display name.
-// Unknown names fail closed; this is a naming convention, not a type claim.
-function practiceProviderName(name){
- return typeof name==='string'&&(name==='PRACTICE'||/^PRAC-V2(?:-[A-Z0-9]+)*$/i.test(name));
-}
+// Practice accounts, and Combine or XFA accounts the trader turned on.
+const {practiceProviderName,mayTrade}=require('./tradingAccounts');
 function practiceEligibility(accounts,accountId){
  if(!id(accountId)||!Array.isArray(accounts)||accounts.length>50)return false;
  const matches=accounts.filter(a=>a?.id===accountId);
- return matches.length===1&&practiceProviderName(matches[0].name)&&matches[0].canTrade===true&&matches[0].isVisible===true&&matches[0].simulated===true;
+ return matches.length===1&&mayTrade(matches[0])&&matches[0].canTrade===true&&matches[0].isVisible===true&&matches[0].simulated===true;
 }
 async function checkPracticeDevice({username,apiKey,accountId,contractId,secure,signal,fetcher,includeBracketEvidence=false,clock=()=>performance.now()}){
  if(!secure||!id(accountId)||!username||!apiKey||signal?.aborted)fail('Secure personal-device check unavailable.');
@@ -754,7 +748,7 @@ function createPracticeExecution({verifyCoordinatedStreamOnly,verifyNativeEntryS
    // A denial here is known not to have reached the provider.
    const authStarted=clock();
    if(authorizeMutation){
-    if(await authorizeMutation()!==true)fail('Practice browser authorization unavailable.');
+    if(await authorizeMutation({command,context})!==true)fail('Practice browser authorization unavailable.');
     if(!active()||now()>=until)fail('Practice confirmation expired.');
    }
    // Once sent, a network error or cancellation is not proof of rejection.

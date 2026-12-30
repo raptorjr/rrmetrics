@@ -1,3 +1,9 @@
+## Prop journeys in the Virtual account list (2026-12-30)
+
+- Owner decision: a prop journey is one entry in the Virtual Trading list, mixed in with virtual accounts and backtests. Its row shows the budget, budget left, net result, trades, win rate, trading days and what the journey is doing now, with Reset, Start XFA, New Combine and Add money on the row.
+- Expanding it shows its Combines and XFAs as child rows, each like a virtual account (play, months, statistics, delete) but labelled "Combine 2" or "XFA 1 · Standard" with trading days and how it ended, for example "Passed in 6 trading days" or "Closed after 18 trading days · Maximum Loss Limit · 2 payouts $1,800".
+- The separate Prop journeys section above the list is gone. The journey API now returns per-account trading days, trades, P/L, best day and payouts.
+
 ## Prop journeys, stage 2: Express Funded Account (2026-12-29)
 
 - After a passed Combine the journey offers **Start XFA** (activation fee from the budget) with a choice of payout path, Standard or Consistency, fixed for that XFA.
@@ -40,6 +46,41 @@
 - Own rule sets: create, edit (new immutable version) and archive, as with personal risk profiles. Only a rule set's current version starts a new journey; a journey keeps its own copy, so later edits never change it.
 - Creating a journey checks that its budget covers the first Combine, charges it to the journey ledger and opens Combine 1 as an ordinary practice account with the size's starting balance. If no practice data fits, nothing is saved.
 - API: `/api/prop/rule-sets` (GET, POST, PUT /:id, DELETE /:id) and `/api/prop/journeys` (GET, GET /:id, POST).
+## Contract limits follow the account in Combine and XFA (2026-12-29)
+
+- In Connections → **Trading in Combine and XFA** you choose the account size once. RR then uses Topstep's limit: fixed for a Combine, the Scaling Plan step from the balance at the last close for an XFA. The window shows **Max today**, and the ticket does not go above it. The account list shows type and size after the name. Full screen on the phone does not name the account, so the open position has the room. Today's profit counts from the next trading day.
+- An own, lower limit is optional. For other account sizes or changed rules, choose Other and enter one.
+- Database: `live_trading_accounts` gets `account_size`, and the own limit becomes optional. The table is rebuilt once and saved choices are copied.
+
+## Trading in Combine and XFA accounts (2026-12-29)
+
+- Live can trade a Combine or XFA once the trader turns it on: Connections → **Trading in Combine and XFA**. Off for every account by default. Live Funded stays read-only.
+- Each account has a largest size in minis. RR does not send an entry above it, counted over all markets with waiting orders, or opposite to another Combine or XFA in the same market (a mini and its micro are the same). Closing is never stopped.
+- The ticket remembers contracts, SL and TP per account there, starting at 1 contract, and shows the account name.
+- Splitting SL and TP stays Practice only for now. Practice works as before.
+- Details and known limits: `docs/LIVE-COMBINE-XFA.md`.
+
+## Charts load again after a quiet period or a server restart (2026-12-29)
+
+- With a chart open for more than 15 minutes without a history request, switching timeframe could show "History unavailable" and stop at an old candle, and **Reconnect charts** did not help. A server restart did the same to an open page.
+- Cause: the server kept its list of TopstepX contracts for 15 quiet minutes, in memory only, and refused history and price-stream requests without it. The page only asked for the list when it first loaded.
+- The server now reads the list again when a request needs it, once for simultaneous requests, inside the shared request budget (`ChartCatalogues`). A contract that is not on the list is still refused.
+
+## Taps stay where things are drawn after rotating the phone (2026-12-29)
+
+- After rotating an iPhone Home Screen app, iOS can leave the page shifted by the status bar height (59 pt) while the pinned workspace is still drawn in place. Taps then landed that far off: the gear pressed the full screen button below it, and the button to leave full screen could not be reached. Phone Live and Demo now detect the shift after a rotation, a closed keyboard or a return to the app, and on every tap, and put the page back. An open keyboard and pinch zoom are left alone.
+- A problem report includes each shift and whether it was corrected (`view-shift`).
+
+## Phone Live and Demo stay in place outside full screen too (2026-12-29)
+
+- On an iPhone the whole page could slide up in the normal phone view, hiding the header and leaving an empty gap below. Only full screen was protected (2026-12-25). The workspace is now pinned and the page locked whenever phone Live or Demo is shown; the ticket and history still scroll inside it. Other pages scroll as before, also while Live stays open in the background.
+
+## Account check in Trading Diagnostics (2026-12-29)
+
+- Trading Diagnostics has an **Account check**: press it to see what TopstepX reports for each account (simulated, can trade, visible, complete order list). Step 1 of trading Combine and XFA accounts in Live; see `docs/LIVE-COMBINE-XFA.md`.
+- Read-only. It sends no order, stores nothing and gives no permission to trade. One account list and at most 10 order reads per press, inside the shared request budget, at most once every 15 s.
+- A value TopstepX leaves out is shown as "Not reported", never as no.
+
 ## Each timeframe keeps its own price scale (2026-12-29)
 
 - The price scale now belongs to the timeframe too. If you dragged the price axis on 1h, that range no longer follows you to 5m; going back to 1h brings it back, and a timeframe left fitted comes back fitted.

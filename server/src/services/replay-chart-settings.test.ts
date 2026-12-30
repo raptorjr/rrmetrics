@@ -95,6 +95,13 @@ test('replay chart preferences persist per profile, validate requests and surviv
     assert.deepEqual(await (await desktop.request(ticketUrl)).json(),{settings:{presets,live:{MGC:{quantity:150,orderType:'limit'},MNQ:{quantity:2}}}});
     assert.deepEqual(await (await other.request(ticketUrl)).json(),{settings:{}});
     for(const bad of [{instrument:'MGC',draft:{quantity:151}},{instrument:'MGC',draft:{orderType:'market',orderPrice:3800}},{instrument:'MGC',draft:{quantity:1.5}},{instrument:'__proto__',draft:{quantity:1}},{presets:[1,2,3,4,151]},{presets:[1,2,3,4]},{instrument:'MGC',draft:{orderType:'market'},userId:'other-profile'}])assert.equal((await ticketPut(desktop,bad)).status,400);
+    // A Combine or XFA keeps its own values and never changes Practice's.
+    assert.equal((await ticketPut(desktop,{instrument:'MGC',draft:{quantity:3},accountId:42})).status,200);
+    assert.equal((await ticketPut(laptop,{instrument:'MGC',draft:{orderType:'limit'},accountId:42})).status,200);
+    assert.deepEqual((await (await desktop.request(ticketUrl)).json() as any).settings,{presets,live:{MGC:{quantity:150,orderType:'limit'},MNQ:{quantity:2}},liveAccounts:{42:{MGC:{quantity:3,orderType:'limit'}}}});
+    for(const accountId of [0,-1,1.5,'42',null])assert.equal((await ticketPut(desktop,{instrument:'MGC',draft:{quantity:1},accountId})).status,400);
+    for(let accountId=100;accountId<160;accountId++)assert.equal((await ticketPut(desktop,{instrument:'MGC',draft:{quantity:1},accountId})).status,200);
+    assert.equal(Object.keys((await (await desktop.request(ticketUrl)).json() as any).settings.liveAccounts).length,50);
     const intro='/api/backtesting/virtual-introduction';
     assert.deepEqual(await (await desktop.request(intro)).json(),{seen:false});
     assert.deepEqual(await (await desktop.request(intro,{method:'PUT'})).json(),{seen:true});

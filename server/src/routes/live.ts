@@ -18,6 +18,8 @@ import * as pxConnDb from '../db/projectx-connections';
 import { decrypt } from '../utils/crypto';
 import { ProjectXAPI } from '../services/ProjectXAPI';
 import {projectXGeneralBudget,ProjectXBudgetError,mirrorProjectXFetch,foregroundProjectXFetch,backgroundProjectXFetch} from '../services/ProjectXRequestBudget';
+import {mayTradeAccount,parseTradingChoice,readTradingChoices,saveTradingChoice,tradingType} from '../services/live-trading-accounts';
+import {checkProjectXAccounts} from '../services/ProjectXAccountCheck';
 import { MirrorError, readProjectXMirror, validMirrorTokenExpiry, MIRROR_REQUEST_TIMEOUT_MS } from '../services/ProjectXAccountMirror';
 import {refreshManagementAnchors,publicManagementAnchor,MANAGEMENT_MAX_AGE,type ManagementAnchor} from '../services/ProjectXManagementAnchors';
 import {validateManagementObservation,saveLiveManagementObservation} from '../db/live-management-evidence';
@@ -28,6 +30,7 @@ import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJou
 import {projectXUserSessions} from '../services/ProjectXUserSessions';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
 import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
+import {ChartCatalogues} from '../services/ChartCatalogues';
 import {ChartRequestSlots,CHART_SLOT_WAIT_MS} from '../services/ChartRequestSlots';
 import {AccountMirrorSchedule,type MirrorTrigger} from '../services/AccountMirrorSchedule';
 import {StreamShadowTracker} from '../services/StreamShadowCheck';
@@ -40,7 +43,7 @@ import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {projectXMarketKey,observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
-import { readLatestPrice,readChartContracts,readExactChartContract,readArchiveIntradayBatch,readChartBars,readChartHistoryPage,validChartHistoryPage,type ChartContract } from '../services/ProjectXChartMirror';
+import { readLatestPrice,readChartContracts,readExactChartContract,readArchiveIntradayBatch,readChartBars,readChartHistoryPage,validChartHistoryPage } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,readArchiveProgressSummary,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {createPersistentArchiveCollector,type ArchivePermit} from '../services/ProjectXArchiveCollector';
@@ -397,6 +400,24 @@ live.post('/api/live/mirror-settings',async c=>{
  db.prepare('INSERT INTO projectx_monitor_settings(broker_connection_id,account_ids_json) VALUES(?,?) ON CONFLICT(broker_connection_id) DO UPDATE SET account_ids_json=excluded.account_ids_json').run(id,JSON.stringify(ids));
  return c.json({accountIds:ids});
 });
+// The trader's own switch per Combine or XFA (docs/LIVE-COMBINE-XFA.md). It
+// sends nothing to TopstepX; orders still leave only the trader's device.
+live.post('/api/live/trading-accounts',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a TopstepX connection.'},400);
+ const choice=parseTradingChoice(body);
+ if(!choice)return c.json({error:'Choose the account size, or enter your own limit from 0.1 to 150 minis.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'TopstepX connection not found.'},404);
+ const known=mirrorAccounts.get(id),account=(mirrorResponses.get(id)?.response.accounts as {id:number;tradingType:string|null}[]|undefined)?.find(a=>a.id===choice.accountId);
+ if(!known||known.owner!==user.id||Date.now()-known.at>120_000||!known.ids.includes(choice.accountId)||!account)return c.json({error:'Refresh the account list first.'},409);
+ if(choice.enabled&&account.tradingType===null)return c.json({error:'Only Combine and XFA accounts can be turned on.'},409);
+ saveTradingChoice(db,id,choice);
+ // Off counts at once; on needs a new, complete account read.
+ if(!choice.enabled)known.practiceEvidenceAccountIds=known.practiceEvidenceAccountIds.filter(a=>a!==choice.accountId);
+ wantMirror(db,c.env.ENCRYPTION_KEY,user.id,id,'trading-changed');
+ return c.json({accountId:choice.accountId,enabled:choice.enabled,maxMinis:choice.maxTenths===null?null:choice.maxTenths/10,accountSize:choice.accountSize});
+});
 // WebSockets are an explicit read-only test mode. Never open either hub
 // for REST connections or silently re-authenticate on a stream failure.
 live.post('/api/live/mirror-events',async c=>{
@@ -492,7 +513,9 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
     const rows=latestRows(id,owner,encryptedToken,monitorKey).filter(r=>typeof r.receivedAt==='number'&&r.receivedAt>=since),projected=(hubAtStart?.model.project()?.snapshots??rows) as PlanRow[];
     return accountReadPlan.carry(id,ids.filter(a=>hubAtStart?.accounts.includes(a)),rows,projected,healthy,mirrorSchedule.cadence(id,STREAM_POLL_MS)) as Map<number,Record<string,unknown>>;
    };
-   const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),authorizedFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null,carry);
+   // Read when the accounts arrive, so a switch turned off meanwhile counts.
+   const mayTrade=(accountId:number,name:string)=>mayTradeAccount(readTradingChoices(db,id),px.account_settings,accountId,name);
+   const result=await readProjectXMirror(token,AbortSignal.timeout(60_000),authorizedFetch,Date.now,monitored,mirrorAccounts.get(id)?.historyAfter??null,carry,mayTrade);
    // Same cadence while a browser is connected; slower only when none is.
    delay=mirrorSchedule.cadence(id,result.minPollMs);
    const current=await brokerDb.findById(db,id);
@@ -500,9 +523,9 @@ function refreshAccountMirror(db:Db,encryptionKey:string,id:string,owner:string,
    if(liveStoredTokenState(db,id,encryptedToken)!=='current'||JSON.stringify(monitorIds(db,id))!==monitorKey)return {status:409,error:'Provider account scope changed; refresh again.'};
    const managementAnchors=refreshManagementAnchors(mirrorAccounts.get(id)?.managementAnchors??[],result.history,result.snapshots,result.practiceEvidenceAccountIds,Date.now());
    mirrorAccounts.set(id,{owner,ids:result.accounts.map(a=>a.id),monitored:result.accounts.filter(a=>a.monitored).map(a=>a.id),practiceEvidenceAccountIds:result.practiceEvidenceAccountIds,managementAnchors,at:Date.now(),historyAfter:result.history?.accountId??null});
-   const accounts=result.accounts.map(a=>{
-    const setting=px.account_settings?.[String(a.id)];
-    return {...a,practiceEligible:result.practiceEvidenceAccountIds.includes(a.id),displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
+   const choices=readTradingChoices(db,id),accounts=result.accounts.map(a=>{
+    const setting=px.account_settings?.[String(a.id)],type=tradingType(a.name,px.account_settings,a.id),choice=choices.get(a.id);
+    return {...a,tradingType:type,tradingEnabled:type!==null&&choice?.enabled===true,maxMinis:choice?.maxMinis??null,accountSize:choice?.accountSize??null,practiceEligible:result.practiceEvidenceAccountIds.includes(a.id),displayName:setting?.displayName?.trim()||a.name,configuredType:setting?.type??null,currencyCode:setting?.currencyCode??'USD',journalSelected:!!px.selected_accounts?.includes(a.id)};
    });
    const {practiceEvidenceAccountIds:_practiceEvidenceAccountIds,...publicResult}=result;
    const previous=mirrorResponses.get(id),allowedAccounts=new Set(result.accounts.filter(a=>a.monitored).map(a=>a.id));
@@ -622,6 +645,31 @@ export function positionMonitorSource(db:Db,encryptionKey:string):AccountSource{
 }
 // Stream reliability measurement for Trading Diagnostics (own data, read-only).
 live.post('/api/live/stream-shadow',c=>c.json(readStreamShadow(c.get('db'),c.get('user').id)));
+// Asked for by the trader in Trading Diagnostics: what TopstepX reports about
+// each account. Read-only, nothing is stored and it grants no permission.
+const accountChecks=new Map<string,number>();
+live.post('/api/live/account-check',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a TopstepX connection.'},400);
+ const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'TopstepX connection not found.'},404);
+ const px=await pxConnDb.findByBrokerConnectionId(db,id);
+ if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
+ const limited=(ms:number)=>{c.header('Retry-After',String(Math.ceil(ms/1000)));return c.json({error:'Wait a moment before checking again.'},429);};
+ const wait=(accountChecks.get(id)??0)-Date.now();
+ if(wait>0)return limited(wait);
+ accountChecks.set(id,Date.now()+15000);
+ try{
+  const accounts=await checkProjectXAccounts(await decrypt(px.access_token,c.env.ENCRYPTION_KEY),px.account_settings??{},AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(60_000)]));
+  if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access has been revoked.'},403);
+  return c.json({checkedAt:Date.now(),accounts:accounts.map(a=>({...a,displayName:px.account_settings?.[String(a.id)]?.displayName?.trim()||a.name}))});
+ }catch(e){
+  if(e instanceof ProjectXBudgetError)return limited(e.retryAfterMs);
+  if(e instanceof MirrorError&&e.status===429)return limited(e.retryAfterMs??60_000);
+  if(e instanceof MirrorError&&e.status===401)return c.json({error:'Stored journal session rejected.'},401);
+  return c.json({error:'Could not read TopstepX accounts.'},502);
+ }
+});
 live.post('/api/live/mirror-disconnect',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,owner=c.get('user').id,device=accountDevice(c);
  if(typeof id!=='string'||!id||id.length>128||!device)return c.json({error:'Invalid account demand.'},400);
@@ -723,7 +771,17 @@ live.post('/api/live/mirror',async c=>{
 
 // Market history has a distinct documented rate limit. Serialize requests
 // per provider, cache discovery, and never authenticate or expose a bearer.
-const chartSlots=new ChartRequestSlots(),chartNext=new Map<string,number>(),chartCatalogues=new Map<string,{at:number;contracts:ChartContract[]}>();
+const chartSlots=new ChartRequestSlots(),chartNext=new Map<string,number>(),chartCatalogues=new ChartCatalogues();
+// Reads the contract list for a request that found none (quiet period or
+// server restart). Shared by simultaneous requests, so one closing reader
+// must not cancel it for the others: it has its own time limit.
+function ensureChartCatalogue(db:Db,owner:string,id:string,storedToken:string,token:string){
+ return chartCatalogues.ensure(id,storedToken,async()=>{
+  const at=Date.now(),contracts=await readChartContracts(token,AbortSignal.timeout(12000));
+  try{observeProjectXContracts(db,owner,id,contracts,'catalogue',at);}catch{/* chart contracts remain usable */}
+  return contracts;
+ });
+}
 const chartHistoryBudget=createLiveChartRequestBudget();
 const archiveRejectedTokens=new Map<string,string>();
 // No new login: only a still-authorized stored journal token for an
@@ -924,7 +982,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'TopstepX connection not found.'},404);
  const now=Date.now();
- for(const [key,value] of chartCatalogues)if(now-value.at>15*60_000&&!chartSlots.busy(key)&&(chartNext.get(key)??0)<now-60000)chartCatalogues.delete(key);
+ chartCatalogues.prune(key=>chartSlots.busy(key)||(chartNext.get(key)??0)>=now-60000);
  for(const [key,until] of chartNext)if(until<=now&&!chartSlots.busy(key))chartNext.delete(key);
  const throttle=(ms:number,code:string)=>{c.header('Retry-After',String(Math.ceil(ms/1000)));return c.json({error:'Market data refresh waiting.',code,retryAfterMs:ms},429);};
  // A warm initial snapshot is local-only and does not consume a provider budget.
@@ -955,7 +1013,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   const px=await pxConnDb.findByBrokerConnectionId(db,id);
   if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired or unavailable.'},401);
   attemptedToken=px.access_token;
-  const cached=chartCatalogues.get(id);
+  let cached=chartCatalogues.get(id);
   const token=await decrypt(px.access_token,c.env.ENCRYPTION_KEY);
   const signal=AbortSignal.any([c.req.raw.signal,AbortSignal.timeout(15000)]);
   if(kind==='market-history-probe'){
@@ -978,7 +1036,7 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
   if(result){
    let registryStatus='not-refreshed';
    if(!catalogueCached){
-    chartCatalogues.set(id,{at:Date.now(),contracts:result.contracts});
+    chartCatalogues.set(id,result.contracts);
     try{observeProjectXContracts(db,user.id,id,result.contracts,'catalogue',now);registryStatus='recorded';}catch{registryStatus='unavailable';}
     try{const archive=existingProjectXArchive();if(archive)followSelectedArchiveRoots(archive,user.id,id,result.contracts,now);}catch{/* chart catalogue remains usable */}
    }else delay=0;
@@ -991,7 +1049,12 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
    const continuousHistory=continuousHistories.find(m=>m.contractId==='CON.F.US.MGC.G27')??null;
    return c.json({...result,continuousHistory,continuousHistories,registryStatus,archiveSupported:true,timing:timing(catalogueCached?'cache':'provider',readAt)});
   }
-  if(typeof body.contractId!=='string'||typeof body.initial!=='boolean'||!cached?.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
+  if(typeof body.contractId!=='string'||!body.contractId||body.contractId.length>128||typeof body.initial!=='boolean')return c.json({error:'Select an available provider contract.'},400);
+  if(!cached){
+   cached=await ensureChartCatalogue(db,user.id,id,px.access_token,token);
+   if(!liveRequestAuthorized(c)||!liveProviderEnabled(db,id))return c.json({error:'Live access revoked.'},403);
+  }
+  if(!cached.contracts.some(x=>x.id===body.contractId))return c.json({error:'Select an available provider contract.'},400);
   if(body.completedMinute!==undefined&&(!Number.isSafeInteger(body.completedMinute)||body.initial||body.completedMinute%60000!==0||body.completedMinute<Date.now()-86400000||body.completedMinute+60000>Date.now()))return c.json({error:'Invalid completed candle request.'},400);
   if(body.history!==undefined&&(body.initial||body.completedMinute!==undefined||!validChartHistoryPage(body.history)))return c.json({error:'Invalid historical page request.'},400);
   const version=body.history?.continuousVersion,representative=body.history?.representative,representativeVersion=body.history?.representativeVersion;
@@ -1091,8 +1154,6 @@ live.post('/api/live/market-events',async c=>{
  if((body?.snapshotMinutes!==undefined&&(!continuity||body.snapshotMinutes!==1440))||(view!==undefined&&(!continuity||!validChartView(view)))||(body?.continuity!==undefined&&!continuity)||body?.transport!=='websocket'||typeof id!=='string'||!id||id.length>128||!Array.isArray(ids)||!ids.length||ids.length>12||!ids.every(x=>typeof x==='string'&&x.length>0&&x.length<=128)||new Set(ids).size!==ids.length)return c.json({error:'Invalid explicit market subscription.'},400);
  const db=c.get('db'),user=c.get('user'),connection=await brokerDb.findById(db,id);
  if(!connection||connection.owner!==user.id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
- const catalogue=chartCatalogues.get(id);
- if(!catalogue||!ids.every(x=>catalogue.contracts.some(contract=>contract.id===x)))return c.json({error:'Load the provider catalogue first.'},409);
  const px=await pxConnDb.findByBrokerConnectionId(db,id);
  if(!px?.access_token||!validMirrorTokenExpiry(px.token_expires_at))return c.json({error:'Stored journal session expired.'},401);
  if(typeof px.username!=='string'||!px.username.trim())return c.json({error:'Stored provider identity unavailable.'},401);
@@ -1108,6 +1169,26 @@ live.post('/api/live/market-events',async c=>{
  const tokenState=liveStoredTokenState(db,id,px.access_token!);
  if(tokenState==='renewed')return c.json({error:'Stored provider session renewed.'},409);
  if(tokenState==='expired')return c.json({error:'Stored journal session expired.'},401);
+ let catalogue=chartCatalogues.get(id);
+ if(!catalogue){
+  const waiting=(retryAfterMs:number)=>{c.header('Retry-After',String(Math.ceil(retryAfterMs/1000)));return c.json({error:'Market data refresh waiting.',retryAfterMs},429);};
+  const providerWait=mirrorNext.get(id);
+  if(providerWait?.source==='provider'&&providerWait.until>Date.now())return waiting(providerWait.until-Date.now());
+  try{catalogue=await ensureChartCatalogue(db,user.id,id,px.access_token,token);}
+  catch(e){
+   if(e instanceof ProjectXBudgetError)return waiting(e.retryAfterMs);
+   if(e instanceof MirrorError&&e.status===429)return waiting(Math.max(60000,e.retryAfterMs??60000));
+   if(e instanceof MirrorError&&e.status===401){
+    if(liveStoredTokenState(db,id,px.access_token)==='renewed')return c.json({error:'Stored provider session renewed.'},409);
+    if(e.providerStatus===401)expireLiveProviderToken(db,id,px.access_token);
+    return c.json({error:'Stored journal session rejected.'},401);
+   }
+   return c.json({error:'Could not retrieve Topstep market data.'},502);
+  }
+  if(!accessAuthorized())return c.json({error:'Live access unavailable.'},403);
+  if(!authorized())return c.json({error:'Stored provider session renewed.'},409);
+ }
+ if(!ids.every(x=>catalogue.contracts.some(contract=>contract.id===x)))return c.json({error:'Select an available provider contract.'},409);
  c.header('X-Accel-Buffering','no');
  return streamSSE(c,async stream=>{
   const controller=new AbortController(),events=createProjectXNoticeBuffer(10000,continuity);

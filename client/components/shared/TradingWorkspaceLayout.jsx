@@ -32,4 +32,9 @@ function useMobileCameraSide(mobile){
  },[mobile]);
  return side;
 }
-module.exports={TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide};
+const {keepPhoneViewHome}=require('../../utils/phoneViewHome'),tradingTrace=require('../../utils/tradingDiagnostics');
+// Keeps taps where things are drawn while phone Live or Demo is shown.
+function usePhoneViewHome(active){
+ React.useEffect(()=>active?keepPhoneViewHome(window,fields=>tradingTrace.record('view-shift',fields)):undefined,[active]);
+}
+module.exports={TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory,useMobileCameraSide,usePhoneViewHome};

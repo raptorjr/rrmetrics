@@ -23,7 +23,7 @@ async function run(){
    page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
    const state={journeys:[]};
    const journey=(over={})=>({id:'j1',name:'Topstep 50K',rules:ruleSets[0].rules,size:ruleSets[0].rules.sizes[0],fees:{price:49,reset:49,activation:149},budget:1000,budgetLeft:951,feesPaid:49,payoutsReceived:0,net:-49,canReset:false,over:false,
-    accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'active'}],...over});
+    accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'active',tradingDays:3,tradeCount:5,winningTradeCount:3,decisiveTradeCount:5}],...over});
    await context.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url()),p=url.pathname;
     if(url.origin!=='http://preview.test'){errors.push('Unexpected network request: '+url.origin+p);return route.abort();}
@@ -35,7 +35,7 @@ async function run(){
     if(p==='/api/prop/rule-sets')return route.fulfill({json:{ruleSets}});
     if(p==='/api/prop/journeys'&&request.method()==='GET')return route.fulfill({json:{journeys:state.journeys}});
     if(p==='/api/prop/journeys'){state.journeys=[journey({name:body.name})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s1',name:body.name+' · Combine 1'}}});}
-    if(p.endsWith('/reset')){state.journeys=[journey({canReset:false,budgetLeft:902,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'failed'},{accountId:'a2',stage:'combine',attempt:2,status:'active'}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s2',name:'Topstep 50K · Combine 2'}}});}
+    if(p.endsWith('/reset')){state.journeys=[journey({canReset:false,budgetLeft:902,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'failed',tradingDays:4},{accountId:'a2',stage:'combine',attempt:2,status:'active',tradingDays:0}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s2',name:'Topstep 50K · Combine 2'}}});}
     if(p.endsWith('/xfa')){state.journeys=[journey({xfaPending:false,canStartXfa:false,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'passed'},{accountId:'x1',stage:'xfa',attempt:1,status:'active',payoutPath:body.payoutPath}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'x1',name:'Topstep 50K · XFA 1'}}});}
     if(p.endsWith('/deposit')){state.journeys=[{...state.journeys[0],budgetLeft:state.journeys[0].budgetLeft+body.amount}];return route.fulfill({json:{journey:state.journeys[0]}});}
     return route.fulfill({status:404,json:{error:'Not found'}});
@@ -75,8 +75,11 @@ async function run(){
    const sent=posts.find(([p])=>p==='/api/prop/journeys')[1];
    assert.deepEqual(sent,{name:'Topstep 50K',ruleSet:{id:'topstep-standard',version:1},sizeKey:'50k',budget:500,dailyLossLimit:true,fees:{price:49,reset:49,activation:149},
     practice:{developmentTest:false,mask:{version:1,hideDates:true,shiftPrices:true},requiredMarkets:['MNQ']}});
-   const list=page.getByRole('region',{name:'Prop journeys'});
-   await list.getByText('Budget $951').waitFor();
+   const list=page.getByRole('table',{name:'Virtual accounts'});
+   await list.getByText('$951').waitFor();
+   await list.getByText('Prop journey · Topstep Standard · 50K').waitFor();
+   await list.getByText('Combine 1 · day 3').waitFor();
+   await list.getByText('Active · 3 trading days').waitFor();
    // Rules card: closed -300 today, long 3 MNQ from 19950 at 20000 (+300 open).
    const card=page.locator('[data-rules]');
    await card.getByText('Maximum Loss Limit').waitFor();
@@ -87,11 +90,12 @@ async function run(){
    await page.evaluate(()=>{});await page.reload();await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
    await list.getByRole('button',{name:'Reset · $49'}).click();
    await page.locator('[data-created]').getByText('Combine 2').waitFor();
-   await list.getByText('Budget $902').waitFor();
+   await list.getByText('$902').waitFor();
+   await list.getByText('Failed after 4 trading days · Maximum Loss Limit').waitFor();
    await list.getByRole('button',{name:'Add money'}).click();
    await page.getByRole('dialog').getByLabel('Amount ($)').fill('100');
    await page.getByRole('dialog').getByRole('button',{name:'Add',exact:true}).click();
-   await list.getByText('Budget $1,002').waitFor();
+   await list.getByText('$1,002').waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/deposit',{amount:100}]);
    await shot('3-after-reset');
    // XFA card: history of four winning days; today -300 closed. Standard needs five.
@@ -110,7 +114,7 @@ async function run(){
    await start.getByRole('button',{name:'Activate · $149'}).click();
    await page.locator('[data-created]').getByText('XFA 1').waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/xfa',{payoutPath:'consistency'}]);
-   await list.getByText('Consistency payouts').waitFor();
+   await list.getByText('XFA 1 · Consistency').waitFor();
    assert.deepEqual(errors,[]);
    console.log('PASS '+name);await context.close();
   }
