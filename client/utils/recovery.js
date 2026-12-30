@@ -54,6 +54,7 @@ function markLiveFrame(){serverReachable();for(const state of running)state.fram
 function observeLiveResume(doc,win,onResume,clock=Date.now){
  let state=observers.get(doc);
  if(!state){
+  require('./connectionTrace').watchConnections();
   const clients=new Set();
   let hidden=doc.visibilityState==='hidden',offline=false,last=-Infinity,tick=clock();
   // While hidden: when the page last provably ran, the longest silence, a freeze.
@@ -68,7 +69,7 @@ function observeLiveResume(doc,win,onResume,clock=Date.now){
    clearInterval(aliveTimer);aliveTimer=null;hiddenAt=null;frozen=false;
    last=now;hidden=false;
    if(continuous){record('foreground','connected');for(const client of [...clients])client({continuous:true,hiddenMs});return;}
-   generation++;wokeAt=Date.now();record('foreground','wake');
+   generation++;wokeAt=Date.now();record('foreground','wake');require('./connectionTrace').watchConnections().wake();
    for(const client of [...clients])client({continuous:false,hiddenMs});
   }
   const hide=()=>{
