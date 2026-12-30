@@ -8,6 +8,8 @@ module.exports=async({page,T,orders,shot,assert})=>{
  const waiting=()=>T(()=>window.T.orders.filter(o=>/^rrp-en/.test(o.customTag??'')).length);
  const find=async(type)=>(await orders()).find(o=>o[0]===type);
  await page.evaluate(()=>{for(const e of document.querySelectorAll('*'))if(getComputedStyle(e).overflowY==='auto')e.scrollTop=0;});
+ // Ordinary orders on this device never show a text about background work.
+ await page.evaluate(()=>{const seen=window.seenTexts=new Set(),look=()=>{for(const m of document.body.innerText.matchAll(/Working…|Another device[^\n]*|[^\n]*awaiting release[^\n]*|[^\n]*has not confirmed[^\n]*|Waiting for TopstepX[^\n]*|Waiting for the provider[^\n]*/g))seen.add(m[0]);};new MutationObserver(look).observe(document.body,{subtree:true,childList:true,characterData:true});});
  // 1. A buy limit with the ticket's SL of 40 ticks and no TP.
  await place('limit',3639,'BUY');await wait(()=>window.chart().getOrders().length===2,'buy limit with a planned SL');
  assert.deepEqual(await orders(),[['limit',3639,2,['takeProfit'],true],['SL',3635,2,[],true]]);
@@ -51,4 +53,5 @@ module.exports=async({page,T,orders,shot,assert})=>{
  for(let i=0;i<2;i++){await page.waitForFunction(()=>window.T.orders.some(o=>/^rrp-en/.test(o.customTag??'')),null,{timeout:20000});await page.waitForTimeout(1200);await T(()=>window.T.fill(0));if(!i)await page.waitForFunction(()=>!window.T.orders.some(o=>/^rrp-en/.test(o.customTag??''))&&window.T.position?.type===1,null,{timeout:10000});await page.waitForTimeout(500);}
  await page.getByText(/All tests answered/).waitFor({timeout:40000});await page.getByText(/Works as intended/).evaluate(e=>e.scrollIntoView({block:'center'}));await page.waitForTimeout(300);await shot('tests-result');
  assert.deepEqual(await T(()=>[window.T.orders.length,window.T.position]),[0,null]);
+ assert.deepEqual(await T(()=>[...window.seenTexts]),[],'no text for routine work');
 };

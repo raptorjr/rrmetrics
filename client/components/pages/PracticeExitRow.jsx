@@ -13,7 +13,7 @@ const HELP='SL and TP in ticks from the fill price, for each order you place. Em
 // Browser storage can be missing or refuse; the row then starts folded.
 function readOpen(){try{return globalThis.localStorage?.getItem(OPEN_KEY)==='1';}catch{return false;}}
 function writeOpen(open){try{globalThis.localStorage?.setItem(OPEN_KEY,open?'1':'0');}catch{/* folded next time */}}
-function PracticeExitRow({stop,target,onStop,onTarget,onSave,tickValue,quantity,disabled=false,split=false,busy=false}){
+function PracticeExitRow({stop,target,onStop,onTarget,onSave,tickValue,quantity,disabled=false,split=false}){
  const [open,setOpen]=useState(readOpen);
  const toggle=()=>setOpen(v=>{writeOpen(!v);return !v;});
  const summary=exitSummary(stop,target,tickValue,quantity),valid=v=>ticksFromField(v)!==undefined;
@@ -31,7 +31,6 @@ function PracticeExitRow({stop,target,onStop,onTarget,onSave,tickValue,quantity,
    {(!valid(stop)||!valid(target))&&<p className="text-warning">Use whole ticks from 1 to {MAX_TICKS}, or leave empty for none.</p>}
   </div>}
   {split&&<p className="px-2 pb-2 text-text-secondary">Split: keep RR open. If RR is closed, a split order can be left at TopstepX after the position is gone.</p>}
-  {busy&&<p role="status" className="px-2 pb-2 text-text-secondary">Working…</p>}
  </div>;
 }
 module.exports=PracticeExitRow;

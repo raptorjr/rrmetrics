@@ -38,7 +38,13 @@ window.fetch=async(url,init={})=>{const u=new URL(url,location.href),body=init.b
  if(u.pathname==='/api/live/device-credentials')return json({username:'u',apiKey:'k',tradingExpiresAt:Date.now()+36e5});
  if(u.pathname==='/api/live/trading-authorization')return json({tradingExpiresAt:Date.now()+36e5});
  if(u.pathname==='/api/backtesting/order-ticket-preferences'){if(body?.draft&&body.accountId){T.prefs.liveAccounts??={};const a=T.prefs.liveAccounts[body.accountId]??={};a[body.instrument]={...a[body.instrument],...body.draft};}if(body?.waitingEntry)T.prefs.waitingEntries=[...(T.prefs.waitingEntries??[]).filter(p=>p.tag!==body.waitingEntry.tag),body.waitingEntry];if(body?.removeWaitingEntry)T.prefs.waitingEntries=T.prefs.waitingEntries.filter(p=>p.tag!==body.removeWaitingEntry);return json({settings:structuredClone(T.prefs)});}
- if(u.pathname==='/api/live/practice-reservation'){if(body.action==='reserve')T.lock=true;if(body.action==='release')T.lock=false;return json({ok:true,owned:!!T.lock,busy:!!T.lock});}
+ if(u.pathname==='/api/live/practice-reservation'){
+  // As the server does it, on a slow phone line: a status answer can cross an order.
+  await new Promise(f=>setTimeout(f,body.action==='status'?500:80));
+  const own=T.lock===body.nonce;
+  if(body.action==='reserve'){if(T.lock&&!own)return json({ok:false,busy:true,owned:false},409);T.lock=body.nonce;return json({ok:true,busy:true,owned:true});}
+  if(body.action==='release'){if(T.lock&&!own)return json({ok:false,busy:true,owned:false},409);T.lock=null;return json({ok:true,busy:false,owned:false});}
+  const answer={ok:true,busy:!!T.lock,owned:!!T.lock&&own};await new Promise(f=>setTimeout(f,500));return json(answer);}
  if(u.pathname.startsWith('/api/backtesting/live-layout/'))return json({layout:null});
  if(u.pathname==='/api/backtesting/indicator-preferences')return json({preferences:{}});
  if(u.pathname==='/api/backtesting/chart-settings')return json({settings:null});

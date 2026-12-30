@@ -1,3 +1,12 @@
+## The order ticket stays silent about routine work (2026-12-30)
+
+- Owner decision: what RR does in the background is shown only when there may be a problem.
+- Fixed a false alarm: "Another device has an unfinished order" could appear for an order placed on this device. The ticket asks the server every 2 seconds who holds the order lock. An answer that crossed the device's own order named that lock as someone else's, or as left behind ("Order reservation awaiting release"). Such answers are now ignored until the next check.
+- A lock this device really left behind (for example after a lost connection) is released without asking. A new order waits for that instead of being refused.
+- "Working…" under SL / TP is gone; it also pushed the Buy/Sell row down. The buttons still wait while an order is handled.
+- Texts that remain appear only when something lasts: an order on another device after 6 s, no answer from TopstepX after 5 s, an unconfirmed release after 10 s, and connecting, loading or paused after 3 s. Errors and unresolved orders still show at once. What is allowed is unchanged.
+- The waiting-entries browser check places, moves and cancels orders with slow lock answers and fails if any of these texts appears.
+
 ## A slow market is no longer treated as a fault (2026-12-30)
 
 - Owner decision: no text or warning only because the market is slow, and Buy/Sell stay usable then. Before, 15 seconds without a new price paused the ticket, whatever the reason.

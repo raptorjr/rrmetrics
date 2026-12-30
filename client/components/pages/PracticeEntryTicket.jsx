@@ -8,6 +8,7 @@ const {parsePracticeTest,createAutomatedSuite,readOnlyFlatRecovery}=require('../
 const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel');
 const PracticeIndependentOrdersPanel=require('./PracticeIndependentOrdersPanel');
 const PracticeExitRow=require('./PracticeExitRow');
+const useLasting=require('../../utils/useLasting');
 const {createBracketTrading,bracketDraftKind,ticksFromField,hiddenDistance:bracketDistanceIsNone}=require('../../utils/practiceBracketTrading');
 const {restoredWaitingEntries,upsertPlan,withoutPlan,needsSettle,settleKey,plannedPrice,beyondEntry}=require('../../utils/practiceWaitingEntries');
 const {bracketSides:sidesOf,splitOpen,needsTidy}=require('../../utils/practiceBracketDisplay');
@@ -97,7 +98,7 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
  const [latency,setLatency]=useState(null),[drawingWarning,setDrawingWarning]=useState(''),[strategyWarning,setStrategyWarning]=useState('');
  const [guard]=useState(()=>browserCoordinatedPracticeGuard({connectionId,accountId,contractId}));
  const [reservation,setReservation]=useState(null);
- useEffect(()=>{let alive=true;const poll=()=>guard.status().then(value=>{if(alive)setReservation(value);}).catch(()=>{if(alive)setReservation(null);});void poll();const timer=setInterval(poll,2000);return()=>{alive=false;clearInterval(timer);};},[guard]);
+ useEffect(()=>{let alive=true;const poll=()=>guard.checkStatus().then(value=>{if(alive)setReservation(value);}).catch(()=>{if(alive)setReservation(null);});void poll();const timer=setInterval(poll,2000);return()=>{alive=false;clearInterval(timer);};},[guard]);
  const [,updateGuard]=useState(0);
  const [connected,setConnected]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[connectError,setConnectError]=useState(''),[ticket,setTicket]=useState(null),[result,setResult]=useState(''),[edit,setEdit]=useState(null),[showEvidence,setShowEvidence]=useState(false),[evidence,setEvidence]=useState(null),[reconcileDetails,setReconcileDetails]=useState(null),[flatReview,setFlatReview]=useState(false),[protectedReview,setProtectedReview]=useState(false);
  const [nativeEvidenceMode,setNativeEvidenceMode]=useState(false);
@@ -184,8 +185,13 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
  const readReady=identity=>{const s=scope.current;if(!s||!deviceAuth?.has()||s.accountId!==identity.accountId||s.contractId!==identity.contractId)return false;if(s.ready)return true;const record=guard.recovery()?.record;return guard.owns()&&(record?.coordinatedClose||record?.acknowledged===true&&(record.command?.nativeTargetExit===true||record.command?.nativeUnitEntry===true))&&validRecoveryRecord(record,identity.accountId,identity.contractId);};
  // Everything below is invisible while the phone shows only the chart, so the
  // workspace also gets the one message that matters.
- const hiddenMessage=hiddenTicketMessage({blocked,busy,settling,settlingSlow,owned:guard.owns(),otherMarket:blocked&&!guard.owns()&&!canRecover,error,result,closeAll:closeAllResult,otherDevice:reservation?.busy===true&&!reservation.owned,trailWarning});
- const messageText=hiddenMessage?.text??'',messageSticky=hiddenMessage?.sticky===true,ticketPaused=connected&&!marketReady&&readiness.code!=='market-checking'&&!ownedTarget;
+ // Routine work stays silent. A text appears only when it lasts so long that
+ // something may be wrong (owner, 2026-12-30). The buttons wait either way.
+ const otherOrder=reservation?.busy===true&&!reservation.owned,pausedNow=connected&&!marketReady&&!ownedTarget&&!['market-closed','market-checking'].includes(readiness.code);
+ const otherOrderLong=useLasting(otherOrder,6000),workLong=useLasting(settling||bracketBusy,5000),connectingLong=useLasting(!connected&&busy,3000),prefsLong=useLasting(!ticketPrefsReady,3000);
+ const releaseLong=useLasting(!!reservation?.canRetryRelease&&reservation.owned&&!busy&&!settling&&!blocked,10000),accountLong=useLasting(!connected&&!busy&&!blocked&&!ready,3000),pausedLong=useLasting(pausedNow,3000);
+ const hiddenMessage=hiddenTicketMessage({blocked,busy,settling:settling||bracketBusy,settlingSlow:workLong,owned:guard.owns(),otherMarket:blocked&&!guard.owns()&&!canRecover,error,result,closeAll:closeAllResult,otherDevice:otherOrderLong,trailWarning});
+ const messageText=hiddenMessage?.text??'',messageSticky=hiddenMessage?.sticky===true,ticketPaused=pausedLong||connected&&!ownedTarget&&readiness.code==='market-closed';
  useEffect(()=>{onTicketMessage?.(messageText?{text:messageText,sticky:messageSticky}:null);return()=>onTicketMessage?.(null);},[messageText,messageSticky,onTicketMessage]);
  useEffect(()=>{onTicketState?.({locked:blocked&&!settling&&!busy,paused:ticketPaused});return()=>onTicketState?.(null);},[blocked,busy,settling,ticketPaused,onTicketState]);
  function disconnect(){
@@ -301,16 +307,16 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
  // Messages float above the Buy/Sell row or cover it while both buttons are
  // unavailable, so the ticket never jumps (owner direction 2026-12-28).
  // Successful actions show on the chart and in Open positions, not as text.
- const ticketNotice=settling&&settlingSlow?{text:ownedTarget?'Checking target fill and remaining protection. Do not repeat.':'Waiting for TopstepX. Do not repeat the action.'}
-  :!connected&&busy?{text:'Connecting…'}
+ const ticketNotice=workLong?{text:ownedTarget?'Checking target fill and remaining protection. Do not repeat.':'Waiting for TopstepX. Do not repeat the action.'}
+  :connectingLong?{text:'Connecting…'}
   :!connected&&connectError?{text:'Could not connect · '+connectError,action:<button type="button" className="shrink-0 underline" disabled={!secure||!(blocked?recoverable:ready)} onClick={()=>{autoBindAttempt.current=true;void connect();}}>Retry</button>}
   :ticketPrefsError?{text:ticketPrefsError}
-  :!ticketPrefsReady?{text:'Loading saved order preferences…'}
-  :reservation?.busy&&!reservation.owned?{text:'Another device has an unfinished order. New orders wait until it is done.'}
+  :prefsLong?{text:'Loading saved order preferences…'}
+  :otherOrderLong?{text:'Another device has an unfinished order. New orders wait until it is done.'}
   :reservation?.localReservation&&!reservation.sameScope?{text:'Reopen the earlier account and market to finish its order.'}
-  :reservation?.canRetryRelease&&reservation.owned&&!busy&&!settling&&!blocked?{text:'Order reservation awaiting release.',action:<button type="button" className="shrink-0 underline" onClick={()=>void guard.retryRelease().then(()=>guard.status()).then(setReservation).catch(e=>setError(e.message))}>Retry</button>}
-  :!connected&&!busy&&!blocked&&!ready?{text:'Waiting for synchronized account data.'}
-  :connected&&!marketReady&&!ownedTarget&&!['market-closed','market-checking'].includes(readiness.code)?{text:'Paused · '+readiness.reason}
+  :releaseLong?{text:'The server has not confirmed that your last order is finished.',action:<button type="button" className="shrink-0 underline" onClick={()=>void guard.retryRelease().then(()=>guard.status()).then(setReservation).catch(e=>setError(e.message))}>Retry</button>}
+  :accountLong?{text:'Waiting for synchronized account data.'}
+  :pausedLong?{text:'Paused · '+readiness.reason}
   :null;
  // While trading is closed the whole ticket is covered. Topstep flattens
  // everything before the close, so nothing can be left to manage (owner,
@@ -862,7 +868,7 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
   {/* Close all: every position and order in the account, from a fresh
       TopstepX read, even when RR is unsure. Discreet, top right of order
       entry (owner decision 2026-12-28); two taps. */}
-  <TradingOrderPanel headerAction={<button type="button" className={'shrink-0 text-[11px] '+(closeAllArmed?'text-warning font-semibold':'text-text-secondary hover:text-text-primary')+' disabled:opacity-40'} disabled={!deviceAuth||!secure||closingAll} onClick={()=>void closeEverything()}>{closingAll?'Closing all…':closeAllArmed?'Tap again to close all':'Close all'}</button>} cover={ticketCover} notice={ticketNotice} toast={ticketToast} exitRow={bracketMode?<PracticeExitRow stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} tickValue={spec.tickValue} quantity={quantity} disabled={!ticketPrefsReady} split={splitLines} busy={bracketBusy}/>:null} reduceOnly={bracketMode} maxQuantity={draftState.maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} onTrail={bracketMode?toggleTrail:undefined} trailing={trailing} trailAvailable={canTrail} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={ownedTarget||blocked?null:error} additionalDraftError={draft=>nativeTicketDraftError(draftState,draft)}/>
+  <TradingOrderPanel headerAction={<button type="button" className={'shrink-0 text-[11px] '+(closeAllArmed?'text-warning font-semibold':'text-text-secondary hover:text-text-primary')+' disabled:opacity-40'} disabled={!deviceAuth||!secure||closingAll} onClick={()=>void closeEverything()}>{closingAll?'Closing all…':closeAllArmed?'Tap again to close all':'Close all'}</button>} cover={ticketCover} notice={ticketNotice} toast={ticketToast} exitRow={bracketMode?<PracticeExitRow stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} tickValue={spec.tickValue} quantity={quantity} disabled={!ticketPrefsReady} split={splitLines}/>:null} reduceOnly={bracketMode} maxQuantity={draftState.maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} onTrail={bracketMode?toggleTrail:undefined} trailing={trailing} trailAvailable={canTrail} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={ownedTarget||blocked?null:error} additionalDraftError={draft=>nativeTicketDraftError(draftState,draft)}/>
   {/* The Trailing stop… and Bracket order… buttons were removed (owner, 2026-12-28): SL and TP are set at the order and Trail follows a position. */}
   {bracketDraft&&<AppModal title="Native Auto OCO bracket order" onCancel={()=>setBracketDraft(null)}><form className="space-y-3 text-sm" onSubmit={event=>{
    event.preventDefault();if(!bracketReady)return;
