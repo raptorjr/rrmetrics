@@ -53,7 +53,7 @@ function SidebarLink({item,active,collapsed,expandedWidth,onNavigate}){
   </a>;
 }
 
-const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, trades, selectedAccounts, setSelectedAccounts, accountBrokers, accountMode, onAccountModeChange, replayAccounts, accountLoading, pendingDeviceRequests=0 }) => {
+const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, trades, selectedAccounts, setSelectedAccounts, accountBrokers, accountMode, onAccountModeChange, replayAccounts, replayPeriods, practicePeriod, onPracticePeriodChange, accountLoading, pendingDeviceRequests=0 }) => {
   const csvImport=useCsvImportAvailability();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [width,setWidth]=useState(()=>readSidebarLayout(localStorage).width);
@@ -194,7 +194,7 @@ const Sidebar = ({ currentPage, onNavigate, onCollapsedChange, onWidthChange, tr
               selectedAccounts={selectedAccounts}
               setSelectedAccounts={setSelectedAccounts}
               collapsed={isCollapsed}
-              accountBrokers={accountBrokers} accountMode={accountMode} onAccountModeChange={onAccountModeChange} replayAccounts={replayAccounts} loading={accountLoading}
+              accountBrokers={accountBrokers} accountMode={accountMode} onAccountModeChange={onAccountModeChange} replayAccounts={replayAccounts} replayPeriods={replayPeriods} practicePeriod={practicePeriod} onPracticePeriodChange={onPracticePeriodChange} loading={accountLoading}
             />
           </div>
           <div className="space-y-1">

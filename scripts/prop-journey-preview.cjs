@@ -158,6 +158,32 @@ async function run(){
    await page.getByRole('dialog').getByRole('button',{name:'Reactivate · $599'}).click();
    await list.getByText('XFA 1 · Back2Funded 1 · Consistency').waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/back2funded',{accountId:'x1'}]);
+   // Account switcher in the Virtual view (desktop only, like Virtual Trading).
+   if(name==='desktop'){
+   const selection=async()=>JSON.parse(await page.locator('[data-selection]').textContent());
+   await page.getByRole('button',{name:/Select accounts · Virtual/}).click();
+   const groups=page.locator('[data-account-group]');
+   assert.deepEqual(await groups.evaluateAll(n=>n.map(e=>e.getAttribute('data-account-group'))),['journey','practice','backtests']);
+   assert.equal(await page.getByRole('button',{name:'Combine 1',exact:true}).count(),0,'groups start collapsed');
+   await shot('8-switcher');
+   await page.getByRole('button',{name:'Expand Topstep 50K'}).click();
+   await page.getByRole('button',{name:'Combine 1',exact:true}).click();
+   assert.deepEqual((await selection()).selected.sort(),['replay::b1','replay::b2','replay::c2','replay::p1'],'from All: one Combine off, the journey as a whole off');
+   await page.locator('[data-account-group="journey"]').getByRole('button',{name:/^Topstep 50K/}).click();
+   assert.deepEqual((await selection()).selected.sort(),['replay::b1','replay::b2','replay::journey:j1','replay::p1'],'the journey replaces its Combines');
+   await page.getByRole('button',{name:'Expand Practice account'}).click();
+   await page.getByRole('button',{name:'Year 2',exact:true}).click();
+   assert.equal((await selection()).period,'year:2');
+   if(pictures)await page.locator('[data-account-group]').first().locator('xpath=..').screenshot({path:path.join(pictures,name+'-9-switcher-year.png')});
+   await page.getByRole('button',{name:'Year 2',exact:true}).click();
+   assert.equal((await selection()).period,'all');
+   await page.locator('[data-account-group="backtests"]').getByRole('button',{name:/^Backtesting/}).click();
+   assert.deepEqual((await selection()).selected.sort(),['replay::journey:j1','replay::p1']);
+   await page.getByPlaceholder('Search accounts...').fill('Test 3');
+   await page.getByRole('button',{name:'Test 3',exact:true}).waitFor();
+   assert.equal(await groups.count(),1,'search opens matching groups only');
+   await page.keyboard.press('Escape');
+   }
    assert.deepEqual(errors,[]);
    console.log('PASS '+name);await context.close();
   }

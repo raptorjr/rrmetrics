@@ -529,7 +529,7 @@ const App = () => {
         selectedAccounts={isBacktesting?scope.settings.backtesting:selectedAccounts}
         setSelectedAccounts={isBacktesting?value=>scope.setSelection('backtesting',value):setSelectedAccounts}
         accountMode={mode} onAccountModeChange={scope.ready?changeMode:undefined}
-        replayAccounts={scope.replay.accounts} accountLoading={!scope.ready||isBacktesting&&scope.replayLoading}
+        replayAccounts={scope.replay.accounts} replayPeriods={scope.replay.practicePeriods||[]} practicePeriod={practicePeriodProps.period} onPracticePeriodChange={practicePeriodProps.setPeriod} accountLoading={!scope.ready||isBacktesting&&scope.replayLoading}
         accountBrokers={accountBrokers}
         pendingDeviceRequests={pendingDeviceRequests}
       />}
