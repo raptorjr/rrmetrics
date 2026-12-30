@@ -110,3 +110,26 @@ test('silent market transport needs inbound evidence while a quiet market with p
   assert.equal(hub.failureReason(),'Market stream heartbeat timed out');assert.equal(hub.terminal(),null);
  }finally{hub.close();}
 });
+
+test('a line that has answered a ping is given up 10 s after it stops answering',async t=>{
+ t.mock.timers.enable({apis:['Date','setInterval'],now:1000});
+ let respond=true;
+ class Line{
+  constructor(){this.readyState=1;queueMicrotask(()=>this.onopen());}
+  on(name,fn){if(name==='pong')this.pong=fn;}
+  send(data){if(data.includes('protocol'))queueMicrotask(()=>this.onmessage({data:'{}\x1e'}));}
+  ping(){if(respond)this.pong();}
+  terminate(){this.readyState=3;}
+ }
+ const hub=await openHub('market','fixture',new AbortController().signal,()=>{},Line);
+ try{
+  assert.equal(hub.health().answers,false);
+  for(let i=0;i<4;i++)t.mock.timers.tick(5000);
+  assert.deepEqual([hub.health().answers,hub.health().pingMs,hub.isOpen()],[true,0,true]);
+  respond=false;
+  for(let i=0;i<2;i++)t.mock.timers.tick(5000);
+  assert.equal(hub.isOpen(),true);
+  for(let i=0;i<2;i++)t.mock.timers.tick(5000);
+  assert.equal(hub.isOpen(),false);assert.equal(hub.failureReason(),'Market stream heartbeat timed out');
+ }finally{hub.close();}
+});

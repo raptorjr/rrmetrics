@@ -46,6 +46,19 @@ export async function readLatestPrice(token:string,contractId:string,signal:Abor
  for(const r of rows){const at=typeof r.t==='string'?Date.parse(r.t):NaN;if(!finite(at)||!finite(r.c)||r.c<=0)throw invalid();if(at>=end-660000&&at<=end+60000&&(!latest||at>latest.at))latest={at,price:r.c};}
  return latest?.price??null;
 }
+// The newest minute candle with volume, the forming one included. null when
+// the market has not traded for ten minutes.
+export async function readMinuteTail(token:string,contractId:string,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch,now=Date.now):Promise<{time:number;close:number;volume:number}|null>{
+ if(!text(contractId,128))throw invalid();
+ const end=now(),rows=await read(token,'History/retrieveBars',{contractId,live:false,startTime:new Date(end-600000).toISOString(),endTime:new Date(end).toISOString(),unit:2,unitNumber:1,limit:12,includePartialBar:true},'bars',signal,fetcher);
+ let newest:{time:number;close:number;volume:number}|null=null;
+ for(const r of rows){
+  const at=typeof r.t==='string'?Date.parse(r.t):NaN;
+  if(!finite(at)||at%60000||!finite(r.c)||r.c<=0||!finite(r.v)||r.v<0)throw invalid();
+  if(r.v>0&&at>=end-660000&&at<=end+60000&&(!newest||at/1000>newest.time))newest={time:at/1000,close:r.c,volume:r.v};
+ }
+ return newest;
+}
 // Bounded exact metadata lookup; a rejected lookup is not proof that
 // a delivery never existed. No login or broad search.
 export async function readExactChartContract(token:string,contractId:string,signal:AbortSignal,fetcher:typeof fetch=foregroundProjectXFetch):Promise<import('./ProjectXInitialHistory').ExactLookup>{

@@ -1,3 +1,12 @@
+## A slow market is no longer treated as a fault (2026-12-30)
+
+- Owner decision: no text or warning only because the market is slow, and Buy/Sell stay usable then. Before, 15 seconds without a new price paused the ticket, whatever the reason.
+- While a watched chart's price stream is silent for 10 seconds, the server compares TopstepX's newest minute candle with what the stream delivered (`MarketQuietChecks`), then every 20 seconds. If nothing was missed and the line still answers, the last price is still the current one. The state goes to the browser at least every 5 seconds and counts for 12.
+- Real faults have their own text on the chart and in the ticket: **No contact with the server** (after 15 seconds, was 35), **TopstepX is not responding** (a line that has answered pings before is given up 10 seconds after an unanswered one, was up to 60), **Prices from TopstepX have stopped** (the line is open but trades are missing; the stream is restarted at most once in five minutes).
+- While the check runs the buttons wait without a text; after 30 seconds without an answer the ticket says how old the price is, as before.
+- Limits: only trades can be compared, not changes in bid and ask alone. After a reconnect in a slow market the first price must still arrive before trading is possible.
+- A problem report includes each change (`market-feed`) and whether TopstepX answered the ping. The checks use the shared history budget as background work.
+
 ## Contract limits follow the account in Combine and XFA (2026-12-29)
 
 - In Connections → **Trading in Combine and XFA** you choose the account size once. RR then uses Topstep's limit: fixed for a Combine, the Scaling Plan step from the balance at the last close for an XFA. The window shows **Max today**, and the ticket does not go above it. The account list shows type and size after the name. Full screen on the phone does not name the account, so the open position has the room. Today's profit counts from the next trading day.

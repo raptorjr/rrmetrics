@@ -1,12 +1,12 @@
 import {createRequire} from 'node:module';
 import {openProjectXServerHub,type HubTerminal} from './ProjectXServerHub';
 import {liveHubTerminal,liveStreamFailure} from './LiveStreamDiagnostics';
-import type {MarketAdapter,MarketScope,MarketNotice,LatestQuote} from './shared-market-hub';
+import type {MarketAdapter,MarketScope,MarketNotice,LatestQuote,LineHealth} from './shared-market-hub';
 import type {ObservedMinuteSnapshot} from './observed-minute-cache';
 const require=createRequire(import.meta.url);
 type Tick={ms:number;price:number;volume:number};
 type Quote={ms:number;price:number;previousClose?:number;bid?:number;ask?:number};
-type Hub={invoke:(method:string,args?:string[])=>Promise<void>;close:()=>void;isOpen:()=>boolean;failureReason?:()=>string|null;terminal?:()=>HubTerminal|null};
+type Hub={invoke:(method:string,args?:string[])=>Promise<void>;close:()=>void;isOpen:()=>boolean;failureReason?:()=>string|null;terminal?:()=>HubTerminal|null;health?:()=>LineHealth};
 type Open=(token:string,signal:AbortSignal,event:(target:string,args:unknown)=>void)=>Promise<Hub>;
 const defaultOpen:Open=(token,signal,event)=>openProjectXServerHub('market',token,signal,event);
 const decode=require('../../../client/utils/projectxMarketEvents.js').decodeMarketEvent as (target:string,args:unknown,id:string)=>{trades:Tick[];quotes:Quote[];invalidTrades:number};
@@ -56,7 +56,7 @@ export function createProjectXMarketAdapter(options:{
     if(closed||signal.aborted||!authorized(scope)||!activeHub.isOpen())throw Error('Market subscription unavailable');
     await activeHub.invoke(method,[id]);
    };
-   return {close,async setContracts(ids:readonly string[]){
+   return {close,health:()=>activeHub.health?.()??null,fail:(reason:string)=>end(null,reason),async setContracts(ids:readonly string[]){
     if(!ids.length||ids.length>12||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!id||id.length>128))throw Error('Invalid market subscription');
     try{
      const wanted=new Set(ids);

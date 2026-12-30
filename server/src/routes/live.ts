@@ -30,6 +30,7 @@ import {readProjectXJournalStatistics,readProjectXJournalHistory,readProjectXJou
 import {projectXUserSessions} from '../services/ProjectXUserSessions';
 import { normalizeMonitorIds,connectUserMirror,createUserMirrorEvents,createUserRelayWake } from '../services/ProjectXUserMirror';
 import {createProjectXNoticeBuffer} from '../services/ProjectXSharedMarketAdapter';
+import {MarketQuietChecks} from '../services/MarketQuietChecks';
 import {ChartCatalogues} from '../services/ChartCatalogues';
 import {ChartRequestSlots,CHART_SLOT_WAIT_MS} from '../services/ChartRequestSlots';
 import {AccountMirrorSchedule,type MirrorTrigger} from '../services/AccountMirrorSchedule';
@@ -43,7 +44,7 @@ import {createLiveChartRequestBudget} from '../services/LiveChartRequestBudget';
 import {projectXMarketKey,observeProjectXContracts,inspectMgcRegistry,registerSampleVerifiedMgcMap,inspectMnqRegistry,registerSampleVerifiedMnqMap,readVerifiedProjectXLiveMap} from '../db/projectx-market-registry';
 import {validMgcHistoricalProbe,readMgcHistoricalProbe,validMnqHistoricalProbe,readMnqHistoricalProbe,validIntradayHistoricalProbe,readIntradayHistoricalProbe} from '../services/ProjectXHistoricalProbe';
 import {readContinuousHistoryPage,continuousHistoryPlan,verifiedNativeIntradayScope} from '../services/ProjectXContinuousHistory';
-import { readLatestPrice,readChartContracts,readExactChartContract,readArchiveIntradayBatch,readChartBars,readChartHistoryPage,validChartHistoryPage } from '../services/ProjectXChartMirror';
+import { readLatestPrice,readMinuteTail,readChartContracts,readExactChartContract,readArchiveIntradayBatch,readChartBars,readChartHistoryPage,validChartHistoryPage } from '../services/ProjectXChartMirror';
 import type { Db } from '../db/connection';
 import {getProjectXArchive,existingProjectXArchive,selectArchiveDelivery,recordArchiveBatch,archiveCollectionEnabled,setArchiveCollectionEnabled,archiveCollectionStatus,readArchiveProgressSummary,type ArchiveTarget,type NativeArchiveBatch} from '../db/projectx-candle-archive';
 import {createPersistentArchiveCollector,type ArchivePermit} from '../services/ProjectXArchiveCollector';
@@ -783,6 +784,7 @@ function ensureChartCatalogue(db:Db,owner:string,id:string,storedToken:string,to
  });
 }
 const chartHistoryBudget=createLiveChartRequestBudget();
+const quietChecks=new MarketQuietChecks();
 const archiveRejectedTokens=new Map<string,string>();
 // No new login: only a still-authorized stored journal token for an
 // enrolled market, with the same Live history gate.
@@ -1226,7 +1228,34 @@ live.post('/api/live/market-events',async c=>{
     const snapshot=(contractId:string,_window?:number,minutes?:ReadonlySet<number>)=>lease!.snapshot(contractId,snapshotMinutes,minutes);
     const baseline=events.initial(ids,snapshot,contractId=>lease!.latest(contractId));
     await stream.writeSSE({data:JSON.stringify({status:'connected',...baseline})});
-    await runMarketRelayLoop({wait:wake.wait,sleep:async ms=>{await stream.sleep(ms);},active:()=>!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed(),next:()=>events.continuation(snapshot),write:batch=>stream.writeSSE({data:JSON.stringify({status:'connected',...batch})})});
+    // Whether silence means a slow market or broken prices. Only for charts
+    // someone is watching: nothing is read for a detached or closed one.
+    const readTail=async(contractId:string)=>{
+     const wait=mirrorNext.get(id);
+     if(wait?.source==='provider'&&wait.until>Date.now()||!chartHistoryBudget.reserve(true).allowed)throw Error('Check postponed');
+     try{return await readMinuteTail(token,contractId,AbortSignal.any([controller.signal,AbortSignal.timeout(8000)]));}
+     catch(e){if(e instanceof MirrorError&&e.status===429)chartHistoryBudget.backoff(e.retryAfterMs??60000);throw e;}
+    };
+    let sentStates='';
+    const feed=(due:boolean)=>{
+     let line:{silentMs:number;answers:boolean;pingMs:number|null}|null=null,stopped=false;
+     const contracts=ids.flatMap(contractId=>{
+      const a=lease!.activity(contractId);if(!a)return [];
+      line=a.line;
+      const last=a.quote&&(!a.trade||a.quote.ms>=a.trade.ms)?a.quote:a.trade;
+      const state=quietChecks.state(JSON.stringify([marketKey,contractId]),{receivedAt:a.receivedAt,observedSinceMs:a.observedSinceMs,lastTrade:a.trade,lastPrice:last?.price??null,
+       lineOk:!a.line||!a.line.answers||a.line.silentMs<20000,
+       heardVolume:ms=>lease!.snapshot(contractId,undefined,new Set([ms]))?.bars.find(b=>b.time*1000===ms)?.volume??0},()=>readTail(contractId));
+      if(state==='stopped')stopped=true;
+      return [{contractId,state,...(state==='quiet'?{quote:a.quote,trade:a.trade}:{})}];
+     });
+     // Prices stopped on an open line: a new subscription usually helps.
+     if(stopped&&quietChecks.mayRestart(marketKey)){lease!.fail('Prices from TopstepX have stopped');return undefined;}
+     const states=JSON.stringify(contracts.map(x=>x.state));
+     if(!due&&states===sentStates)return undefined;
+     sentStates=states;return {line,contracts};
+    };
+    await runMarketRelayLoop({heartbeatMs:5000,wait:wake.wait,sleep:async ms=>{await stream.sleep(ms);},active:()=>!controller.signal.aborted&&authorized()&&!events.ended()&&!events.failed(),next:due=>{const state=feed(due);return {...events.continuation(snapshot),...(state?{feed:state}:{})};},write:batch=>stream.writeSSE({data:JSON.stringify({status:'connected',...batch})})});
    }
    await finish();
   }catch(error){reason=liveStreamFailure(error);await finish().catch(()=>{});}
