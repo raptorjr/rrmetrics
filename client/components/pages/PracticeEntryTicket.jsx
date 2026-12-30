@@ -9,6 +9,7 @@ const PracticeAutomatedScenarioPanel=require('./PracticeAutomatedScenarioPanel')
 const PracticeIndependentOrdersPanel=require('./PracticeIndependentOrdersPanel');
 const PracticeExitRow=require('./PracticeExitRow');
 const useLasting=require('../../utils/useLasting');
+const {createOrderTaps,droppedTapText}=require('../../utils/orderTaps');
 const {createBracketTrading,bracketDraftKind,ticksFromField,hiddenDistance:bracketDistanceIsNone}=require('../../utils/practiceBracketTrading');
 const {restoredWaitingEntries,upsertPlan,withoutPlan,needsSettle,settleKey,plannedPrice,beyondEntry}=require('../../utils/practiceWaitingEntries');
 const {bracketSides:sidesOf,splitOpen,needsTidy}=require('../../utils/practiceBracketDisplay');
@@ -299,6 +300,12 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
  const be=bracketSides?!!bracketSides.stop.native:!!(position&&stop?.length===1&&orders.filter(o=>o.providerType===4&&[1,6].includes(o.providerStatus)&&o.direction!==position.direction).length===1&&Number.isFinite(position.entryPrice)&&Number.isFinite(stop[0].rawPrice));
  const nativeConfig=compactMode?{enabled:true,stopTicks:STANDBY_TICKS,targetTicks:STANDBY_TICKS}:{enabled:nativeEnabled&&!bracketMode,stopTicks:Number(nativeStop),targetTicks:Number(nativeTarget)};
  const draftState={contractId,entryReady:!unavailable&&!edit&&(!compactMode||price>STANDBY_TICKS*spec.tickSize),position,orders,price,spec,maxQuantity:bracketMode?Math.min(maxQuantity,BRACKET_MAX):maxQuantity,nativeEntry:nativeConfig,nativeEntryConfirmed,bracketMode};
+ // Routine work on another order never greys out Buy and Sell; a tap then
+ // waits its turn (orderTaps). Anything that may be a problem still does.
+ const catchingUp=pausedNow&&!pausedLong&&readiness.code==='market-account',ownWork=(bracketBusy||settling)&&!workLong;
+ const tapCanWait=bracketMode&&!edit&&(ownWork||otherOrder&&!otherOrderLong||catchingUp)&&(marketReady||catchingUp)&&(ownWork||!busy&&!blocked)&&
+  ticketPrefsReady&&connected&&!!deviceAuth?.has()&&!session.current?.recoveryOnly&&!ticket&&!showEvidence&&!protectedReview&&!trailDraft&&!bracketDraft&&!closingAll;
+ const tapState=tapCanWait?{...draftState,entryReady:true}:draftState;
  const saveNativeConfig=cfg=>{if(validNativeEntryPreference(cfg)){saveDraft({nativeEntry:cfg});}};
  const toggleNativeEntry=enabled=>{setNativeEnabled(enabled);setNativeEntryConfirmed(false);saveNativeConfig({...nativeConfig,enabled});};
  const saveBracketEntry=(enabled=bracketMode)=>{const stopTicks=ticksFromField(bracketStop),targetTicks=ticksFromField(bracketTarget);if(stopTicks!==undefined&&targetTicks!==undefined)saveDraft({bracketEntry:{enabled,stopTicks,targetTicks}});};
@@ -327,7 +334,7 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
   :drawingWarning?{key:'drawing:'+drawingWarning,text:drawingWarning,tone:'warning',onDismiss:()=>setDrawingWarning('')}
   :strategyWarning?{key:'strategy:'+strategyWarning,text:strategyWarning,tone:'warning',onDismiss:()=>setStrategyWarning('')}
   :null;
- const entryBlocked=direction=>{const draft={direction,type:orderType,quantity,price:Number(orderPrice)};return !compactReduce(draft)&&!practiceChartDraftAllowed(draftState,draft);};
+ const entryBlocked=direction=>{const draft={direction,type:orderType,quantity,price:Number(orderPrice)};return !compactReduce(draft)&&!practiceChartDraftAllowed(tapState,draft);};
  const preview=(direction,draft={direction,type:orderType,quantity,price:Number(orderPrice)})=>{
   if(draft.direction!==direction)return;
   if(bracketMode){
@@ -529,7 +536,7 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
   if(!allowed||running.current||settlingRef.current||guard.blocked()){if(!quiet)tradingTrace.record('bracket-result',{bracketStatus:'not-started'});return null;}
   running.current=true;if(!still){setBusy(true);setBracketBusy(true);}if(!quiet){setError('');setResult('');onBracketNotice?.(null);}
   // Problems are shown on the chart too: that is where the finger is.
-  const problem=text=>{const message=text&&other?friendlyContract(other.contractId)+': '+text:text;setError(message);if(message)onBracketNotice?.({text:message});};
+  const problem=text=>{const message=text&&other?friendlyContract(other.contractId)+': '+text:text;if(message)tapFailed.current=true;setError(message);if(message)onBracketNotice?.({text:message});};
   try{
    // The stream's report of an order that has finished, when the stream is
    // whole; null sends the engine to TopstepX instead.
@@ -611,11 +618,31 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
   const entry={direction,quantity:amount,seen:bracketSeen(),stopTicks,targetTicks,onSent:entryEvidence(direction,amount)};
   void runBracket(engine=>wait?engine.placeWaiting({...entry,...wait}):engine.enter(entry));
  }
+ const taps=useRef(null),tapFailed=useRef(false),[tapsWaiting,setTapsWaiting]=useState(false);taps.current??=createOrderTaps();
+ const tapReady=()=>!running.current&&!settlingRef.current&&!guard.blocked()&&draftState.entryReady&&canManage;
+ const pressEntry=direction=>{
+  if(!bracketMode){preview(direction);return;}
+  if(!taps.current.accept(direction)||entryBlocked(direction))return;
+  if(!taps.current.size&&tapReady()){preview(direction);return;}
+  const stopTicks=ticksFromField(bracketStop),targetTicks=ticksFromField(bracketTarget);
+  if(stopTicks===undefined||targetTicks===undefined){setError('Check the SL and TP fields. Nothing was sent.');return;}
+  if(!taps.current.size){tapFailed.current=false;setError('');}
+  const draft={direction,type:orderType,quantity,...(orderType==='market'?{}:{price:snapReplayPrice(Number(orderPrice),spec)})};
+  if(taps.current.add({draft,seen:bracketSeen(),maxQuantity:draftState.maxQuantity,stopTicks,targetTicks,onSent:entryEvidence(direction,quantity)}))setTapsWaiting(true);
+ };
+ // Always the newest render: the order before may just have ended.
+ const tapStep=useRef(null);tapStep.current=()=>{
+  const next=taps.current.step({ready:tapReady(),failed:tapFailed.current||!!error||blocked&&!busy&&!settling});
+  if(next?.dropped){const text=droppedTapText(next);setError(was=>was?was+' '+text:text);}
+  if(next?.send){const {at,...tap}=next.send;void runBracket(engine=>engine.press(tap));}
+  if(!taps.current.size)setTapsWaiting(false);
+ };
+ useEffect(()=>{if(!tapsWaiting)return;const timer=setInterval(()=>tapStep.current(),50);return()=>clearInterval(timer);},[tapsWaiting]);
  const bracketWait=(direction,draft)=>bracketEnter(direction,draft.quantity,{type:draft.type==='limit'?'limit':'stop',price:snapReplayPrice(draft.price,spec)});
  async function closeEverything(){
   if(!deviceAuth||!secure||closingAll)return;
   if(!closeAllArmed){setCloseAllArmed(true);setCloseAllResult(null);return;}
-  setCloseAllArmed(false);setClosingAll(true);scenarioRun.current?.stop();
+  setCloseAllArmed(false);setClosingAll(true);taps.current.clear();scenarioRun.current?.stop();
   // Hold new ticket actions while closing, without waiting for a stuck one.
   const hold=!running.current;if(hold)running.current=true;
   try{const r=await directTools().closeAll.run();if(scope.current)setCloseAllResult(r);refresh?.();}
@@ -868,7 +895,7 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
   {/* Close all: every position and order in the account, from a fresh
       TopstepX read, even when RR is unsure. Discreet, top right of order
       entry (owner decision 2026-12-28); two taps. */}
-  <TradingOrderPanel headerAction={<button type="button" className={'shrink-0 text-[11px] '+(closeAllArmed?'text-warning font-semibold':'text-text-secondary hover:text-text-primary')+' disabled:opacity-40'} disabled={!deviceAuth||!secure||closingAll} onClick={()=>void closeEverything()}>{closingAll?'Closing all…':closeAllArmed?'Tap again to close all':'Close all'}</button>} cover={ticketCover} notice={ticketNotice} toast={ticketToast} exitRow={bracketMode?<PracticeExitRow stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} tickValue={spec.tickValue} quantity={quantity} disabled={!ticketPrefsReady} split={splitLines}/>:null} reduceOnly={bracketMode} maxQuantity={draftState.maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} onTrail={bracketMode?toggleTrail:undefined} trailing={trailing} trailAvailable={canTrail} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={preview} closeFromChart={close} moveToBreakeven={breakeven} error={ownedTarget||blocked?null:error} additionalDraftError={draft=>nativeTicketDraftError(draftState,draft)}/>
+  <TradingOrderPanel headerAction={<button type="button" className={'shrink-0 text-[11px] '+(closeAllArmed?'text-warning font-semibold':'text-text-secondary hover:text-text-primary')+' disabled:opacity-40'} disabled={!deviceAuth||!secure||closingAll} onClick={()=>void closeEverything()}>{closingAll?'Closing all…':closeAllArmed?'Tap again to close all':'Close all'}</button>} cover={ticketCover} notice={ticketNotice} toast={ticketToast} exitRow={bracketMode?<PracticeExitRow stop={bracketStop} target={bracketTarget} onStop={setBracketStop} onTarget={setBracketTarget} onSave={()=>saveBracketEntry()} tickValue={spec.tickValue} quantity={quantity} disabled={!ticketPrefsReady} split={splitLines}/>:null} reduceOnly={bracketMode} maxQuantity={draftState.maxQuantity} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} readOnly={!connected||!ticketPrefsReady} marketLabel={marketLabel} orderType={orderType} orderPrice={orderPrice} spec={spec} quantity={quantity} quantityPresets={quantityPresets} presetDraft={presetDraft} editingPresets={editingPresets} currentPrice={price} historicalLoading={!marketReady} compactPositions position={position} blocked={entryBlocked} closeDisabled={!canManage||!closeAllowed} displayCloseDisabled={!canManage||!closeAllowed} breakevenDisabled={!canManage} breakevenAvailable={be&&canManage} onTrail={bracketMode?toggleTrail:undefined} trailing={trailing} trailAvailable={canTrail} changeOrderType={changeOrderType} setOrderPrice={setOrderPrice} setError={setError} resetOrderPrice={resetOrderPrice} adjustQuantity={delta=>changeQuantity(quantityRef.current+delta)} setQuantity={changeQuantity} setPresetDraft={setPresetDraft} setEditingPresets={setEditingPresets} savePresets={savePresets} openPosition={pressEntry} closeFromChart={close} moveToBreakeven={breakeven} error={ownedTarget||blocked?null:error} additionalDraftError={draft=>nativeTicketDraftError(draftState,draft)}/>
   {/* The Trailing stop… and Bracket order… buttons were removed (owner, 2026-12-28): SL and TP are set at the order and Trail follows a position. */}
   {bracketDraft&&<AppModal title="Native Auto OCO bracket order" onCancel={()=>setBracketDraft(null)}><form className="space-y-3 text-sm" onSubmit={event=>{
    event.preventDefault();if(!bracketReady)return;

@@ -45,6 +45,31 @@ module.exports=async({page,T,orders,shot,assert})=>{
  await place('limit',3648,'SELL');await wait(()=>window.T.orders.some(o=>o.limitPrice===3648),'TP line');assert.equal(await waiting(),0);
  await place('limit',3640,'BUY');await wait(()=>window.T.prefs.waitingEntries[0]?.orderId,'order that adds');await page.evaluate(()=>{for(const e of document.querySelectorAll('*'))e.scrollTop=0;});await page.waitForTimeout(700);await shot('adding');
  const close=await button('closePosition');await page.touchscreen.tap(close.x,close.y);await wait(()=>!window.T.position&&window.T.orders.length===0&&window.T.prefs.waitingEntries.length===0,'closed with its waiting order');
+ // 7b. Buy and Sell stay lit while an order is handled, and a tap waits its turn.
+ {
+  await page.getByLabel('Order type').selectOption('market');await page.waitForTimeout(1500);
+  const tapOn=side=>page.evaluate(side=>[...document.querySelectorAll('button')].find(b=>new RegExp('^'+side+' 2').test(b.innerText)).click(),side),places=()=>T(()=>window.T.sent.filter(s=>s[0]==='Order/place').length);
+  await page.evaluate(()=>{window.dimmed=[];window.dimWatch=setInterval(()=>{for(const b of document.querySelectorAll('button'))if(/^(BUY|SELL) 2/.test(b.innerText)&&(b.disabled||/opacity-40( |$)/.test(b.className.replace(/disabled:\S+/g,''))))window.dimmed.push(b.innerText);},16);});
+  let n=await places();const q0=performance.now();
+  // An accidental double tap is one order. A Sell right behind it closes.
+  await tapOn('BUY');await page.waitForTimeout(120);await tapOn('BUY');await page.waitForTimeout(150);await tapOn('SELL');
+  await wait(()=>window.T.position?.size===2,'bought once');
+  await wait(()=>!window.T.position,'the waiting Sell closed it');console.log('Buy, then a waiting Sell: '+Math.round(performance.now()-q0)+' ms');
+  await page.waitForTimeout(800);assert.equal(await places()-n,1,'one Buy, and a close that is no new order');
+  // A second Buy later than half a second adds.
+  await tapOn('BUY');await page.waitForTimeout(620);await tapOn('BUY');await wait(()=>window.T.position?.size===4,'second Buy added');
+  await page.waitForTimeout(800);await tapOn('SELL');await wait(()=>window.T.position?.size===2,'reduced');await page.waitForTimeout(800);await tapOn('SELL');await wait(()=>!window.T.position,'flat again');await page.waitForTimeout(1200);
+  assert.deepEqual(await page.evaluate(()=>window.dimmed),[],'the buttons never grey out for routine work');await page.evaluate(()=>clearInterval(window.dimWatch));
+  // The Buy is refused: the Sell behind it must not open a short.
+  n=await places();await T(()=>{window.T.refuse=true;});await tapOn('BUY');await page.waitForTimeout(150);await tapOn('SELL');
+  await page.getByText(/refused the order.*Sell 2 was not sent because of this/).first().waitFor({timeout:8000});await page.waitForTimeout(800);await shot('second-tap-dropped');
+  assert.equal(await places()-n,1);assert.equal(await T(()=>window.T.position),null);
+  // Not ready in time: the tap expires, whatever becomes of the first order.
+  n=await places();await T(()=>{window.T.slowPlace=4200;});await tapOn('BUY');await page.waitForTimeout(150);await tapOn('SELL');
+  await page.getByText(/Sell 2 was not sent: RR was still busy/).first().waitFor({timeout:8000});await shot('tap-expired');await T(()=>{window.T.slowPlace=0;});
+  await wait(()=>window.T.position?.size===2&&window.T.orders.length===2,'the first order arrived');await page.waitForTimeout(1500);assert.equal(await places()-n,1);
+  await tapOn('SELL');await wait(()=>!window.T.position,'closed at the end');await page.waitForTimeout(1500);
+ }
  // 8. The Practice tests for the phone, one of them run through the panel.
  await page.getByRole('button',{name:/Independent order tests/}).click();
  await page.getByLabel(/^15\./).uncheck();await page.getByLabel(/^9\./).check();

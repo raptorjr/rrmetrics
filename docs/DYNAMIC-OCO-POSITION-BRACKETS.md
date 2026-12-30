@@ -152,6 +152,8 @@ Dynamic OCO is how RR trades; the trader does not see it as a mode (owner decisi
 
 TopstepX's setting cannot be read through the API, so RR looks at the bracket that comes with a fill. No SL or TP, or one nearer than the plan, gives one message with the setting to change (`SETUP` in `practiceBracketTrading.js`). TopstepX's Risk and Profit are for the whole position, so more contracts mean a nearer bracket.
 
+- A Buy or Sell tapped while RR handles another order waits up to 3 seconds for its turn (2026-12-30). `press` then decides from a fresh read what it means; it never opens the other side when it was meant to close, and is dropped after a problem with the order before it.
+
 ## Trail (2026-12-28)
 
 Owner decision after Practice test 15 (ORDER-LIFECYCLE-ACCEPTANCE.md): TopstepX refuses to make its own bracket stop trail, and a separate TopstepX trailing stop is left working after the position closes. So RR trails the stop itself.

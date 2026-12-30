@@ -456,6 +456,21 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   // refuse an exit: "everything" stays everything.
   return closeAt(view,quantity>=seen.size?view.position.size:quantity);
  }
+ // A Buy or Sell tapped while RR handled the order before it. What it means
+ // is decided now, against the position that order left behind.
+ async function press({draft,seen,maxQuantity,stopTicks=null,targetTicks=null,onSent}){
+  let view;try{view=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
+  const p=view.position,position=p?{direction:p.side,quantity:p.size}:null;
+  // Meant to close or reduce what was on screen, or to add to it. When that
+  // is gone or turned around, closing would open the other side.
+  if(seen&&(seen.side!==draft.direction?p?.side!==seen.side:p&&p.side!==seen.side))return CHANGED;
+  const kind=bracketDraftKind({position,maxQuantity,entryReady:true,price:mark()},draft),now=position?{side:p.side,size:p.size}:null;
+  if(!kind)return outcome('blocked',draft.type==='market'?'More than your limit of '+maxQuantity+' contracts. Nothing was sent.':'The price or position no longer fits this order. Nothing was sent.');
+  const entry={direction:draft.direction,quantity:draft.quantity,seen:now,stopTicks,targetTicks,onSent};
+  if(kind==='wait')return placeWaiting({...entry,type:draft.type==='limit'?'limit':'stop',price:draft.price});
+  if(kind==='line')return exitLine({kind:draft.type==='limit'?'target':'stop',price:draft.price,quantity:draft.quantity,seen:now});
+  return kind==='open'||kind==='add'?enter(entry):reduce({quantity:draft.quantity,seen:now});
+ }
  // One gesture on one line. price: where it was dropped. ticks: a distance.
  // null: the X. orderId: the line; left out it is TopstepX's own order.
  // quantity: contracts dragged, out of `shown` on the line. all: every
@@ -508,6 +523,6 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   if([...want.keys()].some(t=>crossed(view,'stop',at(t*tickSize),m)))return outcome('blocked','The SL would reach the current price. Nothing was sent.',{code:'too-close'});
   return arrangeLines(view,{stop:want});
  }
- return Object.freeze({enter,reduce,setLine,trailStops,tidy,placeWaiting,moveWaiting,cancelWaiting,exitLine,settle});
+ return Object.freeze({press,enter,reduce,setLine,trailStops,tidy,placeWaiting,moveWaiting,cancelWaiting,exitLine,settle});
 }
 module.exports={FAR_TICKS,MAX_TICKS,farTicks,validBracketEntryPreference,ticksFromField,bracketView,hiddenDistance,bracketDraftKind,createBracketTrading};
