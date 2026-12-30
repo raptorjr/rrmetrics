@@ -4,6 +4,7 @@
 // trader never needs to know how (Dynamic OCO on Position Brackets).
 const React=require('react');
 const {useState}=React;
+const FoldArrow=require('../shared/FoldArrow');
 const InfoTooltip=require('../shared/InfoTooltip');
 const {ticksFromField,MAX_TICKS}=require('../../utils/practiceBracketTrading');
 const {exitSummary}=require('../../utils/practiceExitSummary');
@@ -20,9 +21,8 @@ function PracticeExitRow({stop,target,onStop,onTarget,onSave,tickValue,quantity,
  return <div className="rounded-lg border border-border text-xs">
   <div className="flex items-center gap-2 px-2 py-1.5">
    <button type="button" className="flex-1 min-w-0 text-left" aria-expanded={open} onClick={toggle}>
-    <span className="block text-text-secondary text-[11px] font-semibold uppercase tracking-wider">SL / TP {open?'▾':'▸'}</span>
-    <span className="block text-text-primary tabular-nums">{summary.ticks}</span>
-    {summary.money&&<span className="block text-text-secondary tabular-nums">{summary.money}</span>}
+    <span className="flex items-center gap-1"><FoldArrow open={open}/><span className="min-w-0" data-rr-exit-summary><span className="text-text-secondary text-[11px] font-semibold uppercase tracking-wider">SL / TP</span><span className="text-text-secondary"> – </span><span className="text-text-primary tabular-nums">{summary.ticks}</span></span></span>
+    {summary.money&&<span className="block pl-[18px] text-text-secondary tabular-nums">{summary.money}</span>}
    </button>
    <InfoTooltip text={HELP} label="About SL and TP"/>
   </div>

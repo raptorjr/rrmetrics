@@ -1021,6 +1021,7 @@
 .rr-mobile-ticket button.rr-heading-link { position:relative; min-height:0; }
 .rr-mobile-ticket :is(button.dashboard-tile-icon-button,button.rr-heading-link)::after { content:""; position:absolute; inset:-.75rem -.75rem -.625rem; }
 .rr-mobile-stats { min-width:0; }
+details[open] > summary .rr-fold-arrow { transform:rotate(90deg); }
 /* Close all shares the line of the Order type label. Its touch area reaches
    up into the gap above the panel, never down over the fields. */
 .rr-ticket-corner { position:absolute; top:-.5rem; right:.25rem; margin:0 !important; }
