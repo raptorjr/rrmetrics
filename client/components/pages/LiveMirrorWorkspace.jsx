@@ -44,6 +44,7 @@ const {dayStart,settleDayStart,sizeLimit}=require('../../utils/topstepSizePlan')
 const {protectedCloseAvailable}=require('../../utils/practiceProtectedControls');
 const {createPracticeBrowserAuth}=require('../../utils/practiceBrowserAuth');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
+const useLiveWatching=require('../shared/useLiveWatching');
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
 const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const LiveManagementPanel=require('../shared/LiveManagementPanel');
@@ -131,6 +132,8 @@ function LiveMirrorWorkspace({onTradingAccounts,restoring=false,onStartup,snapsh
  useEffect(()=>{onChartStatus?.(chartStatus);},[chartStatus,onChartStatus]);
  const view=selected?mirrorView(snapshot,selected):{rows:[],positions:[],orders:[],trades:[],complete:false};
  const {rows}=view,account=rows[0]?.account,hasAccounts=!!account;
+ // No "SL or TP hit" message to a device that already shows it.
+ useLiveWatching(connectionId,visible&&chartEnabled&&!displayStale?rows.filter(r=>r.available).map(r=>r.account.id):[]);
  const [chartExecutionResult,setChartExecutionResult]=useState(null),[chartExecutionFailure,setChartExecutionFailure]=useState(null);
  const importedChartExecutions=chartEnabled&&chartExecutionResult?.key===selectedKey?chartExecutionResult.data:null;
  useEffect(()=>{

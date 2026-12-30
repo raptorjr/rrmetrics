@@ -112,7 +112,7 @@ export function evaluateMonitor(prior:MonitorState,seen:Observation|null,watched
   if(now-f.since<FILL_WAIT_MS)continue;
   delete state.fills[orderId];if(!options.exits)continue;
   const account=state.accounts[f.accountId],rest=account?.held[f.contractId]?.size??0,price=Number((f.value/f.quantity).toPrecision(10));
-  say('fill:'+orderId+':'+now,f.kind+' hit'+(account?' · '+account.name:''),help.symbol(f.contractId)+' '+f.quantity+' at '+price+(f.pnl===null?'':', '+money(f.pnl)+' before fees')+'. '+(rest?plural(rest,'contract')+' left.':'Position closed.'),now+HOUR/6);
+  say('fill:'+f.accountId+':'+orderId+':'+now,f.kind+' hit'+(account?' · '+account.name:''),help.symbol(f.contractId)+' '+f.quantity+' at '+price+(f.pnl===null?'':', '+money(f.pnl)+' before fees')+'. '+(rest?plural(rest,'contract')+' left.':'Position closed.'),now+HOUR/6);
  }
  for(const [k,v] of Object.entries(state.exitOrders))if(now-v.at>DAY)delete state.exitOrders[k];
  // Lost view, only while there is something to look after.

@@ -116,3 +116,41 @@ test('settings from before the choice keep the order problem messages',async()=>
  const s=(await f.post('save',{sourceId:'one',accounts:null,options:old,levels:[]})).data.sources[0];assert.equal(s.options.orders,true);
  f.db.prepare("UPDATE rr_position_monitor SET options_json=?").run(JSON.stringify(old));assert.equal((await f.post('status')).data.sources[0].options.orders,true);f.db.close();
 });
+
+test('SL or TP hit is not sent to a device that shows the account, and only then',async()=>{
+ const endpoint='https://fcm.googleapis.com/fcm/send/fixture',view='11111111-1111-4111-8111-111111111111';
+ const hit=async(during:(f:Awaited<ReturnType<typeof fixture>>,second:number)=>Promise<unknown>,seconds=25)=>{
+  const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:{...ORDERS,exits:true},levels:[]});
+  f.w.position={contractId:C,side:'Long',size:2,averagePrice:6900};f.w.orders=[stop(1,2)];
+  for(let i=0;i<5;i++){await during(f,i-5);await f.run(1);}
+  f.w.position=null;f.w.orders=[];f.w.trades=[{id:1,accountId:7,contractId:C,creationTimestamp:new Date(f.w.now).toISOString(),price:6890,profitAndLoss:-1000,fees:4,commissions:1,side:1,size:2,voided:false,orderId:1,fillId:1}];
+  let sentAt:number|null=null;
+  for(let i=0;i<seconds;i++){await during(f,i);await f.run(1);if(f.w.sent&&sentAt===null)sentAt=i;}
+  assert.equal(f.messages().length,1);assert.match(f.messages()[0].title,/^SL hit/);
+  const delivery=(await f.post('status')).data.messages[0].delivery,sent=f.w.sent;f.db.close();return {sent,sentAt,delivery};
+ };
+ const watch=(f:Awaited<ReturnType<typeof fixture>>,more={})=>f.post('watching',{sourceId:'one',endpoint,view,accounts:[7],...more});
+ const none=await hit(async()=>{});assert.equal(none.sent,1);
+ const normal=none.sentAt!;
+ // Watching all along.
+ assert.deepEqual(await hit(async(f,s)=>{if(s%4===0)assert.deepEqual((await watch(f)).data,{needed:true});}),{sent:0,sentAt:null,delivery:'watched'});
+ // Locked without a word just before the hit: later, but sent.
+ const silent=await hit(async(f,s)=>{if(s===0)await watch(f);});assert.equal(silent.sent,1);assert.ok(silent.sentAt!>normal&&silent.sentAt!<=11,String(silent.sentAt));
+ // Hidden and said so: no delay at all.
+ assert.equal((await hit(async(f,s)=>{if(s===0)await watch(f);if(s===1)await watch(f,{accounts:[]});})).sentAt,normal);
+ // Another account on screen, or another browser that is not this device.
+ assert.equal((await hit(async f=>{await watch(f,{accounts:[8]});})).sentAt,normal);
+ assert.equal((await hit(async f=>{assert.deepEqual((await watch(f,{endpoint:endpoint+'-pc'})).data,{needed:false});})).sentAt,normal);
+ // One of two tabs is hidden; the other still shows it.
+ assert.equal((await hit(async(f,s)=>{if(s%4===0)await watch(f);if(s===1)await watch(f,{view:view.replace(/1/g,'2'),accounts:[]});})).sent,0);
+});
+test('watching never holds back a real problem, and bad reports are refused',async()=>{
+ const f=await fixture();await f.register();await f.post('save',{sourceId:'one',accounts:null,options:{...ORDERS,exits:true},levels:[]});
+ const body={sourceId:'one',endpoint:'https://fcm.googleapis.com/fcm/send/fixture',view:'11111111-1111-4111-8111-111111111111',accounts:[7]};
+ for(const bad of [{...body,view:'x'},{...body,accounts:'7'},{...body,accounts:[-1]},{...body,sourceId:''}])assert.equal((await f.post('watching',bad)).status,400);
+ assert.notEqual((await f.post('watching',body,false)).status,200);assert.equal((await f.post('watching',body,true,'https://evil.example')).status,403);
+ f.w.position={contractId:C,side:'Long',size:3,averagePrice:6900};f.w.orders=[stop(1,3),stop(2,1)];await f.run(3);
+ f.w.position=null;f.w.orders=[stop(2,1)];for(let i=0;i<12;i++){await f.post('watching',body);await f.run(1);}
+ assert.match(f.messages()[0].title,/^Leftover order/);assert.equal(f.w.sent,1);
+ await f.post('save',{sourceId:'one',accounts:null,options:ORDERS,levels:[]});assert.deepEqual((await f.post('watching',body)).data,{needed:false});f.db.close();
+});

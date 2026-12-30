@@ -20,11 +20,11 @@ const shots=process.env.SHOTS;
   await page.route('**/*',route=>{const u=new URL(route.request().url());
    if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/preview.css"><div id="root"></div><script src="/previewBundle.js"></script>'});
    return ['/preview.css','/previewBundle.js'].includes(u.pathname)?route.fulfill({path:path.join(output,u.pathname.slice(1))}):route.abort();});
-  const xfa=process.argv.includes('--xfa');await page.goto('https://preview.test/'+(xfa?'?xfa':''));
+  const xfa=process.argv.includes('--xfa'),watching=process.argv.includes('--watching');await page.goto('https://preview.test/'+(xfa?'?xfa':watching?'?watching':''));
   let n=0;const shot=async name=>{if(shots)await page.screenshot({path:path.join(shots,(++n)+'-'+name+'.png')});};
   const T=f=>page.evaluate(f),orders=()=>T(()=>window.chart().getOrders().map(o=>[o.id.startsWith('rr-plan')?o.label:o.type,o.price,o.quantity,o.addStops??[],o.draggable]));
   await page.waitForFunction(()=>window.chart?.()?.getData?.()?.length>0||window.chart?.(),{timeout:30000});await page.waitForTimeout(2500);await shot('start');
-  await require(xfa?'./xfa-steps.cjs':'./waiting-entries-steps.cjs')({page,T,orders,shot,assert});
-  assert.deepEqual(errors,[]);console.log((xfa?'XFA':'Waiting entries')+' browser check passed.');
+  await require(xfa?'./xfa-steps.cjs':watching?'./watching-steps.cjs':'./waiting-entries-steps.cjs')({page,T,orders,shot,assert});
+  assert.deepEqual(errors,[]);console.log((xfa?'XFA':watching?'Watching':'Waiting entries')+' browser check passed.');
  }finally{await browser?.close();await rm(output,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exit(1);});

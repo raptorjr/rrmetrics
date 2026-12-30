@@ -1,3 +1,9 @@
+## No "SL or TP hit" message on the device you are watching (2026-12-30)
+
+- With the account open in Live on a visible screen, that device no longer gets a notification for an SL or TP hit on it. Lock the phone or switch app and messages come again; a hit in that same moment is sent too, a few seconds later.
+- It counts per device: RR left open on the PC never silences the phone. Leftover orders, too many exit orders, No SL, a lost view of the account, the coming close and your own amounts are always sent.
+- No new setting and no database change. How it works: [POSITION-ORDER-MONITOR.md](POSITION-ORDER-MONITOR.md).
+
 ## A tap that was not sent gives the real reason (2026-12-30)
 
 - Buy or Sell tapped right after waking the phone waits up to 3 seconds for the account. When that took longer the text blamed "the order before", though there was none. It now names what RR waited for, and a dropped tap takes the ones behind it along in one text.
