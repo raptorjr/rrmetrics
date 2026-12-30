@@ -1,3 +1,10 @@
+## Buy and Sell on screen with the whole chart on the phone (2026-12-30)
+
+- The phone's order ticket no longer has the "Order entry" title with the market name: the toolbar above the chart already names the only market. Order type moved up to the top, with Close all on the same line, and the rows sit a little closer together.
+- Market, Limit and Stop orders all show Buy and Sell under the full chart without scrolling on an iPhone 15/16 sized screen, also with SL or TP set. With the SL / TP fields unfolded, or on a smaller phone, some scrolling can remain.
+- After the first tap Close all reads "Tap again" on the phone. The desktop ticket is unchanged; it needs the name because several markets can be open.
+- Covered by `scripts/waiting-entries-preview.cjs --fit`.
+
 ## No "SL or TP hit" message on the device you are watching (2026-12-30)
 
 - With the account open in Live on a visible screen, that device no longer gets a notification for an SL or TP hit on it. Lock the phone or switch app and messages come again; a hit in that same moment is sent too, a few seconds later.

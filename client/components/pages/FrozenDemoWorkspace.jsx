@@ -61,7 +61,7 @@ function FrozenDemoWorkspace({mobile=false}){
    {!ready&&<p role="status" className="absolute bottom-2 left-3 bg-bg-page px-2 py-1 text-xs">{error||'Loading demo chart…'}</p>}
   </div>} sidebar={<>
    <p className="px-2 text-xs text-text-secondary">{market.label} · Frozen price <strong className="text-text-primary tabular-nums">{price.toFixed(spec.decimals)}</strong></p>
-   <TradingOrderPanel {...ticket}/>
+   <TradingOrderPanel phone={mobile} {...ticket}/>
    <button type="button" className={control} disabled={!ready||!!position||book.pendingOrders.length>0} onClick={()=>setBracket({key:activeKey,direction:'long',quantity,stop:'40',target:'60'})}>Bracket order…</button>
    <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel}/>
    <section className="rounded-lg border border-border bg-bg-surface p-3 space-y-2"><h3 className="text-sm font-semibold">Demo management</h3>

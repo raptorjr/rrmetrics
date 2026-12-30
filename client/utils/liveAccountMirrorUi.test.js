@@ -24,6 +24,13 @@ test('normal Live has trusted access, independent provider connections and expli
  assert.ok(routes.includes("httpOnly:true"));
  assert.doesNotMatch(mirror,/liveRequest\('session'|startDemoSession|startMarketSession|Order\/place|Order\/cancel/);
 });
+test('the phone ticket has no title; the desktop ticket keeps the market name',()=>{
+ const ticket=read('../components/shared/TradingOrderPanel.jsx');
+ assert.match(ticket,/\{phone\?headerAction&&<div className="rr-ticket-corner">\{headerAction\}<\/div>:<div [^>]*><h3 [^>]*>Order entry\{marketLabel/);
+ assert.match(read('../components/pages/PracticeEntryTicket.jsx'),/<TradingOrderPanel phone=\{mobile\}/);
+ assert.match(read('../components/pages/LiveMirrorWorkspace.jsx'),/<TradingOrderPanel readOnly phone=\{mobile\}/);
+ assert.match(read('../components/pages/FrozenDemoWorkspace.jsx'),/<TradingOrderPanel phone=\{mobile\}/);
+});
 test('Live and Virtual use the same workspace geometry and shared ticket/account/position components',()=>{
  const virtual=read('../components/pages/PersistentMultiMarketWorkspace.jsx'),live=read('../components/pages/LiveMirrorWorkspace.jsx'),ticket=read('../components/shared/TradingOrderPanel.jsx'),positions=read('../components/shared/OpenTradingPositions.jsx');
  for(const code of [virtual,live])for(const tag of ['TradingWorkspaceHeader','TradingWorkspaceBody','TradingWorkspaceHistory','ReplayAccountPanel','TradingOrderPanel','OpenTradingPositions'])assert.ok(code.includes('<'+tag),tag);
