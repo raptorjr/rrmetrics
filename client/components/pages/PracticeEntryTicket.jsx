@@ -628,13 +628,14 @@ function PracticeEntryTicket({practiceAccount=true,accountTypeLabel='Practice',s
   if(stopTicks===undefined||targetTicks===undefined){setError('Check the SL and TP fields. Nothing was sent.');return;}
   if(!taps.current.size){tapFailed.current=false;setError('');}
   const draft={direction,type:orderType,quantity,...(orderType==='market'?{}:{price:snapReplayPrice(Number(orderPrice),spec)})};
-  if(taps.current.add({draft,seen:bracketSeen(),maxQuantity:draftState.maxQuantity,stopTicks,targetTicks,onSent:entryEvidence(direction,quantity)}))setTapsWaiting(true);
+  const waitedFor=running.current||settlingRef.current||ownWork?'order':otherOrder?'device':catchingUp?'account':null;
+  if(taps.current.add({waitedFor,draft,seen:bracketSeen(),maxQuantity:draftState.maxQuantity,stopTicks,targetTicks,onSent:entryEvidence(direction,quantity)}))setTapsWaiting(true);
  };
  // Always the newest render: the order before may just have ended.
  const tapStep=useRef(null);tapStep.current=()=>{
   const next=taps.current.step({ready:tapReady(),failed:tapFailed.current||!!error||blocked&&!busy&&!settling});
   if(next?.dropped){const text=droppedTapText(next);setError(was=>was?was+' '+text:text);}
-  if(next?.send){const {at,...tap}=next.send;void runBracket(engine=>engine.press(tap));}
+  if(next?.send){const {at,waitedFor,...tap}=next.send;void runBracket(engine=>engine.press(tap));}
   if(!taps.current.size)setTapsWaiting(false);
  };
  useEffect(()=>{if(!tapsWaiting)return;const timer=setInterval(()=>tapStep.current(),50);return()=>clearInterval(timer);},[tapsWaiting]);

@@ -10,7 +10,7 @@ test('a second tap on one button within half a second is the same tap; later or 
 });
 test('taps go out in order when RR is ready, and only within three seconds',()=>{
  let at=1000;const t=createOrderTaps({now:()=>at});
- t.add(tap('long'));at+=1000;t.add(tap('short',2));
+ t.add(tap('long'));at+=1000;t.add({...tap('short',2),waitedFor:'order'});
  assert.equal(t.step({ready:false}),null);assert.equal(t.step({ready:true}).send.draft.direction,'long');
  at+=3001;const late=t.step({ready:true});assert.equal(late.reason,'late');assert.equal(droppedTapText(late),'Sell 2 was not sent: RR was still busy with the order before.');
  assert.equal(t.size,0);assert.equal(t.step({ready:true}),null);
@@ -42,4 +42,12 @@ test('limits still apply to a waiting tap',async()=>{
  const t=topstep();t.trade(0,18);const o=await press(t,'long',5,null);assert.equal(o.status,'blocked');assert.match(o.message,/limit of 20 contracts/);
  const mark=t.view().position.averagePrice,p=await press(topstep(),'long',1,null,{type:'limit',price:mark+50});assert.equal(p.status,'blocked');assert.match(p.message,/no longer fits/);
  assert.equal(t.sent.length,0);
+});
+test('a late tap takes the ones behind it along, in one text that names the real reason',()=>{
+ let at=1000;const t=createOrderTaps({now:()=>at});
+ t.add({...tap('long',1),waitedFor:'account'});at+=1000;t.add({...tap('short',1),waitedFor:'account'});at+=2001;
+ const r=t.step({ready:true});assert.equal(t.size,0);
+ assert.equal(droppedTapText(r),'Buy 1 and Sell 1 were not sent: RR was still getting your account from the server.');
+ assert.match(droppedTapText({reason:'late',dropped:[{...tap('long'),waitedFor:'device'}]}),/another device was not finished/);
+ assert.match(droppedTapText({reason:'late',dropped:[tap('long')]}),/not ready in time/);
 });

@@ -1,3 +1,9 @@
+## A tap that was not sent gives the real reason (2026-12-30)
+
+- Buy or Sell tapped right after waking the phone waits up to 3 seconds for the account. When that took longer the text blamed "the order before", though there was none. It now names what RR waited for, and a dropped tap takes the ones behind it along in one text.
+- "Chart execution history may be incomplete" no longer shows during a lost connection, which has its own text; only when the failure stays for 10 seconds with the server reachable.
+- Problem reports show how the first request after a wake travelled (`connection`: HTTP version, an existing or new connection, duration), and every one slower than 3 seconds. Seen once: after a wake the market WebSocket connected in 2 seconds while all ordinary requests got no answer for 26.
+
 ## Buy and Sell stay lit, and a tap waits its turn (2026-12-30)
 
 - RR still works on one order at a time, because each order starts from a fresh read of the position and ends when SL and TP are in place. Buy and Sell no longer grey out for that. A tap in the meantime goes out right after, against the position at that moment.

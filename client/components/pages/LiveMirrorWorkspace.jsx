@@ -4,6 +4,7 @@ const {AppModal}=require('../shared/AppModal');
 const ChartNotice=require('./ChartNotice');
 const ChartStatusInfo=require('../shared/ChartStatusInfo');
 const useWorkspaceFullscreen=require('../shared/useWorkspaceFullscreen');
+const useLasting=require('../../utils/useLasting');
 const {marketFaultText}=require('../../utils/marketFault');
 const {chartStatusInfo}=require('../../utils/chartFullScreen');
 const {accountMaxAgeMs}=require('../../utils/accountFreshness');
@@ -240,6 +241,8 @@ function LiveMirrorWorkspace({onTradingAccounts,restoring=false,onStartup,snapsh
  // A lost chart or lock brings the header back; it holds the way to recover.
  const chartFull=mobile&&chartFullWanted&&visible&&!locked&&chartReady;
  const toggleChartFull=React.useCallback(()=>setChartFullWanted(v=>!v),[]),leaveChartFull=React.useCallback(()=>setChartFullWanted(false),[]),closeTicketMessage=React.useCallback(()=>setTicketMessage(null),[]);
+ // A lost connection has its own text; this one is for a failure that stays.
+ const executionsFailed=useLasting(chartExecutionFailure===selectedKey&&!!selectedKey&&!displayStale,10000);
  const fullStatusInfo=chartFull?<ChartStatusInfo currencyCode={account?.currencyCode??'USD'} info={chartStatusInfo({available:displayReady,locked:ticketState?.locked,paused:ticketState?.paused,position,orderCount:orders.length,elsewhere:Math.max(0,view.positions.length-positions.length)})}/>:null;
  const deviceAuth=useMemo(()=>createPracticeBrowserAuth(connectionId,{trackTraffic:true}),[connectionId,locked,chartEnabled]);
  React.useLayoutEffect(()=>()=>deviceAuth.clear(),[deviceAuth]);
@@ -315,7 +318,7 @@ function LiveMirrorWorkspace({onTradingAccounts,restoring=false,onStartup,snapsh
   {notice}
   {accountNotice&&(!chartReady||!gridReady)&&<p role="alert" className="shrink-0 px-3 py-2 text-xs text-warning">{accountNotice}</p>}
   {!chartFull&&activeMarket&&Object.values(providerBooks).some(b=>b.contractId===activeMarket.key&&b.nativeUnitAggregate)&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-text-secondary">{compactMode?'Practice compact brackets · distant executable orders remain in account details. Drag TP/SL from the position; for multiple units each handle moves one contract.':'Native OCO groups · hold quantity and drag to split; type the number to move more. Release on the combined Merge preview to join a level. Multiple native amendments are sequential and verified individually. Chart exits cannot be cancelled from combined labels.'}</p>}
-  {visible&&chartEnabled&&selectedKey&&(chartExecutionFailure===selectedKey||importedChartExecutions?.status==='incomplete')&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-warning">Chart execution history may be incomplete · {chartExecutionFailure===selectedKey?'journal history refresh failed':'partial imported history'}.</p>}
+  {visible&&chartEnabled&&selectedKey&&(executionsFailed||importedChartExecutions?.status==='incomplete')&&<p role="status" className="shrink-0 px-3 py-1 text-xs text-warning">Chart execution history may be incomplete · {executionsFailed?'journal history refresh failed':'partial imported history'}.</p>}
   <div className={mobile?'rr-mobile-scroll':'contents'}>
   <TradingWorkspaceBody mobile={mobile} chart={<>
    {chartReady?<div className="relative flex flex-1 min-w-0 min-h-0" aria-busy={!gridReady}>

@@ -20,15 +20,18 @@ function createOrderTaps({now=Date.now}={}){
   step({ready,failed}){
    if(!waiting.length)return null;
    if(failed){const dropped=waiting;waiting=[];return {dropped,reason:'failed'};}
-   const at=now(),old=waiting.filter(t=>at-t.at>TAP_EXPIRE_MS||at<t.at);
-   if(old.length){waiting=waiting.filter(t=>!old.includes(t));return {dropped:old,reason:'late'};}
+   // The ones behind it were tapped on the belief that it went out.
+   const at=now(),first=waiting[0];
+   if(at-first.at>TAP_EXPIRE_MS||at<first.at){const dropped=waiting;waiting=[];return {dropped,reason:'late'};}
    return ready?{send:waiting.shift()}:null;
   }
  };
 }
 const tapName=t=>(t.draft.direction==='long'?'Buy ':'Sell ')+t.draft.quantity;
+// waitedFor says what the first of them was really waiting for.
+const WAITED={order:'RR was still busy with the order before',device:'an order on another device was not finished',account:'RR was still getting your account from the server'};
 function droppedTapText({dropped,reason}){
- const names=dropped.map(tapName).join(' and ');
- return reason==='late'?names+(dropped.length>1?' were':' was')+' not sent: RR was still busy with the order before.':names+(dropped.length>1?' were':' was')+' not sent because of this.';
+ const names=dropped.map(tapName).join(' and ')+(dropped.length>1?' were':' was')+' not sent';
+ return reason==='late'?names+': '+(WAITED[dropped[0].waitedFor]??'RR was not ready in time')+'.':names+' because of this.';
 }
 module.exports={createOrderTaps,droppedTapText,SAME_TAP_MS,TAP_EXPIRE_MS,MAX_WAITING};
