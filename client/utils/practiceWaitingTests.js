@@ -11,7 +11,7 @@ const PLAN=Object.freeze({stop:60,target:90,near:3,closer:2,far:45,chaseMs:12000
  // TopstepX allows about 200 requests a minute for everything RR does, and
  // the account view needs its share. A new step waits until this many are left
  // in the last minute; closeCost is what Close all may use.
- calm:55,closeCost:12,refusals:4});
+ calm:55,closeCost:12,refusals:4,joinAway:10});
 const WAITING_TESTS=Object.freeze([
  Object.freeze({id:'wait-limit',group:'waiting',name:'9. Limit entries',question:'Buy and sell: do SL and TP go to the right place when it fills?'}),
  Object.freeze({id:'wait-stop',group:'waiting',name:'10. Stop entries',question:'The same for buy and sell stops.'}),
@@ -20,6 +20,8 @@ const WAITING_TESTS=Object.freeze([
  Object.freeze({id:'wait-late',group:'waiting',name:'13. Filled while RR was closed',question:'Does TopstepX protect it, and does RR put it right later?'}),
  Object.freeze({id:'wait-turn',group:'waiting',name:'14. Turned around by a larger order',question:'Does the new position get its own SL and TP?'})
 ]);
+// Test 16: TopstepX's own Join bid and Join ask as an entry.
+const JOIN_TEST=Object.freeze({id:'wait-join',group:'join',name:'16. Join bid and ask',question:'Buy and sell: what price does the order get, can it be moved, and do SL and TP go to the right place when it fills?'});
 async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,delay,clock,closeAll,note,view,price,setEntry,stopWith,labels,asked}){
  // Plans live only in this run, so the ticket's own saved ones are untouched.
  // asked: when each request of this run was sent, shared by all its tests.
@@ -108,6 +110,32 @@ async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,d
    const plan=await place(side,type,PLAN.near,2);note(word(side)+' '+type+' waiting',(await book()).shown);
    await filled(plan);await settleFill(word(side)+' '+type,side,2);
   }
+ }else if(test.id==='wait-join'){
+  out.join=[];
+  for(const side of ['long','short']){
+   if(side==='short')await clean();
+   await breathe();
+   const name=side==='long'?'Join bid':'Join ask',m=await price();
+   await must(name,engine.placeWaiting({direction:side,type:'limit',join:true,quantity:1,seen:null,stopTicks:PLAN.stop,targetTicks:PLAN.target}));
+   const plan=planOf(side)[0];if(!plan)stopWith('RR lost track of the order it placed.');
+   labels.set(plan.orderId,name);
+   let now=await book();note(name+' placed',now.shown);
+   const row=now.b.entries.find(o=>o.customTag===plan.tag),found={side,working:!!row};out.join.push(found);
+   if(row){
+    // Compared with the last trade, so a few ticks of spread and movement.
+    const priced=Number.isFinite(row.limitPrice)&&row.limitPrice>0;
+    found.ticksFromLast=priced?Math.round((row.limitPrice-m)/tickSize):null;
+    check(name+': the order has a price',priced);
+    if(!priced)stopWith('TopstepX does not report the price of this order.');
+    const o=await engine.moveWaiting({orderId:row.id,price:ticksAt(m,(side==='long'?-1:1)*PLAN.joinAway)});
+    now=await book();note(name+' moved',now.shown);
+    found.moved=o.status;
+    // Filled first: then moving was simply not tried.
+    if(now.b.entries.some(x=>x.customTag===plan.tag))check(name+': can be moved',o.status==='done',o.message||undefined);
+    await filled(plan);
+   }
+   await settleFill(name,side,1);
+  }
  }else if(test.id==='wait-both'){
   const opposite=await place(other,'stop',PLAN.far,1),entry=await place(main,'limit',PLAN.near,1);
   note('both waiting',(await book()).shown);
@@ -161,4 +189,4 @@ async function runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active,d
  out.failed=failed.length>0;
  out.conclusion=failed.length?'Not as intended: '+failed.map(c=>c.what+(c.detail===undefined?'':' (was: '+c.detail+')')).join('; ')+'.':'Works as intended. '+out.checks.length+' checks passed.';
 }
-module.exports={WAITING_TESTS,PLAN,runWaitingTest};
+module.exports={WAITING_TESTS,JOIN_TEST,PLAN,runWaitingTest};

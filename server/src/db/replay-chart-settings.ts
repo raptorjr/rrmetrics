@@ -272,7 +272,7 @@ type WaitingLevel=null|{ticks:number}|{price:number};
 export type WaitingEntry={tag:string;accountId:number;contractId:string;orderId:number|null;side:'long'|'short';type:'limit'|'stop';size:number;stop:WaitingLevel;target:WaitingLevel;seen:null|'same'|'against';applied:boolean;placedAt:number};
 const {validPlan}=createRequire(import.meta.url)('../../../client/utils/practiceWaitingEntries.js') as {validPlan:(v:unknown)=>v is WaitingEntry};
 const WAITING_MAX=40;
-type TicketDrafts=Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number};bracketEntry?:BracketEntryPreference}>;
+type TicketDrafts=Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market'|'join';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number};bracketEntry?:BracketEntryPreference}>;
 // live: Practice, per market. liveAccounts: a Combine or XFA has its own values.
 export interface OrderTicketPreferences { waitingEntries?:WaitingEntry[]; practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:TicketDrafts; liveAccounts?:Record<string,TicketDrafts> }
 const ACCOUNT_TICKETS_MAX=50;
@@ -282,7 +282,7 @@ function nativeEntryPreference(v:unknown):{enabled:boolean;stopTicks:number;targ
  return {enabled:v.enabled,stopTicks:v.stopTicks,targetTicks:v.targetTicks};
 }
 const ticketQuantity=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=1&&v<=150;
-const ticketType=(v:unknown):v is 'market'|'limit'|'stop_market'=>v==='market'||v==='limit'||v==='stop_market';
+const ticketType=(v:unknown):v is 'market'|'limit'|'stop_market'|'join'=>v==='market'||v==='limit'||v==='stop_market'||v==='join';
 const ticketPresets=(v:unknown):v is number[]=>Array.isArray(v)&&v.length===5&&v.every(ticketQuantity);
 function validateTicketDraft(v:unknown):NonNullable<OrderTicketPreferences['live']>[string]|null{
  if(!object(v)||Object.keys(v).length===0||Object.keys(v).some(k=>k!=='quantity'&&k!=='orderType'&&k!=='nativeEntry'&&k!=='bracketEntry'))return null;

@@ -8,6 +8,7 @@
 // answer is never sent again.
 // Runs only on the user's own device, never on the server.
 const {practiceQuantityCeiling}=require('./projectxPracticeExecution');
+const {joinType}=require('./joinOrders');
 const {kinds,sideLines,wantedLines,movedLines,ordersFor,innerChanges}=require('./practiceBracketSplit');
 const {ENTRY_TAG,seenFor,entryPlaced,beyondEntry}=require('./practiceWaitingEntries');
 // "No SL" / "No TP" is the native order moved far away, never cancelled: once
@@ -58,11 +59,12 @@ function hiddenDistance(price,averagePrice,tickSize){return positive(price)&&pos
 // What a Buy or Sell press means for the current position. No flips: more than
 // the open quantity closes the position and the rest is never sent.
 // wait: a limit or stop entry. line: a limit or stop against the position,
-// which is one of its TP or SL lines.
+// which is one of its TP or SL lines. join: a limit at the bid or ask, whose
+// price is only known when it is sent; against the position it is a TP line.
 function bracketDraftKind({position,maxQuantity,entryReady,price},draft){
- if(!entryReady||!['market','limit','stop_market'].includes(draft?.type)||!['long','short'].includes(draft.direction)||!Number.isSafeInteger(draft.quantity)||draft.quantity<1)return null;
+ if(!entryReady||!['market','limit','stop_market','join'].includes(draft?.type)||!['long','short'].includes(draft.direction)||!Number.isSafeInteger(draft.quantity)||draft.quantity<1)return null;
  if(draft.type!=='market'){
-  if(!entryPlaced(draft.direction,draft.type==='limit'?'limit':'stop',draft.price,price))return null;
+  if(draft.type!=='join'&&!entryPlaced(draft.direction,draft.type==='limit'?'limit':'stop',draft.price,price))return null;
   if(position&&position.direction!==draft.direction)return 'line';
   return (position?.quantity??0)+draft.quantity<=maxQuantity?'wait':null;
  }
@@ -70,7 +72,7 @@ function bracketDraftKind({position,maxQuantity,entryReady,price},draft){
  if(position.direction===draft.direction)return position.quantity+draft.quantity<=maxQuantity?'add':null;
  return draft.quantity<position.quantity?'reduce':'close';
 }
-function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-'+globalThis.crypto.randomUUID(),makeInnerTag=()=>'rrp-in-'+globalThis.crypto.randomUUID(),makeEntryTag=()=>'rrp-en-'+globalThis.crypto.randomUUID(),plans=null,entryCheck=null,allowSplit=true,delay=wait,clock=()=>Date.now()}){
+function createBracketTrading({io,contractId,tickSize,mark,quote=()=>null,makeTag=()=>'rrp-dyn-'+globalThis.crypto.randomUUID(),makeInnerTag=()=>'rrp-in-'+globalThis.crypto.randomUUID(),makeEntryTag=()=>'rrp-en-'+globalThis.crypto.randomUUID(),plans=null,entryCheck=null,allowSplit=true,delay=wait,clock=()=>Date.now()}){
  if(!io||!positive(tickSize)||typeof mark!=='function')throw Error('Trading unavailable.');
  const ceiling=practiceQuantityCeiling(contractId);
  const toTicks=price=>Math.round(price/tickSize),at=price=>Number((toTicks(price)*tickSize).toPrecision(14));
@@ -254,16 +256,17 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
  const waitingSize=(view,direction)=>view.entries.filter(o=>o.side===entrySide(direction)).reduce((n,o)=>n+o.size-(o.fillVolume??0),0);
  // A limit or stop entry. Its plan is stored before anything is sent, so an
  // order never exists without the SL and TP that belong to it.
- async function placeWaiting({direction,type,price,quantity,seen,stopTicks=null,targetTicks=null,onSent}){
+ async function placeWaiting({direction,type,price,join=false,quantity,seen,stopTicks=null,targetTicks=null,onSent}){
   if(!plans)return outcome('blocked','Waiting orders are unavailable. Nothing was sent.');
-  if(!['long','short'].includes(direction)||!['limit','stop'].includes(type)||!positive(price)||!id(quantity)||!validTicks(stopTicks)||!validTicks(targetTicks))return outcome('blocked','Invalid order. Nothing was sent.');
+  if(!['long','short'].includes(direction)||!['limit','stop'].includes(type)||join&&type!=='limit'||!join&&!positive(price)||!id(quantity)||!validTicks(stopTicks)||!validTicks(targetTicks))return outcome('blocked','Invalid order. Nothing was sent.');
   let before,book;try{before=await read();book=lastBook;}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
   if(!same(before,seen)||before.position&&before.position.side!==direction)return CHANGED;
   if(before.stray.length){const r=await clearStray(before);if(r.status!=='done')return r;}
   if(before.others.length)return outcome('blocked','Other working orders exist in this market. Cancel them first. Nothing was sent.');
-  const level=at(price),m=mark();
+  // A join gets its price from TopstepX, close to the market.
+  const m=mark(),level=join?m:at(price);
   if(!positive(m))return outcome('blocked','No fresh market price. Nothing was sent.');
-  if(!entryPlaced(direction,type,level,m))return outcome('blocked','The price already passed that level. Nothing was sent.');
+  if(!join&&!entryPlaced(direction,type,level,m))return outcome('blocked','The price already passed that level. Nothing was sent.');
   const most=Math.floor(hiddenTicks(level,tickSize)*.9);
   for(const [kind,ticks] of [['stop',stopTicks],['target',targetTicks]])if(ticks>most)return outcome('blocked','That '+labelOf[kind]+' is too far for this market: at most '+most+' ticks. Nothing was sent.');
   if(sizeOf(before)+waitingSize(before,direction)+quantity>ceiling)return outcome('blocked','More than RR\'s limit of '+ceiling+' contracts, waiting orders included. Nothing was sent.');
@@ -271,12 +274,13 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   const tag=makeEntryTag();if(!ENTRY_TAG.test(tag))return outcome('blocked','Order identity unavailable. Nothing was sent.');
   const plan={tag,accountId:io.accountId,contractId,orderId:null,side:direction,type,size:quantity,stop:stopTicks===null?null:{ticks:stopTicks},target:targetTicks===null?null:{ticks:targetTicks},seen:before.position?'same':null,applied:false,placedAt:Date.now()};
   try{await plans.save(plan);}catch{return outcome('blocked','RR could not save your SL and TP for this order. Nothing was sent.');}
-  return sendEntry(plan,level,before,onSent);
+  return sendEntry(plan,join?null:level,before,onSent);
  }
  // Places a waiting entry whose plan is already saved, and records its id.
+ // level null: join the bid or ask.
  async function sendEntry(plan,level,before,onSent){
   const {tag,side:direction,type,size:quantity}=plan;
-  const sent=await send('Order/place',{contractId,type:type==='limit'?1:4,side:entrySide(direction),size:quantity,limitPrice:type==='limit'?level:null,stopPrice:type==='stop'?level:null,trailPrice:null,customTag:tag});
+  const sent=await send('Order/place',{contractId,type:level===null?joinType(direction):type==='limit'?1:4,side:entrySide(direction),size:quantity,limitPrice:type==='limit'?level:null,stopPrice:type==='stop'?level:null,trailPrice:null,customTag:tag});
   if(sent.result==='locked'||sent.result==='refused'){try{await plans.remove(tag);}catch{/* settle removes it later */}return sent.result==='locked'?LOCKED:outcome('refused','TopstepX refused the order. Nothing was placed.');}
   if(sent.orderId){onSent?.({acknowledged:true,orderId:sent.orderId});try{await plans.save({...plan,orderId:sent.orderId});}catch{/* found by its tag */}}
   // Visible, or already filled.
@@ -325,13 +329,19 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   return settle();
  }
  // A new limit or stop against the position is one of its TP or SL lines.
- async function exitLine({kind,price,quantity,seen}){
+ // join: at the ask for a long position, the bid for a short one. It waits
+ // there, also when the last trade was at that price.
+ async function exitLine({kind,price,join=false,quantity,seen}){
   let view;try{view=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
   if(!view.position||!same(view,seen))return CHANGED;
   if(!view[kind])return outcome('blocked','TopstepX has no single '+labelOf[kind]+' for this position. Nothing was sent.');
   const lines=side(view,kind),free=lines.lines.find(l=>l.native)?.quantity??lines.none;
   if(free<1)return outcome('blocked','Every contract already has a '+labelOf[kind]+' line. Drag one of those instead. Nothing was sent.');
-  return setLine({kind,orderId:view[kind].id,quantity:Math.min(quantity,free),price});
+  if(join){
+   const q=quote();price=view.position.side==='long'?q?.ask:q?.bid;
+   if(!positive(price))return outcome('blocked','No fresh bid and ask. Nothing was sent.');
+  }
+  return setLine({kind,orderId:view[kind].id,quantity:Math.min(quantity,free),price,resting:join});
  }
  // Brings the plans in line with what happened to their orders: gives a
  // filled entry its SL and TP, and cancels orders that were to add to a
@@ -467,15 +477,16 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
   const kind=bracketDraftKind({position,maxQuantity,entryReady:true,price:mark()},draft),now=position?{side:p.side,size:p.size}:null;
   if(!kind)return outcome('blocked',draft.type==='market'?'More than your limit of '+maxQuantity+' contracts. Nothing was sent.':'The price or position no longer fits this order. Nothing was sent.');
   const entry={direction:draft.direction,quantity:draft.quantity,seen:now,stopTicks,targetTicks,onSent};
-  if(kind==='wait')return placeWaiting({...entry,type:draft.type==='limit'?'limit':'stop',price:draft.price});
-  if(kind==='line')return exitLine({kind:draft.type==='limit'?'target':'stop',price:draft.price,quantity:draft.quantity,seen:now});
+  const join=draft.type==='join',limit=join||draft.type==='limit';
+  if(kind==='wait')return placeWaiting({...entry,type:limit?'limit':'stop',price:draft.price,join});
+  if(kind==='line')return exitLine({kind:limit?'target':'stop',price:draft.price,join,quantity:draft.quantity,seen:now});
   return kind==='open'||kind==='add'?enter(entry):reduce({quantity:draft.quantity,seen:now});
  }
  // One gesture on one line. price: where it was dropped. ticks: a distance.
  // null: the X. orderId: the line; left out it is TopstepX's own order.
  // quantity: contracts dragged, out of `shown` on the line. all: every
  // contract on this side goes to one line (breakeven).
- async function setLine({kind,orderId,price,ticks,quantity,shown,all=false}){
+ async function setLine({kind,orderId,price,ticks,quantity,shown,all=false,resting=false}){
   if(!labelOf[kind]||(price===undefined)===(ticks===undefined)||price!==undefined&&!positive(price)||ticks!==undefined&&!validTicks(ticks)||quantity!==undefined&&!id(quantity))return outcome('blocked','Invalid '+(labelOf[kind]??'order')+' level. Nothing was sent.');
   let view;try{view=await read();}catch{return outcome('blocked','TopstepX could not be read. Nothing was sent.');}
   // Just after a fill TopstepX's own order still has the old size.
@@ -497,7 +508,7 @@ function createBracketTrading({io,contractId,tickSize,mark,makeTag=()=>'rrp-dyn-
    // Owner decision: dragging a line past the market means get out now, at
    // market. A line that is only being added has nothing to trigger yet: its
    // button starts at the entry price, often already past the market.
-   if(crossed(view,kind,at(level*tickSize),m)){
+   if(!resting&&crossed(view,kind,at(level*tickSize),m)){
     if(move.adding&&!all)return outcome('blocked','You are '+view.position.side+', so '+labelOf[kind]+' goes '+((view.position.side==='long')===(kind==='target')?'above':'below')+' the current price. Nothing was sent.',{code:'wrong-side'});
     if(price===undefined||move.adding)return outcome('blocked','The price already passed that '+labelOf[kind]+' level. Nothing was sent.');
     const kept=new Map(move.want),n=kept.get(level)-move.quantity;if(n>0)kept.set(level,n);else kept.delete(level);

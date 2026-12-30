@@ -87,6 +87,8 @@ test('replay chart preferences persist per profile, validate requests and surviv
     const ticketPut=(a:typeof desktop,body:unknown)=>a.request(ticketUrl,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     assert.deepEqual(await (await laptop.request(ticketUrl)).json(),{settings:{}});
     assert.equal((await ticketPut(desktop,{instrument:'MGC',draft:{quantity:150}})).status,200);
+    assert.equal((await ticketPut(laptop,{instrument:'MGC',draft:{orderType:'join'}})).status,200);
+    assert.equal((await (await desktop.request(ticketUrl)).json() as any).settings.live.MGC.orderType,'join');
     assert.equal((await ticketPut(laptop,{instrument:'MGC',draft:{orderType:'limit'}})).status,200);
     assert.equal((await ticketPut(desktop,{instrument:'MNQ',draft:{quantity:2}})).status,200);
     const presets=[1,5,10,100,150];

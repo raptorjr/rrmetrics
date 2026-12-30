@@ -2,15 +2,17 @@
 const {liveMarketSpec}=require('./liveMarketCatalogue');
 const {practiceMarketReadiness,livePriceReadiness}=require('./practiceMarketReadiness');
 const {replayPositionColors}=require('./backtestingReplay');
+const {asWorkingOrder}=require('./joinOrders');
 const finite=Number.isFinite;
 const positiveSize=n=>Number.isSafeInteger(n)&&n>0;
 const readOnlyButtons=Object.freeze({reverse:false,trailStop:false,addStops:false,cancel:false,close:false,removeStops:false});
 const executionButtons=Object.freeze({...readOnlyButtons,addStops:true,cancel:true,close:true,removeStops:true});
-function nativeOrder(o,accountId){
+function nativeOrder(row,accountId){
+ const o=asWorkingOrder(row);
  if(!positiveSize(o.size)||!['Buy','Sell'].includes(o.side))return null;
  let type,price,stopPrice;
  // Do not guess bracket associations, trailing stop levels or prices for
- // unpriced market/join orders. Those remain visible in the account table.
+ // market orders or a join order without a price. Those remain visible in the account table.
  if(o.type===1){type='limit';price=o.limitPrice;}
  else if(o.type===4){type='stop';price=o.stopPrice;}
  else if(o.type===3&&finite(o.limitPrice)&&finite(o.stopPrice)){

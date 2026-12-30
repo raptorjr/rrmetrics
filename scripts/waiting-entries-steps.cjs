@@ -39,6 +39,19 @@ module.exports=async({page,T,orders,shot,assert})=>{
  await wait(()=>window.T.orders.length===1&&window.T.orders[0].type===4&&window.T.orders[0].stopPrice>=3645.5&&window.T.prefs.waitingEntries.length===1&&window.T.prefs.waitingEntries[0].type==='stop'&&window.T.prefs.waitingEntries[0].orderId===window.T.orders[0].id,'buy stop where the limit was dropped');
  await page.waitForTimeout(500);await shot('limit-became-stop');
  {const x=await button('cancelOrder',{orderId:':order:'});await page.touchscreen.tap(x.x,x.y);await wait(()=>window.T.orders.length===0&&window.T.prefs.waitingEntries.length===0,'cancelled again');}
+ // 6c. Join: a limit at the bid or ask with the ticket's SL, no price to type.
+ //     Then the same against the position: its TP line at the ask.
+ {
+  const top=()=>page.evaluate(()=>{for(const e of document.querySelectorAll('*'))e.scrollTop=0;}),mark=await T(()=>window.T.mark),r=v=>Number(v.toFixed(1));
+  await page.getByLabel('Order type').selectOption('join');assert.equal(await page.getByLabel('Order price').count(),0);
+  await page.getByRole('button',{name:/^BUY 2 @ BID/}).click();await wait(()=>window.T.prefs.waitingEntries[0]?.orderId&&window.chart().getOrders().length===2,'joined the bid');
+  const sent=await T(()=>window.T.sent.filter(s=>s[0]==='Order/place').at(-1)[1]);assert.deepEqual([sent.type,sent.limitPrice,sent.stopPrice],[6,null,null]);
+  assert.deepEqual((await orders()).map(o=>[o[0],r(o[1]),o[2]]),[['limit',r(mark-.2),2],['SL',r(mark-4.2),2]]);await top();await page.waitForTimeout(400);await shot('join-waiting');
+  await T(()=>window.T.fill(0));await wait(()=>window.T.position?.size===2&&window.T.prefs.waitingEntries.length===0,'join filled');
+  await page.getByRole('button',{name:/^SELL 2 @ ASK/}).click();await wait(()=>window.T.orders.some(o=>o.type===1&&Math.abs(o.limitPrice-window.T.mark-.2)<.01),'TP at the ask');
+  assert.equal(await waiting(),0);assert.equal(await T(()=>window.T.position.size),2);await top();await page.waitForTimeout(400);await shot('join-exit');
+  const x=await button('closePosition');await page.touchscreen.tap(x.x,x.y);await wait(()=>!window.T.position&&!window.T.orders.length,'closed after join');await page.evaluate(m=>{window.T.mark=m;},mark);await page.waitForTimeout(600);
+ }
  // 7. In a position a limit against it is a TP line; one with it waits, and the
  //    X on the position takes that one along.
  await page.getByLabel('Order type').selectOption('market');await page.getByRole('button',{name:/^BUY 2/}).click();await wait(()=>window.T.position?.size===2&&window.T.orders.length===2&&window.T.orders[0].stopPrice===3635,'market entry');
@@ -72,7 +85,7 @@ module.exports=async({page,T,orders,shot,assert})=>{
  }
  // 8. The Practice tests for the phone, one of them run through the panel.
  await page.getByRole('button',{name:/Independent order tests/}).click();
- await page.getByLabel(/^15\./).uncheck();await page.getByLabel(/^9\./).check();
+ await page.getByLabel(/^16\./).uncheck();await page.getByLabel(/^9\./).check();
  await page.getByLabel(/TopstepX is set to/).check();await page.getByRole('button',{name:/Independent order tests/}).evaluate(e=>e.scrollIntoView({block:'start'}));await page.waitForTimeout(300);await shot('tests');
  await page.getByRole('button',{name:'Run selected tests'}).click();
  for(let i=0;i<2;i++){await page.waitForFunction(()=>window.T.orders.some(o=>/^rrp-en/.test(o.customTag??'')),null,{timeout:20000});await page.waitForTimeout(1200);await T(()=>window.T.fill(0));if(!i)await page.waitForFunction(()=>!window.T.orders.some(o=>/^rrp-en/.test(o.customTag??''))&&window.T.position?.type===1,null,{timeout:10000});await page.waitForTimeout(500);}

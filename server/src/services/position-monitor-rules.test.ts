@@ -29,6 +29,10 @@ test('a leftover order is reported once, after about 5 to 10 seconds, and again 
  assert.deepEqual(w.step(8),['Leftover order · PRACTICE | MGC is closed, but an order from that trade is still working: sell stop 2 at 3645. It can open a new trade. Check it in RR or TopstepX.']);
  assert.deepEqual(w.step(600),[]);w.orders=[];assert.deepEqual(w.step(70),[]);assert.deepEqual(w.state().accounts['7'].held,{});
 });
+test('Join bid and Join ask count as the limit orders they are',()=>{
+ const w=world();w.position={side:'Long',size:1};const ask=(id:number)=>order(id,7,1,0,'Sell',{limitPrice:3670,stopPrice:null});w.orders=[ask(2)];w.step(61);
+ w.position=null;w.step(4);assert.match(w.step(8)[0],/sell limit 1 at 3670/);
+});
 test('resting orders without a trade before them are the user\'s own business',()=>{
  const w=world();w.orders=[order(1,4,2,3640),order(2,1,2,3670)];assert.deepEqual(w.step(300),[]);
 });
