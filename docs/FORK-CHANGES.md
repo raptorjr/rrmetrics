@@ -1,3 +1,9 @@
+## Prop journeys: rule set editor (2026-12-30)
+
+- In the New prop journey dialog, **Copy and change…** opens an editor with a copy of the chosen rules (built-in or own); own rules also have **Edit rules…** and, in the editor, **Delete rules** (with a confirmation; journeys keep their own copy).
+- The editor covers the Combine rules (Maximum Loss Limit type, consistency, minimum days, micros per mini, last entry and close time in Central time, monthly or one-time price, resets), every account size (balance, target, MLL, max contracts, optional Daily Loss Limit, price, reset, activation, Scaling Plan and payout caps, add or remove sizes) and the XFA payout rules, or no XFA at all.
+- Wrong or missing values are named per field before anything is sent (`client/utils/propRuleSetDraft.js`); saving an own rule set makes a new version, and the saved rules are selected in the dialog.
+
 ## Prop journeys, stage 3: summary and analytics (2026-12-30)
 
 - **Summary** on the journey row opens the journey summary: net result, budget left (and money added), fees by kind, payouts received; Combine attempts, pass rate, average trading days to pass and to fail; XFAs, how many trading days they lasted, payouts taken; and the full ledger with the running budget.

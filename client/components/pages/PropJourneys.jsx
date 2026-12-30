@@ -1,9 +1,11 @@
 const React=require('react');
 const {useState,useEffect,useRef}=React;
-const {AppModal}=require('../shared/AppModal');
+const {AppModal,useConfirm}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
 const {authFetch}=require('../../helper');
 const {journeySummary}=require('../../utils/propJourneySummary');
+const {toDraft}=require('../../utils/propRuleSetDraft');
+const {PropRuleSetEditor}=require('./PropRuleSetEditor');
 
 // Simulated prop firm journeys (docs/VIRTUAL-PROP-ACCOUNTS.md): creation
 // dialog and the journey list on the Virtual Trading page.
@@ -30,6 +32,26 @@ function PropJourneyDialog({availability,onCancel,onCreated}){
  const [developmentTest,setDevelopmentTest]=useState(!availability?.ready);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const lock=useRef(false);
+ // Own rules: copy any rule set, edit or delete own ones, then pick it.
+ const [editing,setEditing]=useState(null),[editBusy,setEditBusy]=useState(false),[editError,setEditError]=useState('');
+ const reloadRules=async select=>{const d=await request('/api/prop/rule-sets');setRuleSets(d.ruleSets);const pick=select?d.ruleSets.find(r=>r.id===select):d.ruleSets[0];if(pick)setRuleKey(pick.id+':'+pick.version);};
+ const saveRules=async({name:ruleName,rules})=>{
+  if(lock.current)return;lock.current=true;setEditBusy(true);setEditError('');
+  try{
+   const own=editing.id;
+   const r=own?await request('/api/prop/rule-sets/'+encodeURIComponent(own),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:ruleName,version:editing.version,rules})})
+    :await post('/api/prop/rule-sets',{name:ruleName,rules});
+   await reloadRules(r.ruleSet.id);setEditing(null);
+  }catch(e){setEditError(e.message);}finally{lock.current=false;setEditBusy(false);}
+ };
+ const askConfirm=useConfirm();
+ const deleteRules=async()=>{
+  if(lock.current)return;
+  if(!(await askConfirm({title:'Delete these rules?',message:'Remove '+editing.draft.name+' from your rules. Journeys already started keep their own copy.',danger:true,confirmLabel:'Delete rules'})))return;
+  lock.current=true;setEditBusy(true);setEditError('');
+  try{await request('/api/prop/rule-sets/'+encodeURIComponent(editing.id),{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:editing.version})});await reloadRules(null);setEditing(null);}
+  catch(e){setEditError(e.message);}finally{lock.current=false;setEditBusy(false);}
+ };
  useEffect(()=>{
   let alive=true;
   request('/api/prop/rule-sets').then(d=>{if(!alive)return;setRuleSets(d.ruleSets);if(d.ruleSets[0])setRuleKey(d.ruleSets[0].id+':'+d.ruleSets[0].version);}).catch(e=>{if(alive)setLoadError(e.message);});
@@ -61,12 +83,17 @@ function PropJourneyDialog({availability,onCancel,onCreated}){
   }catch(err){setError(err.message);}finally{lock.current=false;setBusy(false);}
  };
  const fee=(key,label,hint)=><label className="block text-xs text-text-secondary">{label}<input type="number" min="0" step=".01" required className={input+' mt-1'} value={fees[key]} disabled={busy} onChange={e=>setFees(f=>({...f,[key]:e.target.value}))} aria-describedby={hint?key+'-hint':undefined}/>{hint&&<span id={key+'-hint'} className="text-[11px] text-text-muted">{hint}</span>}</label>;
+ if(editing)return <AppModal title={editing.id?'Edit rules':'Your own rules'} wide busy={editBusy} onCancel={()=>{if(!lock.current)setEditing(null);}}>
+  <PropRuleSetEditor initial={editing.draft} editingOwn={!!editing.id} busy={editBusy} error={editError} onSave={saveRules} onDelete={deleteRules} onBack={()=>{setEditError('');setEditing(null);}}/>
+ </AppModal>;
  return <AppModal title="New prop journey" busy={busy} onCancel={onCancel}><form onSubmit={submit} className="space-y-4">
   {loadError&&<p role="alert" className="text-sm text-negative">{loadError}</p>}
   {!ruleSets&&!loadError&&<p role="status" className="text-sm text-text-secondary">Loading rule sets…</p>}
   {ruleSet&&<>
    <div className="space-y-2"><div className="flex items-center gap-1"><h4 className="text-sm font-semibold">{ruleSet.rules.firm} Trading Combine</h4><InfoTooltip text={'Rules and prices as they were when RR added them'+(ruleSet.rules.checkedOn?' ('+ruleSet.rules.checkedOn+')':'')+'. They may have changed since; you can change the fees below or create your own rules. A journey keeps the rules it started with.'}/></div>
-    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Payment path">{ruleSets.map(r=>{const key=r.id+':'+r.version,on=key===ruleKey,free=r.rules.sizes.every(z=>z.fees.activation===0);return <button key={key} type="button" role="radio" aria-checked={on} disabled={busy} onClick={()=>setRuleKey(key)} className={'rounded-lg border px-3 py-2 text-left disabled:opacity-40 '+(on?'border-accent bg-bg-input':'border-border')}><div className="text-sm font-semibold">{r.builtIn?r.name.replace(/^Topstep /,''):r.name}</div><div className="text-[11px] text-text-secondary">{r.builtIn?(free?'Higher monthly price · free XFA activation':'Lower monthly price · '+money(r.rules.sizes[0].fees.activation??0)+' XFA activation'):'Your own rules'}</div></button>;})}</div></div>
+    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Payment path">{ruleSets.map(r=>{const key=r.id+':'+r.version,on=key===ruleKey,free=r.rules.sizes.every(z=>z.fees.activation===0);return <button key={key} type="button" role="radio" aria-checked={on} disabled={busy} onClick={()=>setRuleKey(key)} className={'rounded-lg border px-3 py-2 text-left disabled:opacity-40 '+(on?'border-accent bg-bg-input':'border-border')}><div className="text-sm font-semibold">{r.builtIn?r.name.replace(/^Topstep /,''):r.name}</div><div className="text-[11px] text-text-secondary">{r.builtIn?(free?'Higher monthly price · free XFA activation':'Lower monthly price · '+money(r.rules.sizes[0].fees.activation??0)+' XFA activation'):'Your own rules'}</div></button>;})}</div>
+    <div className="flex flex-wrap gap-2">{ruleSet&&<button type="button" className={secondary+' !px-3 !py-1.5 text-xs'} disabled={busy} onClick={()=>{setEditError('');setEditing({draft:toDraft(ruleSet.rules,ruleSet.builtIn?'My '+ruleSet.name:ruleSet.name+' copy')});}}>Copy and change…</button>}
+     {ruleSet&&!ruleSet.builtIn&&<button type="button" className={secondary+' !px-3 !py-1.5 text-xs'} disabled={busy} onClick={()=>{setEditError('');setEditing({id:ruleSet.id,version:ruleSet.version,draft:toDraft(ruleSet.rules,ruleSet.name)});}}>Edit rules…</button>}</div></div>
    <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Account size">{ruleSet.rules.sizes.map(z=>{const on=z.key===sizeKey;return <button key={z.key} type="button" role="radio" aria-checked={on} aria-label={z.label} disabled={busy} onClick={()=>setSizeKey(z.key)} className={'rounded-lg border px-2 py-2 text-center disabled:opacity-40 '+(on?'border-accent bg-bg-input':'border-border')}><div className="text-sm font-semibold">${z.label}</div><div className="text-xs text-text-secondary tabular-nums">{z.fees.price==null?'Enter price':money(z.fees.price)+(ruleSet.rules.priceModel==='monthly'?' /month':'')}</div></button>;})}</div>
    {size&&<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs" aria-label="Combine rules">{[
     ['Profit Target',money(size.profitTarget)],

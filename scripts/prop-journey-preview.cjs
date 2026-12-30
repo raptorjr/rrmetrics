@@ -7,7 +7,7 @@ const path=require('node:path');
 const webpack=require('webpack');
 const {chromium}=require('playwright');
 const sizes=(price,activation)=>[['50k','50K',50000,3000,2000,5,1000],['100k','100K',100000,6000,3000,10,2000],['150k','150K',150000,9000,4500,15,3000]].map(([key,label,startingBalance,profitTarget,maxLossLimit,maxMinis,dailyLossLimit],i)=>({key,label,startingBalance,profitTarget,maxLossLimit,maxMinis,dailyLossLimit,fees:{price:price[i],reset:price[i],activation}}));
-const rules=(product,price,activation)=>({firm:'Topstep',product,checkedOn:'2026-12-29',mllType:'trailing_eod',consistencyPercent:55,minTradingDays:2,microsPerMini:10,priceModel:'monthly',resetsAllowed:true,sizes:sizes(price,activation)});
+const rules=(product,price,activation)=>({format:1,firm:'Topstep',product,checkedOn:'2026-12-29',sourceUrl:null,mllType:'trailing_eod',consistencyPercent:55,minTradingDays:2,microsPerMini:10,timeZone:'America/Chicago',lastEntryTime:'15:08',closeTime:'15:10',priceModel:'monthly',resetsAllowed:true,sizes:sizes(price,activation)});
 const ruleSets=[{id:'topstep-standard',version:1,builtIn:true,name:'Topstep Standard',rules:rules('Trading Combine, Standard',[49,99,199],149)},
  {id:'topstep-no-activation-fee',version:1,builtIn:true,name:'Topstep No activation fee',rules:rules('Trading Combine, No activation fee',[85,129,199],0)}];
 async function run(){
@@ -32,7 +32,8 @@ async function run(){
     if(p.startsWith('/assets/')){const file=['public','client/public','client'].map(d=>d+p).find(existsSync);return file?route.fulfill({path:file}):route.fulfill({status:404,body:''});}
     const body=request.method()==='POST'?request.postDataJSON():null;
     if(body)posts.push([p,body]);
-    if(p==='/api/prop/rule-sets')return route.fulfill({json:{ruleSets}});
+    if(p==='/api/prop/rule-sets'&&request.method()==='POST'){const created={id:'own-1',version:1,builtIn:false,name:body.name,rules:body.rules};state.own=[created];return route.fulfill({status:201,json:{ruleSet:created}});}
+    if(p==='/api/prop/rule-sets')return route.fulfill({json:{ruleSets:[...ruleSets,...(state.own??[])]}});
     if(p==='/api/prop/journeys'&&request.method()==='GET')return route.fulfill({json:{journeys:state.journeys}});
     if(p==='/api/prop/journeys'){state.journeys=[journey({name:body.name})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s1',name:body.name+' · Combine 1'}}});}
     if(p.endsWith('/reset')){state.journeys=[journey({canReset:false,budgetLeft:902,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'failed',tradingDays:4},{accountId:'a2',stage:'combine',attempt:2,status:'active',tradingDays:0}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s2',name:'Topstep 50K · Combine 2'}}});}
@@ -49,6 +50,25 @@ async function run(){
    assert.equal(await dialog.getByLabel('Journey name').inputValue(),'Topstep 50K');
    assert.equal(await dialog.getByLabel('Monthly price ($)').inputValue(),'49');
    await shot('1-dialog');
+   // Own rules: copy the Standard path, change it, and see it offered as a choice.
+   await dialog.getByRole('button',{name:'Copy and change…'}).click();
+   const editor=page.getByRole('dialog').getByRole('form',{name:'Edit rules'});
+   await editor.getByLabel('Rule set name').fill('My rules');
+   await editor.getByLabel(/^Consistency Target/).fill('50');
+   const firstSize=editor.getByRole('group').first();
+   await editor.getByLabel('Profit Target ($)').first().fill('');
+   await editor.getByRole('button',{name:'Save rules'}).click();
+   await editor.getByText('50K: Profit Target is missing.').waitFor();
+   await editor.getByLabel('Profit Target ($)').first().fill('3500');
+   await shot('1c-rule-editor');
+   await editor.getByRole('button',{name:'Save rules'}).click();
+   await dialog.getByRole('radio',{name:/^My rules/}).waitFor();
+   assert.equal(await dialog.getByRole('radio',{name:/^My rules/}).getAttribute('aria-checked'),'true');
+   const saved=posts.find(([p])=>p==='/api/prop/rule-sets')[1];
+   assert.equal(saved.name,'My rules');assert.equal(saved.rules.consistencyPercent,50);assert.equal(saved.rules.sizes[0].profitTarget,3500);assert.equal(saved.rules.sizes[1].profitTarget,6000);
+   await dialog.getByRole('button',{name:'Edit rules…'}).waitFor();
+   void firstSize;
+   await dialog.getByRole('radio',{name:/^Standard/}).click();
    // Payment path and size as on Topstep's comparison page.
    const paths=dialog.getByRole('radiogroup',{name:'Payment path'}),size=dialog.getByRole('radiogroup',{name:'Account size'});
    assert.equal(await paths.getByRole('radio',{name:/^Standard/}).getAttribute('aria-checked'),'true');
