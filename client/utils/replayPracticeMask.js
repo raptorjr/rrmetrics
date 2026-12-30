@@ -81,7 +81,8 @@ function priceMaskOffset(session,instrument){
   if(!session?.mask?.shiftPrices)return 0;
   const root=String(instrument).toUpperCase(),family=({MNQ:'NQ',MES:'ES',MGC:'GC'})[root]||root;
   const spec=getInstrumentSpec(root);
-  const hash=stableHash('practice-mask-v1|'+session.id+'|'+family);
+  // A prop journey seeds by journey and month, so its accounts line up.
+  const hash=stableHash('practice-mask-v1|'+(session.mask.seed??session.id)+'|'+family);
   const ticks=Math.max(1,Math.round((.20+.60*(hash/4294967296))*spec.basePrice/spec.tickSize));
   return Number((ticks*spec.tickSize).toFixed(spec.decimals));
 }

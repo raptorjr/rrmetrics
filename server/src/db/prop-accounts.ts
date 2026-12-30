@@ -269,7 +269,9 @@ export function createPropJourneySafely(db: Db, owner: string, raw: unknown) {
 function openNext(db: Db, owner: string, journey: NonNullable<ReturnType<typeof getPropJourney>>, stage: 'combine' | 'xfa', parent: string | null) {
   const attempt = Math.max(0, ...db.prepare('SELECT attempt FROM prop_accounts WHERE journey_id=? AND stage=?').all(journey.id, stage).map((r: any) => r.attempt as number)) + 1;
   const label = journey.name + ' · ' + (stage === 'combine' ? 'Combine ' : 'XFA ') + attempt;
-  const session = createReplaySession(db, owner, { ...(journey.options.practice ?? {}), name: label, accountName: label, mode: 'practice', startingBalance: journey.size.startingBalance });
+  // Continue the journey's timeline: the next trading day after the previous account.
+  const previous = journey.accounts.at(-1)?.accountId ?? null;
+  const session = createReplaySession(db, owner, { ...(journey.options.practice ?? {}), name: label, accountName: label, mode: 'practice', startingBalance: journey.size.startingBalance }, previous);
   if (!session) throw new NoPracticeData();
   db.prepare(`INSERT INTO prop_accounts(account_id,journey_id,stage,attempt,parent_account_id,status,started_at) VALUES(?,?,?,?,?,'active',?)`)
     .run(session.accountId, journey.id, stage, attempt, parent, new Date().toISOString());
