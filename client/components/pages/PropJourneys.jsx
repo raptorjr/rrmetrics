@@ -133,10 +133,19 @@ function usePropJourneyActions({disabled,onOpened,onChanged}){
  const run=async(fn)=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');try{await fn();}catch(e){setError(e.message);}finally{lock.current=false;setBusy(false);}};
  const small=' !px-3 !py-1.5 text-xs';
  const limitHint=j=>j.xfaLimitReached?'Most XFAs at once ('+j.maxXfas+') reached. Close an XFA to start another.':undefined;
- // Close an active XFA by hand, for example to free a place for a new one.
- const closeXfa=(j,a)=>j&&a.stage==='xfa'&&a.status==='active'?<button type="button" className="text-xs text-text-secondary underline disabled:opacity-40" disabled={disabled||busy} onClick={()=>void run(async()=>{
-  if(!(await askConfirm({title:'Close '+accountLabel(a)+'?',message:'The XFA becomes read-only. Its trades and payouts stay in the journey.',danger:true,confirmLabel:'Close XFA'})))return;
-  await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/close-xfa',{accountId:a.accountId});onChanged();})}>Close XFA</button>:null;
+ // Per-account actions on a journey's child row: close an active XFA by
+ // hand (for example to free a place), or reactivate a lost one (Back2Funded).
+ const accountActions=(j,a)=>{
+  if(!j||a.stage!=='xfa')return null;
+  if(a.status==='active')return <button type="button" className="text-xs text-text-secondary underline disabled:opacity-40" disabled={disabled||busy} onClick={()=>void run(async()=>{
+   if(!(await askConfirm({title:'Close '+accountLabel(a)+'?',message:'The XFA becomes read-only. Its trades and payouts stay in the journey.',danger:true,confirmLabel:'Close XFA'})))return;
+   await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/close-xfa',{accountId:a.accountId});onChanged();})}>Close XFA</button>;
+  if(!a.back2Funded)return null;
+  const b=a.back2Funded,full=j.maxXfas!=null&&j.activeXfas>=j.maxXfas;
+  return <button type="button" className={primary+small} title={full?'Most XFAs at once ('+j.maxXfas+') reached. Close an XFA first.':b.ready?undefined:'The budget does not cover Back2Funded.'} disabled={disabled||busy||!b.ready} onClick={()=>void run(async()=>{
+   if(!(await askConfirm({title:'Back2Funded for '+accountLabel(a)+'?',message:'A new XFA of the same size and payout path starts at the next trading day, with a $0 balance and no winning days.'+(b.left>1?' '+(b.left-1)+' more after this one.':' This is the last one for this XFA.'),confirmLabel:b.fee>0?'Reactivate · '+money(b.fee):'Reactivate'})))return;
+   const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/back2funded',{accountId:a.accountId});onChanged();onOpened(r.session);})}>Back2Funded{b.fee>0?' · '+money(b.fee):''}</button>;
+ };
  const actions=j=><div className="flex flex-wrap items-center justify-end gap-2">
   {j.canReset&&<button type="button" className={primary+small} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/reset');onChanged();onOpened(r.session);})}>Reset · {money(j.fees.reset)}</button>}
   {j.xfaPending&&<button type="button" className={primary+small} title={limitHint(j)} disabled={disabled||busy||!j.canStartXfa} onClick={()=>{setPayoutPath('standard');setXfaFor(j);}}>Start XFA{j.fees.activation>0?' · '+money(j.fees.activation):''}</button>}
@@ -159,7 +168,7 @@ function usePropJourneyActions({disabled,onOpened,onChanged}){
    <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setDeposit(null)}>Cancel</button><button className={primary} disabled={busy||!(Number(amount)>0)}>Add</button></div>
   </form></AppModal>}
  </>;
- return {actions,modals,closeXfa};
+ return {actions,modals,accountActions};
 }
 
 // Journey summary: what the prop path cost and paid, and how the Combines
@@ -174,7 +183,7 @@ function PropJourneySummary({journey:j,onClose}){
   <section className="space-y-2" aria-label="Money"><h4 className="font-semibold">Money</h4>
    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
     <Stat label="Net" value={money(j.net)} hint={'payouts minus fees'}/><Stat label="Budget left" value={money(j.budgetLeft)} hint={'of '+money(j.budget)+(s.deposits?' + '+money(s.deposits)+' added':'')}/>
-    <Stat label="Fees" value={money(j.feesPaid)} hint={[s.fees.subscription&&'subscriptions '+money(s.fees.subscription),s.fees.reset&&'resets '+money(s.fees.reset),s.fees.activation&&'activations '+money(s.fees.activation)].filter(Boolean).join(' · ')||null}/>
+    <Stat label="Fees" value={money(j.feesPaid)} hint={[s.fees.subscription&&'subscriptions '+money(s.fees.subscription),s.fees.reset&&'resets '+money(s.fees.reset),s.fees.activation&&'activations '+money(s.fees.activation),s.fees.reactivation&&'Back2Funded '+money(s.fees.reactivation)].filter(Boolean).join(' · ')||null}/>
     <Stat label="Payouts received" value={money(j.payoutsReceived)} hint={s.payouts?s.payouts+(s.payouts===1?' payout':' payouts')+' of '+money(s.paidOut):null}/>
    </div></section>
   <section className="space-y-2" aria-label="Combines"><h4 className="font-semibold">Combines</h4>
@@ -184,7 +193,7 @@ function PropJourneySummary({journey:j,onClose}){
    </div></section>
   {s.xfas>0&&<section className="space-y-2" aria-label="Express Funded Accounts"><h4 className="font-semibold">Express Funded Accounts</h4>
    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-    <Stat label="XFAs" value={s.xfas} hint={s.xfaClosed+' closed'}/><Stat label="Lasted" value={days(s.xfaDays)} hint="average trading days"/>
+    <Stat label="XFAs" value={s.xfas} hint={s.xfaClosed+' closed'+(s.back2Funded?' · '+s.back2Funded+' Back2Funded':'')}/><Stat label="Lasted" value={days(s.xfaDays)} hint="average trading days"/>
     <Stat label="Payouts" value={s.payouts} hint={money(s.paidOut)+' gross'}/><Stat label="You received" value={money(j.payoutsReceived)}/>
    </div></section>}
   <section className="space-y-2" aria-label="Ledger"><h4 className="font-semibold">Ledger</h4>
@@ -201,7 +210,7 @@ function PropJourneySummary({journey:j,onClose}){
 function journeyProgress(j){
  const last=j.accounts.at(-1);
  if(!last)return 'No account';
- const label=a=>(a.stage==='combine'?'Combine ':'XFA ')+a.attempt;
+ const label=shortLabel;
  const combine=j.accounts.filter(a=>a.stage==='combine').at(-1);
  const activeXfas=j.accounts.filter(a=>a.stage==='xfa'&&a.status==='active');
  const parts=[];
@@ -219,7 +228,8 @@ function accountSummary(a){
  const paid=a.payouts?' · '+a.payouts+(a.payouts===1?' payout':' payouts')+' '+money(a.paidOut):'';
  return (a.status==='failed'?'Closed after '+days+' · Maximum Loss Limit':a.status==='closed'?'Closed after '+days:'Active · '+days)+paid;
 }
-const accountLabel=a=>(a.stage==='combine'?'Combine ':'XFA ')+a.attempt+(a.stage==='xfa'?' · '+(a.payoutPath==='consistency'?'Consistency':'Standard'):'');
+const shortLabel=a=>a.stage==='combine'?'Combine '+a.attempt:a.reactivation?'XFA '+a.rootAttempt+' · Back2Funded '+a.reactivation:'XFA '+(a.rootAttempt??a.attempt);
+const accountLabel=a=>shortLabel(a)+(a.stage==='xfa'?' · '+(a.payoutPath==='consistency'?'Consistency':'Standard'):'');
 // The journey's own row in the account table; its accounts follow as child rows.
 function PropJourneyRow({journey:j,expanded,onToggle,actions}){
  const trades=j.accounts.reduce((n,a)=>n+(a.tradeCount??0),0),wins=j.accounts.reduce((n,a)=>n+(a.winningTradeCount??0),0),decisive=j.accounts.reduce((n,a)=>n+(a.decisiveTradeCount??0),0);

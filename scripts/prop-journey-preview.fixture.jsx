@@ -16,17 +16,17 @@ const xfaProp={stage:'xfa',attempt:1,status:'active',rules:xfaRules,size:xfaSize
 const state={clock:t,trades:[day(7,-300)],books:[{key:'MNQ::',instrument:'MNQ',intervalSeconds:60,lastBar:{time:t-60,open:20010,high:20020,low:19990,close:20000},position:{direction:'long',entryPrice:19950,quantity:3,realizedPnl:0},pendingOrders:[]}]};
 // The journey row as in the Virtual Trading table, with simple child rows.
 function JourneyTable({journeys,onChanged,onOpened}){
- const {actions,modals,closeXfa}=usePropJourneyActions({disabled:false,onChanged,onOpened});
+ const {actions,modals,accountActions}=usePropJourneyActions({disabled:false,onChanged,onOpened});
  const [open,setOpen]=React.useState(true);
  return <div className="overflow-x-auto">{modals}<table aria-label="Virtual accounts" className="w-full min-w-[760px] text-sm"><tbody>{journeys.map(j=><React.Fragment key={j.id}>
   <PropJourneyRow journey={j} expanded={open} onToggle={()=>setOpen(o=>!o)} actions={actions}/>
-  {open&&j.accounts.map(a=><tr key={a.accountId} data-child><td/><td className="p-3 pl-10"><strong>{accountLabel(a)}</strong><p className="text-xs">{accountSummary(a)}</p></td><td className="p-3 text-right">{closeXfa(j,a)}</td></tr>)}
+  {open&&j.accounts.map(a=><tr key={a.accountId} data-child><td/><td className="p-3 pl-10"><strong>{accountLabel(a)}</strong><p className="text-xs">{accountSummary(a)}</p></td><td className="p-3 text-right">{accountActions(j,a)}</td></tr>)}
  </React.Fragment>)}</tbody></table></div>;
 }
 function Fixture(){
  const [open,setOpen]=React.useState(true),[journeys,setJourneys]=React.useState([]),[created,setCreated]=React.useState(null);
  const load=React.useCallback(async()=>{const r=await fetch('/api/prop/journeys');setJourneys((await r.json()).journeys);},[]);
- React.useEffect(()=>{void load();},[load]);
+ React.useEffect(()=>{void load();const r=()=>void load();window.addEventListener('prop-reload',r);return ()=>window.removeEventListener('prop-reload',r);},[load]);
  return <main className="p-4 space-y-4 max-w-3xl">
   {open&&<PropJourneyDialog availability={{ready:true,testReady:true,automaticMarkets:['MNQ'],marketChoices:[]}} onCancel={()=>setOpen(false)} onCreated={r=>{setCreated(r);setOpen(false);void load();}}/>}
   {created&&<p data-created>{created.session.name}</p>}

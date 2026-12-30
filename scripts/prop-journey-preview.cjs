@@ -38,6 +38,7 @@ async function run(){
     if(p==='/api/prop/journeys'){state.journeys=[journey({name:body.name})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s1',name:body.name+' · Combine 1'}}});}
     if(p.endsWith('/reset')){state.journeys=[journey({canReset:false,budgetLeft:902,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'failed',tradingDays:4},{accountId:'a2',stage:'combine',attempt:2,status:'active',tradingDays:0}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s2',name:'Topstep 50K · Combine 2'}}});}
     if(p.endsWith('/xfa')){state.journeys=[journey({xfaPending:false,canStartXfa:false,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'passed'},{accountId:'x1',stage:'xfa',attempt:1,status:'active',payoutPath:body.payoutPath}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'x1',name:'Topstep 50K · XFA 1'}}});}
+    if(p.endsWith('/back2funded')){state.journeys=[{...state.journeys[0],accounts:[...state.journeys[0].accounts.map(a=>a.accountId===body.accountId?{...a,back2Funded:null}:a),{accountId:'x2',stage:'xfa',attempt:2,rootAttempt:1,reactivation:1,parentAccountId:body.accountId,status:'active',payoutPath:'consistency',tradingDays:0}]}];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'x2',name:'Topstep 50K · XFA 1 · Back2Funded 1'}}});}
     if(p.endsWith('/close-xfa')){state.journeys=[{...state.journeys[0],accounts:state.journeys[0].accounts.map(a=>a.accountId===body.accountId?{...a,status:'closed'}:a)}];return route.fulfill({json:{journey:state.journeys[0]}});}
     if(p.endsWith('/deposit')){state.journeys=[{...state.journeys[0],budgetLeft:state.journeys[0].budgetLeft+body.amount}];return route.fulfill({json:{journey:state.journeys[0]}});}
     return route.fulfill({status:404,json:{error:'Not found'}});
@@ -149,6 +150,14 @@ async function run(){
    await list.getByText(/^Closed after/).waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/close-xfa',{accountId:'x1'}]);
    assert.equal(await list.getByRole('button',{name:'Close XFA'}).count(),0);
+   // A lost XFA without a payout offers Back2Funded.
+   state.journeys=[{...state.journeys[0],accounts:state.journeys[0].accounts.map(a=>a.accountId==='x1'?{...a,status:'failed',back2Funded:{fee:599,ready:true,left:2}}:a)}];
+   await page.evaluate(()=>window.dispatchEvent(new Event('prop-reload')));
+   await list.getByRole('button',{name:'Back2Funded · $599'}).click();
+   await page.getByRole('dialog').getByText('1 more after this one.',{exact:false}).waitFor();
+   await page.getByRole('dialog').getByRole('button',{name:'Reactivate · $599'}).click();
+   await list.getByText('XFA 1 · Back2Funded 1 · Consistency').waitFor();
+   assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/back2funded',{accountId:'x1'}]);
    assert.deepEqual(errors,[]);
    console.log('PASS '+name);await context.close();
   }

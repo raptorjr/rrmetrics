@@ -165,3 +165,58 @@ test('XFAs run side by side up to the rule set limit; the trader can close one t
   assert.equal((await call(owner, url + '/close-xfa', 'POST', { accountId: first.accountId })).status, 409);
   assert.equal(propAccountFor(db, 'owner', first.accountId)!.status, 'closed');
 });
+
+test('Back2Funded reactivates an XFA lost before any payout, up to twice, as a fresh XFA of the same path', async () => {
+  const { db, owner, call } = setup();
+  const created = await call(owner, '/api/prop/journeys', 'POST', { name: 'B2F', ruleSet: { id: 'topstep-standard', version: 1 }, sizeKey: '50k', budget: 3000,
+    fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'] } });
+  const id = created.body.journey.id, url = '/api/prop/journeys/' + id;
+  const set = (accountId: string, status: string) => db.prepare('UPDATE prop_accounts SET status=? WHERE account_id=?').run(status, accountId);
+  set(created.body.journey.accounts[0].accountId, 'passed');
+  let j = (await call(owner, url + '/xfa', 'POST', { payoutPath: 'consistency' })).body.journey;
+  const xfa1 = () => j.accounts.filter((a: any) => a.stage === 'xfa').at(-1);
+  assert.equal(xfa1().back2Funded, null, 'only a lost XFA');
+  assert.equal((await call(owner, url + '/back2funded', 'POST', { accountId: xfa1().accountId })).status, 409);
+  set(xfa1().accountId, 'failed');
+  j = (await call(owner, url)).body.journey;
+  assert.deepEqual(xfa1().back2Funded, { fee: 599, ready: true, left: 2 });
+  assert.equal(j.over, false);
+  const lostId = xfa1().accountId;
+  const first = await call(owner, url + '/back2funded', 'POST', { accountId: lostId });
+  assert.equal(first.status, 201);
+  j = first.body.journey;
+  assert.equal(first.body.session.prop.label, 'XFA 1 · Back2Funded 1'); assert.equal(first.body.session.prop.payoutPath, 'consistency');
+  assert.deepEqual([xfa1().reactivation, xfa1().rootAttempt, xfa1().parentAccountId, xfa1().status], [1, 1, lostId, 'active']);
+  assert.deepEqual(j.ledger.at(-1).kind, 'reactivation'); assert.equal(j.ledger.at(-1).amount, -599);
+  assert.equal(j.accounts.find((a: any) => a.accountId === lostId).back2Funded, null, 'once per lost XFA');
+  assert.equal((await call(owner, url + '/back2funded', 'POST', { accountId: lostId })).status, 409);
+  set(xfa1().accountId, 'failed');
+  j = (await call(owner, url + '/back2funded', 'POST', { accountId: xfa1().accountId })).body.journey;
+  assert.equal(xfa1().reactivation, 2);
+  set(xfa1().accountId, 'failed');
+  j = (await call(owner, url)).body.journey;
+  assert.equal(xfa1().back2Funded, null, 'two reactivations per XFA');
+  assert.equal(j.budgetLeft, 3000 - 49 - 149 - 599 * 2);
+});
+
+test('Back2Funded costs less with the Daily Loss Limit and needs a free XFA place and the budget', async () => {
+  const { db, owner, call } = setup();
+  const created = await call(owner, '/api/prop/journeys', 'POST', { name: 'DLL', ruleSet: { id: 'topstep-standard', version: 1 }, sizeKey: '50k', budget: 600,
+    dailyLossLimit: true, fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'] } });
+  const url = '/api/prop/journeys/' + created.body.journey.id;
+  db.prepare("UPDATE prop_accounts SET status='passed'").run();
+  let j = (await call(owner, url + '/xfa', 'POST', { payoutPath: 'standard' })).body.journey;
+  const xfa = j.accounts.find((a: any) => a.stage === 'xfa');
+  db.prepare("UPDATE prop_accounts SET status='closed' WHERE account_id=?").run(xfa.accountId);
+  assert.equal((await call(owner, url)).body.journey.accounts.find((a: any) => a.stage === 'xfa').back2Funded, null, 'closed, not lost');
+  db.prepare("UPDATE prop_accounts SET status='failed' WHERE account_id=?").run(xfa.accountId);
+  db.prepare('INSERT INTO prop_payouts(account_id,clock,amount_cents,created_at) VALUES(?,1,10000,?)').run(xfa.accountId, '2026-01-01');
+  assert.equal((await call(owner, url)).body.journey.accounts.find((a: any) => a.stage === 'xfa').back2Funded, null, 'not after a payout');
+  db.prepare('DELETE FROM prop_payouts WHERE account_id=?').run(xfa.accountId);
+  j = (await call(owner, url)).body.journey;
+  assert.deepEqual(j.accounts.find((a: any) => a.stage === 'xfa').back2Funded, { fee: 549, ready: false, left: 2 }, '$402 left of $600');
+  assert.equal((await call(owner, url + '/back2funded', 'POST', { accountId: xfa.accountId })).status, 409);
+  assert.equal(j.over, false, 'a deposit can still pay for it');
+  await call(owner, url + '/deposit', 'POST', { amount: 200 });
+  assert.equal((await call(owner, url + '/back2funded', 'POST', { accountId: xfa.accountId })).status, 201);
+});

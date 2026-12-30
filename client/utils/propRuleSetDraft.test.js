@@ -3,8 +3,8 @@ const assert=require('node:assert/strict');
 const {toDraft,fromDraft,blankSize}=require('./propRuleSetDraft');
 const rules={format:1,firm:'Topstep',product:'Trading Combine, Standard',checkedOn:'2026-12-29',sourceUrl:'https://www.topstep.com/',mllType:'trailing_eod',consistencyPercent:55,minTradingDays:2,microsPerMini:10,
  timeZone:'America/Chicago',lastEntryTime:'15:08',closeTime:'15:10',priceModel:'monthly',resetsAllowed:true,
- sizes:[{xfa:{scaling:[{from:0,minis:2},{from:1500,minis:3},{from:2000,minis:5}],payoutCaps:{standard:2000,standardWithDll:4000,consistency:3000,consistencyWithDll:6000}},key:'50k',label:'50K',startingBalance:50000,profitTarget:3000,maxLossLimit:2000,maxMinis:5,dailyLossLimit:1000,fees:{price:49,reset:49,activation:149}}],
- xfa:{payoutMinimum:125,profitSplit:90,payoutPercent:50,standard:{winningDays:5,minDayProfit:150},consistency:{tradingDays:3,bestDayPercent:40},maxActive:5,inactivityDays:30}};
+ sizes:[{xfa:{scaling:[{from:0,minis:2},{from:1500,minis:3},{from:2000,minis:5}],payoutCaps:{standard:2000,standardWithDll:4000,consistency:3000,consistencyWithDll:6000},back2FundedFee:599},key:'50k',label:'50K',startingBalance:50000,profitTarget:3000,maxLossLimit:2000,maxMinis:5,dailyLossLimit:1000,fees:{price:49,reset:49,activation:149}}],
+ xfa:{payoutMinimum:125,profitSplit:90,payoutPercent:50,standard:{winningDays:5,minDayProfit:150},consistency:{tradingDays:3,bestDayPercent:40},maxActive:5,inactivityDays:30,back2FundedMax:2,back2FundedDllDiscount:50}};
 
 test('a rule set survives the form unchanged',()=>{
  assert.deepEqual(fromDraft(toDraft(rules,'Mine')),{name:'Mine',rules});
