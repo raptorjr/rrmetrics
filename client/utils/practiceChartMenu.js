@@ -33,9 +33,10 @@ function protectiveMoveAllowed(state,order,price){
  return false;
 }
 function practiceChartDraftAllowed(state,draft){
- if(!state?.entryReady||!['long','short'].includes(draft.direction)||!['market','limit','stop_market'].includes(draft.type))return false;
+ if(!state?.entryReady||!['long','short'].includes(draft.direction)||!['market','limit','stop_market','join'].includes(draft.type))return false;
  const {position,orders,price,spec,maxQuantity}=state;
  if(state.bracketMode===true)return !!bracketDraftKind(state,draft);
+ if(draft.type==='join')return false;
  if(coordinatedNativeDraft(state,draft))return true;
  if(state.nativeEntry?.enabled===true)return !!nativeEntryAction(state,draft);
  if(validateReplayOrderDraft(position,draft.direction,draft.quantity,draft.type,draft.price,price,spec,maxQuantity).error)return false;

@@ -12,6 +12,7 @@ module.exports=async({page,shot,assert})=>{
  };
  assert.equal(await panel.getByText('Order entry').count(),0,'The phone ticket has no title');
  await type.selectOption('market');await fits('market');
+ await type.selectOption('join');assert.equal(await page.getByLabel('Order price').count(),0,'Join has no price');await panel.getByRole('button',{name:/^BUY \d+ @ BID/}).waitFor();await panel.getByRole('button',{name:/^SELL \d+ @ ASK/}).waitFor();await fits('join');
  await type.selectOption('limit');await fits('limit');
  // Close all: a full-size target that leaves the fields alone, also while armed.
  const close=panel.getByRole('button',{name:'Close all',exact:true}),a=await close.boundingBox(),field=await page.getByLabel('Order price').boundingBox();

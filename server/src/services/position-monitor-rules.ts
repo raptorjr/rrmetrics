@@ -25,7 +25,7 @@ const PLAN_MS=15000,SETTLE_MS=5000,NO_STOP_MS=60000,FILL_WAIT_MS=3000;
 // With no RR open, the server reads once a minute. Three missed reads is blind.
 export const BLIND_MS=200000;
 const HOUR=3600000,DAY=24*HOUR;
-const isStop=(o:Order)=>[3,4,5].includes(o.type),isTarget=(o:Order)=>o.type===1;
+const isStop=(o:Order)=>[3,4,5].includes(o.type),isTarget=(o:Order)=>[1,6,7].includes(o.type);
 const left=(o:Order)=>o.size-(o.fillVolume&&o.fillVolume>0?o.fillVolume:0);
 const plural=(n:number,word:string)=>n+' '+word+(n===1?'':'s');
 const describe=(o:Order)=>o.side.toLowerCase()+' '+(isStop(o)?'stop':isTarget(o)?'limit':'order')+' '+left(o)+((o.stopPrice??o.limitPrice)!=null?' at '+(o.stopPrice??o.limitPrice):'');

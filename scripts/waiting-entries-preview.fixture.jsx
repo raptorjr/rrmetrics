@@ -28,7 +28,7 @@ const api={'Auth/loginKey':()=>({token:'t'}),'Account/search':()=>({accounts:[{i
  'Contract/searchById':()=>({contract:{id:contractId,name:'MGCG7',description:'Micro Gold',tickSize:.1,tickValue:1,activeContract:true,symbolId:'F.US.MGC'}}),
  'Order/v2/query':b=>b?.filter?.accountId===8?(T.otherReads++,{orders:[],totalCount:0}):({orders:T.orders,totalCount:T.orders.length}),'Order/searchOpen':()=>({orders:T.orders}),'Position/searchOpen':b=>b?.accountId===8?{positions:T.other?[{id:9,accountId:8,contractId:'CON.F.US.GCE.G27',type:T.other==='short'?2:1,size:1,averagePrice:3642}]:[]}:({positions:T.position?[T.position]:[]}),
  'Order/searchById':b=>({order:T.ended.get(b.orderId)??T.orders.find(o=>o.id===b.orderId)}),'Trade/search':()=>({trades:[]}),
- 'Order/place':b=>{if(b.type===2){trade(b.side,b.size,T.mark);return {orderId:T.next++};}const o=row({...b});T.orders.push(o);return {orderId:o.id};},
+ 'Order/place':b=>{if(b.type===2){trade(b.side,b.size,T.mark);return {orderId:T.next++};}const o=row({...b,...(b.type>5?{limitPrice:r(T.mark+(b.side===0?-.2:.2))}:{})});T.orders.push(o);return {orderId:o.id};},
  'Order/modify':b=>{T.orders=T.orders.map(o=>o.id===b.orderId?{...o,...(b.size!=null?{size:b.size}:{}),...(b.stopPrice!=null?{stopPrice:b.stopPrice}:{}),...(b.limitPrice!=null?{limitPrice:b.limitPrice}:{}),updateTimestamp:now()}:o);return {};},
  'Order/cancel':b=>{const o=T.orders.find(o=>o.id===b.orderId);T.orders=T.orders.filter(x=>x!==o);if(o)T.ended.set(o.id,{...o,status:3});return {};},
  'Position/closeContract':()=>{if(T.position)trade(T.position.type===1?1:0,T.position.size,T.mark);return {};},'Position/partialCloseContract':b=>{trade(T.position.type===1?1:0,b.size,T.mark);return {};}};

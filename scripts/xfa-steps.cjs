@@ -1,6 +1,8 @@
 // The same real workspace and ticket on an XFA: its own size, the largest
 // size, an opposite position in another XFA, and no splits.
 module.exports=async({page,T,shot,assert})=>{
+ // Join is Practice only until TopstepX's behaviour is known (test 16).
+ assert.deepEqual(await page.getByLabel('Order type').locator('option').allTextContents(),['Market','Limit','Stop Market']);
  const wait=async(f,what)=>{try{await page.waitForFunction(f,null,{timeout:12000});}catch{await shot('stuck');throw Error('Never happened: '+what+' '+JSON.stringify([await T(()=>[window.T.sent,window.T.orders,window.T.prefs]),(await page.locator('body').innerText()).slice(0,1500)]));}};
  const toast=()=>page.locator('[data-rr-ticket-toast]'),buy=n=>page.getByRole('button',{name:new RegExp('^BUY '+n+' ')}),sent=()=>T(()=>window.T.sent.length);
  // The account list names the account; the ticket does not repeat it.
