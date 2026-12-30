@@ -1,3 +1,12 @@
+## Buy and Sell stay lit, and a tap waits its turn (2026-12-30)
+
+- RR still works on one order at a time, because each order starts from a fresh read of the position and ends when SL and TP are in place. Buy and Sell no longer grey out for that. A tap in the meantime goes out right after, against the position at that moment.
+- A tap is sent only within 3 seconds; after that the ticket says it was not sent. It is also dropped, with a text, when the order before it had a problem: a Sell meant to close a Buy that was refused must not open a short. A tap meant to close a position that is gone sends nothing.
+- Owner decision: a second tap on the same button within half a second is the same tap. Later it is a new order.
+- The buttons still grey out without a usable price, without a connection, with an uncertain order, or when an order takes more than 5 seconds. A pressed button shrinks slightly, as feedback.
+- Before, a tap while RR moved a trailing SL or tidied orders in the background was lost without a word. It now waits too.
+- Code: `client/utils/orderTaps.js`, `press` in `practiceBracketTrading.js`. Covered by the waiting-entries browser check.
+
 ## The order ticket stays silent about routine work (2026-12-30)
 
 - Owner decision: what RR does in the background is shown only when there may be a problem.
