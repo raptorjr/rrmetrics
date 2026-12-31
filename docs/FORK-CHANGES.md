@@ -3,7 +3,7 @@
 - Order type has a fourth choice, Join bid / ask. The buttons read BUY @ BID and SELL @ ASK. There is no price to type, so the ticket is as low as with Market.
 - TopstepX sets the price when the order arrives. After that it is a normal waiting limit order with the ticket's SL and TP: drag it, cancel it, or drag out an SL or TP. It does not follow the market.
 - With a position open, the button against it puts its TP at the current ask or bid instead of opening an order that could turn the position around.
-- Practice accounts only until Practice test 16 has passed, then also Combines and XFAs. Not in Virtual Trading, whose recorded data has no bid and ask. Join orders placed in TopstepX itself are now also shown and handled as the limit orders they are, also by the order messages.
+- On Practice accounts, Combines and XFAs (Practice test 16 passed on 2026-12-31). Not in Virtual Trading, whose recorded data has no bid and ask. Join orders placed in TopstepX itself are now also shown and handled as the limit orders they are, also by the order messages.
 - Practice test 16 checks the price TopstepX gives, moving the order, and SL and TP after the fill. How it works: [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md), "Waiting entries".
 
 ## Arrows show what unfolds, and SL / TP is one line (2026-12-30)

@@ -1,8 +1,6 @@
 // The same real workspace and ticket on an XFA: its own size, the largest
 // size, an opposite position in another XFA, and no splits.
 module.exports=async({page,T,shot,assert})=>{
- // Join is Practice only until TopstepX's behaviour is known (test 16).
- assert.deepEqual(await page.getByLabel('Order type').locator('option').allTextContents(),['Market','Limit','Stop Market']);
  const wait=async(f,what)=>{try{await page.waitForFunction(f,null,{timeout:12000});}catch{await shot('stuck');throw Error('Never happened: '+what+' '+JSON.stringify([await T(()=>[window.T.sent,window.T.orders,window.T.prefs]),(await page.locator('body').innerText()).slice(0,1500)]));}};
  const toast=()=>page.locator('[data-rr-ticket-toast]'),buy=n=>page.getByRole('button',{name:new RegExp('^BUY '+n+' ')}),sent=()=>T(()=>window.T.sent.length);
  // The account list names the account; the ticket does not repeat it.
@@ -21,7 +19,15 @@ module.exports=async({page,T,shot,assert})=>{
  // Short GC in the other XFA stops a long MGC, and nothing is sent.
  await T(()=>{window.T.other='short';});await page.waitForTimeout(4500);
  await buy(3).click();await toast().filter({hasText:'You are short GC in $150k Express'}).waitFor();assert.equal(await sent(),0);await shot('xfa-opposite');
+ // The same rule stops a Join. Without it, Join waits, fills with SL and TP,
+ // and against the position it is the TP at the ask.
+ const type=page.getByLabel('Order type');await type.selectOption('join');await page.waitForTimeout(6500);assert.equal(await toast().count(),0);
+ await buy(3).click();await toast().filter({hasText:'You are short GC in $150k Express'}).waitFor();assert.equal(await sent(),0);
  await T(()=>{window.T.other='long';});await page.waitForTimeout(4500);
+ await buy(3).click();await wait(()=>window.T.prefs.waitingEntries?.[0]?.orderId,'joined the bid');assert.deepEqual(await T(()=>{const o=window.T.sent[0];return [o[0],o[1].type,o[1].size,o[1].limitPrice];}),['Order/place',6,3,null]);
+ await T(()=>window.T.fill(0));await wait(()=>window.T.position?.size===3&&window.T.orders.length===2&&!window.T.prefs.waitingEntries.length,'join filled');
+ await page.getByRole('button',{name:/^SELL 3 @ ASK/}).click();await wait(()=>window.T.orders.some(o=>o.type===1&&Math.abs(o.limitPrice-window.T.mark-.2)<.01),'TP at the ask');assert.equal(await T(()=>window.T.position.size),3);await shot('xfa-join');
+ await page.getByRole('button',{name:'Close position'}).first().click();await wait(()=>!window.T.position&&!window.T.orders.length,'closed after join');await type.selectOption('market');await page.waitForTimeout(1500);
  await buy(3).click();await wait(()=>window.T.position?.size===3&&window.T.orders.length===2,'three contracts with SL and TP');
  // Full screen keeps its room for the position; the account is not named there.
  await page.getByRole('button',{name:'Full screen chart',exact:true}).click();const info=page.locator('[data-rr-chart-info]').filter({hasText:'Long 3'});await info.waitFor({timeout:12000});
