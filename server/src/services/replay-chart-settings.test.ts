@@ -220,6 +220,10 @@ test('native entry preferences persist per profile and instrument without saving
   db.prepare('INSERT INTO profiles (id,email,password_hash,created_at) VALUES (?,?,?,?)').run('bracket-profile','bracket@example.test','','2026-01-01');
   const bracketEntry={enabled:true,stopTicks:null,targetTicks:120};
   assert.deepEqual(patchOrderTicketPreferences(db,'bracket-profile',{instrument:'MGC',draft:{bracketEntry}})?.live?.MGC?.bracketEntry,bracketEntry);
+  // Virtual Trading has its own values and leaves Live's alone.
+  const virtual=patchOrderTicketPreferences(db,'bracket-profile',{instrument:'MGC',virtualExits:{stopTicks:10,targetTicks:null}});
+  assert.deepEqual(virtual?.virtualExits,{MGC:{stopTicks:10,targetTicks:null}});assert.deepEqual(virtual?.live?.MGC?.bracketEntry,bracketEntry);
+  for(const invalid of [{stopTicks:0,targetTicks:null},{stopTicks:5},{stopTicks:5,targetTicks:5,extra:1}])assert.equal(patchOrderTicketPreferences(db,'bracket-profile',{instrument:'MGC',virtualExits:invalid}),null);
   for(const invalid of [{...bracketEntry,stopTicks:0},{...bracketEntry,targetTicks:3001},{enabled:true,stopTicks:5},{...bracketEntry,extra:1}])assert.equal(patchOrderTicketPreferences(db,'bracket-profile',{instrument:'MGC',draft:{bracketEntry:invalid}}),null);
   const distant={...nativeEntry,stopTicks:1835,targetTicks:7340};
   assert.deepEqual(patchOrderTicketPreferences(db,'native-profile',{instrument:'MGC',draft:{nativeEntry:distant}})?.live?.MGC?.nativeEntry,distant);

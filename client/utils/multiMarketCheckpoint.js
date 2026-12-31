@@ -4,6 +4,7 @@
 const {INSTRUMENT_SPECS,calculateTradePnl,validateReplayQuantity}=require('./backtestingReplay');
 const {MAX_WORKING_ORDERS,orderIntent,workingOrders,reconcileWorkingOrders}=require('./replayOrderQueue');
 const {validatePositionBracket}=require('./replayDynamicBrackets');
+const {validExits}=require('./replayOrderExits');
 const whole=n=>Number.isSafeInteger(n)&&n>=0;
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const price=x=>Number.isFinite(x)&&x>0;
@@ -102,6 +103,7 @@ function validateMarketExecution(checkpoint,trades){
     if(orderNumber<=previousOrder||!['entry','reduce'].includes(o.intent)||!Object.hasOwn(o,'positionId')||
      (o.positionId!==null&&o.positionId!==b.position?.id)||o.intent!==orderIntent(b.position,o.direction))fail('Invalid working order queue identity or intent.');
     previousOrder=orderNumber;
+    if(Object.hasOwn(o,'exits')&&(o.intent!=='entry'||!validExits(o.exits)))fail('Invalid planned SL or TP.');
    }else if((o.positionId??null)!==(b.position?.id??null))fail('Invalid working order.');
   }
   if(queued&&reconcileWorkingOrders(b.position,b.pendingOrders).cancelled.length)fail('Working orders exceed available position capacity.');

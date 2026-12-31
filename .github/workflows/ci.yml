@@ -123,6 +123,8 @@ jobs:
           CHROMIUM_PATH="$(command -v google-chrome)" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/trail-preview.cjs --virtual
           CHROMIUM_PATH="$(command -v google-chrome)" \
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/trail-preview.cjs --virtual --panel
+          CHROMIUM_PATH="$(command -v google-chrome)" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/waiting-entries-preview.cjs --xfa
           CHROMIUM_PATH="$(command -v google-chrome)" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/waiting-entries-preview.cjs --watching

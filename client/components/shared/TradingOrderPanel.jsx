@@ -4,9 +4,10 @@ const formatMoney=value=>(value<0?'-$':'$')+Math.abs(value).toLocaleString(undef
 const {formatMarketPrice:formatPrice}=require('../../utils/marketPriceFormat');
 const TOAST_FADE_MS=8000;
 // Shared ticket: execution and risk policy belong to the host, never to the chart.
-// phone: no title (the toolbar above the chart names the only market) and
-// tighter spacing, so Buy/Sell is on screen together with the whole chart.
-function TradingOrderPanel({phone=false,joinAvailable=false,cover=null,notice=null,toast=null,orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,closeLabel='Close position',displayBlocked,displayCloseDisabled=closeDisabled,breakevenAvailable=null,breakevenDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false,maxQuantity=100,presetMaxQuantity=maxQuantity,savingPresets=false,reduceOnly=false,exitRow=null,headerAction=null,headerNote=null,onTrail,trailing=false,trailAvailable=false}){
+// One design for Live and Virtual, phone and desktop. phone: no title, because
+// the toolbar above the chart names the only market; a split desktop chart
+// needs it to say which market the ticket trades.
+function TradingOrderPanel({phone=false,joinAvailable=false,cover=null,notice=null,toast=null,orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,closeLabel='Close position',displayBlocked,displayCloseDisabled=closeDisabled,breakevenAvailable=null,breakevenDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false,maxQuantity=100,presetMaxQuantity=maxQuantity,savingPresets=false,reduceOnly=false,capClose=false,exitRow=null,headerAction=null,headerNote=null,onTrail,trailing=false,trailAvailable=false}){
  const transient=stableMarketPending&&pendingOrder?.type==='market';
  // Keep actual submission locks, but don't flash disabled opacity or insert
  // a tall pending card during a short-lived live market fill.
@@ -31,11 +32,11 @@ function TradingOrderPanel({phone=false,joinAvailable=false,cover=null,notice=nu
  const fadeKey=toastItem&&toastItem.tone==='warning'&&toastItem.onDismiss?toastItem.key:null;
  const dismissRef=React.useRef(null);dismissRef.current=toastItem?.onDismiss;
  React.useEffect(()=>{if(!fadeKey)return;const id=setTimeout(()=>dismissRef.current?.(),TOAST_FADE_MS);return()=>clearTimeout(id);},[fadeKey]);
- return (<div data-rr-order-panel className={"relative bg-bg-surface border border-border rounded-lg "+(phone?"px-3 py-2 space-y-2":"p-3 space-y-3")}>
+ return (<div data-rr-order-panel className={"relative bg-bg-surface border border-border rounded-lg "+"px-3 py-2 space-y-2"}>
             {phone?headerAction&&<div className="rr-ticket-corner">{headerAction}</div>:<div className="flex items-baseline justify-between gap-2"><h3 className="text-text-primary font-semibold text-sm">Order entry{marketLabel&&<span className="ml-2 text-accent">{marketLabel}</span>}</h3>{headerAction}</div>}
             {headerNote}
             {previewOnly?<p className="text-[10px] text-text-secondary">Practice preview · no orders transmitted.</p>:readOnly&&!notice&&<p className="text-[10px] text-text-secondary">Read-only · place and manage orders in TopstepX.</p>}
-            <fieldset disabled={readOnly} className={"min-w-0 disabled:opacity-60 "+(phone?"space-y-2":"space-y-3")}>
+            <fieldset disabled={readOnly} className={"min-w-0 disabled:opacity-60 space-y-2"}>
             <div className={!priced ? 'grid grid-cols-1' : 'grid grid-cols-2 gap-2'}>
               <div><label className="block text-text-secondary text-[11px] font-semibold uppercase tracking-wider mb-1">Order type</label><select aria-label="Order type" value={orderType} disabled={!!pendingOrder} onChange={event => changeOrderType(event.target.value)} className="w-full bg-bg-input border border-border rounded-lg px-2 py-2 text-sm text-text-primary"><option value="market">Market</option><option value="limit">Limit</option><option value="stop_market">Stop Market</option>{joinAvailable&&<option value="join">Join bid / ask</option>}</select></div>
               {priced && <div><label className="block text-text-secondary text-[11px] font-semibold uppercase tracking-wider mb-1">Order price</label><div className="flex items-center gap-1"><input aria-label="Order price" type="number" step={spec.tickSize} value={orderPrice} disabled={!!pendingOrder} onChange={event => { setOrderPrice(event.target.value); setError(''); }} className="w-full min-w-0 bg-bg-input border border-border rounded-lg px-2 py-2 text-sm text-text-primary" placeholder="Price" /><button type="button" aria-label="Reset to current market price" title="Reset to current market price" disabled={!!pendingOrder || historicalLoading || !currentPrice} onClick={resetOrderPrice} className={'shrink-0 w-7 h-9 rounded-lg border border-border text-text-secondary hover:text-text-primary flex items-center justify-center '+(!!pendingOrder||displayHistoricalLoading||!currentPrice?'opacity-40':'')}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M20 7v5h-5M4 17v-5h5M6 8a7 7 0 0 1 11.5-2L20 9M4 15l2.5 3A7 7 0 0 0 18 16"/></svg></button></div></div>}
@@ -51,8 +52,9 @@ function TradingOrderPanel({phone=false,joinAvailable=false,cover=null,notice=nu
             {/* Live: SL and TP for the next order (PracticeExitRow). */}
             {exitRow}
             {(()=>{const sides=['long', 'short'].map(direction => {
-                // Reduce only: an opposite market order can close the position, never flip it.
-                const closing=reduceOnly&&orderType==='market'&&!!position&&position.direction!==direction&&quantity>=position.quantity;
+                // Reduce only: an opposite market order can close the position, never flip
+                // it. capClose (Virtual): the same, with its own limit and stop reductions.
+                const closing=(reduceOnly||capClose)&&orderType==='market'&&!!position&&position.direction!==direction&&quantity>=position.quantity;
                 const sent=closing?position.quantity:quantity;
                 const { error: baseError } = validateReplayOrderDraft(position, direction, sent, join?'market':orderType, orderPrice, currentPrice, spec,maxQuantity);
                 const draftError=baseError||additionalDraftError({direction,type:orderType,quantity,price:orderPrice});
