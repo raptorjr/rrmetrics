@@ -195,5 +195,7 @@ test('a page opened after the close uses the saved session, and never one from a
  assert.equal(read({savedDayChange:{...saved,priceMs:(end-2*86400)*1000}}),null);
  // A quote after the close may already carry the next reference.
  assert.equal(read({savedDayChange:saved,sessionQuote:{ms:(end+30)*1000,previousClose:103}}).percent,2);
+ const live={status:'Connected',sessionQuote:{ms:at*1000,previousClose:100},dailyChangeObservation:{ms:at*1000,price:105,receivedAt:at*1000}};
+ assert.equal(read(live).percent,5,'live prices the calendar did not expect');
  assert.equal(read({candles:[{time:end-60,close:104}]}),null,'candles alone never replace the provider reference');
 });

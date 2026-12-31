@@ -64,7 +64,10 @@ function marketDailyChange({market,series,live,at,nowMs=at*1000}){
  if(!market||!series||!Number.isSafeInteger(at)||at<=0)return null;
  const bars=series.candles??[],step=timeframeSeconds(series.baseTimeframe);
  let current,baseline,source,stale=false;
- if(live&&regularSessionTiming(market.instrument,nowMs)?.marketOpen===false)return closedDailyChange(market,series,nowMs);
+ // Without a saved change, prices that do arrive still count below: the
+ // calendar can miss a special session.
+ const ended=live&&regularSessionTiming(market.instrument,nowMs)?.marketOpen===false?closedDailyChange(market,series,nowMs):null;
+ if(ended)return ended;
  if(live){
   const quote=series.sessionQuote;
   const fresh=series.status==='Connected'||/^REST candles$|initial volume provisional|first candle partial|initial candle unverified/i.test(series.status??'');
