@@ -23,7 +23,8 @@ module.exports=async({page,T,shot,assert,phone})=>{
   await page.waitForTimeout(900);};
  // Hold the number on the SL line and drag: one contract moves.
  const split=async(from,to)=>gesture(await qty(from),await yOf(to),450);
- const dragLine=async(from,to)=>{const b=await canvas();await gesture({x:b.x+b.width*.3,y:await yOf(from)},await yOf(to),0);};
+ // On the narrow screen the labels reach far left: grab the text, not the X.
+ const dragLine=async(from,to)=>{const b=await canvas();await gesture({x:b.x+b.width*(phone?.2:.3),y:await yOf(from)},await yOf(to),0);};
  const r=v=>Number(v.toFixed(1));
  const noRemoved=async where=>assert.ok(!/Trailing stop…|Bracket order…/.test(await page.locator('body').innerText()),where+': removed button shown');
 
