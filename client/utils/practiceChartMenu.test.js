@@ -125,3 +125,8 @@ test('Trail is offered for an open position and turns off from the same menu',()
  f.set({trailing:false,canTrail:false});assert.ok(!f.menu(99).some(x=>/Trail/.test(x.label)));
  f.set({position:null,canTrail:true});assert.ok(!f.menu(99).some(x=>/Trail/.test(x.label)));
 });
+
+test('a Virtual rule that blocks one side takes only that side off the menu',()=>{
+ const f=fixture({bracketMode:true,draftBlocked:d=>d.direction==='long'}),labels=f.menu(99).map(x=>x.label);
+ assert.ok(!labels.some(l=>/Buy/.test(l)),labels.join());assert.ok(labels.some(l=>/Sell/.test(l)),labels.join());
+});

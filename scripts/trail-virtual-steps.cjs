@@ -6,25 +6,29 @@
 module.exports=async({page,T,shot,assert,phone})=>{
  const canvas=()=>page.evaluate(()=>{const r=[...document.querySelectorAll('[data-replay-workspace] canvas')].map(e=>e.getBoundingClientRect()).sort((a,b)=>b.width*b.height-a.width*a.height)[0];return {x:r.x,y:r.y,width:r.width,height:r.height};});
  const yOf=price=>page.evaluate(price=>{const c=window.chart(),box=[...document.querySelectorAll('[data-replay-workspace] canvas')].map(e=>e.getBoundingClientRect()).sort((a,b)=>b.width*b.height-a.width*a.height)[0],v=c.viewport?.getState?.()??c.getViewport?.();const {chartRect,priceRange}=v;return box.y+chartRect.y+chartRect.height*(1-(price-priceRange.min)/(priceRange.max-priceRange.min));},price);
- const lines=kind=>T(`window.chart().getOrders().filter(o=>o.label==='${kind}').map(o=>[o.price,o.quantity]).sort((a,b)=>b[0]-a[0])`);
+ const lines=kind=>T(`window.chart().getOrders().filter(o=>o.meta?.bracketLine===("${kind}"==='SL'?'stop':'target')).map(o=>[o.price,o.quantity]).sort((a,b)=>b[0]-a[0])`);
  const last=()=>T(()=>window.chart().getData().at(-1).close);
  const trail=()=>page.getByRole('button',{name:/^Trail$/});
  const pressed=async()=>(await trail().count())?(await trail().getAttribute('aria-pressed'))==='true':null;
  const next=async n=>{for(let i=0;i<n;i++){await page.getByRole('button',{name:'Next candle'}).click();await page.waitForFunction(()=>!document.querySelector('[aria-label="Next candle"]')?.disabled,null,{timeout:8000});await page.waitForTimeout(150);}await page.waitForTimeout(500);};
  const shown=()=>page.evaluate(()=>{for(const e of document.querySelectorAll('*'))if(getComputedStyle(e).overflowY==='auto')e.scrollTop=0;});
  const menu=async price=>{const b=await canvas();await page.mouse.click(b.x+b.width*.4,await yOf(price),{button:'right'});await page.waitForTimeout(400);return page.evaluate(()=>[...document.querySelectorAll('[role="menuitem"]')].map(e=>e.innerText.trim().split('\n')[0]));};
+ // A limit or stop against the position is its TP or SL, as in Live.
+ const exitOrder=async(type,price,button)=>{await page.getByLabel('Order type').selectOption(type);await page.getByLabel('Order price').fill(String(price));await page.getByRole('button',{name:button}).click();await page.waitForTimeout(800);await page.getByLabel('Order type').selectOption('market');};
  const pick=async label=>{await page.getByRole('menuitem',{name:label}).first().click();await page.waitForTimeout(800);};
  const closeMenu=async()=>{await page.keyboard.press('Escape');await page.waitForTimeout(300);};
- const qty=price=>page.evaluate(price=>{const c=window.chart(),b=c.tradingManager.buttons.find(b=>b.action.type==='editOrderQuantity'&&b.action.orderId.includes(':stop:'+Math.round(price*10)+':')),r=[...document.querySelectorAll('[data-replay-workspace] canvas')].map(e=>e.getBoundingClientRect()).sort((a,b)=>b.width*b.height-a.width*a.height)[0];return b&&{x:r.x+b.x+(b.width??b.size)/2,y:r.y+b.y+b.size/2};},price);
+ const qty=price=>page.evaluate(price=>{const c=window.chart(),b=c.tradingManager.buttons.find(b=>b.action.type==='editOrderQuantity'&&b.action.orderId.endsWith(':stop:'+Math.round(price*10))),r=[...document.querySelectorAll('[data-replay-workspace] canvas')].map(e=>e.getBoundingClientRect()).sort((a,b)=>b.width*b.height-a.width*a.height)[0];return b&&{x:r.x+b.x+(b.width??b.size)/2,y:r.y+b.y+b.size/2};},price);
  const cdp=phone?await page.context().newCDPSession(page):null;
  const gesture=async(from,toY,hold)=>{
   if(phone){const p=(x,y)=>[{x,y,id:1}];await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:p(from.x,from.y)});await page.waitForTimeout(hold);for(let i=1;i<=10;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:p(from.x,from.y+(toY-from.y)*i/10)});await page.waitForTimeout(30);}await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
   else{await page.mouse.move(from.x,from.y);await page.mouse.down();await page.waitForTimeout(hold);for(let i=1;i<=10;i++){await page.mouse.move(from.x,from.y+(toY-from.y)*i/10);await page.waitForTimeout(30);}await page.mouse.up();}
   await page.waitForTimeout(900);};
+ // The price scale glides after a line is added; aim only when it rests.
+ const settled=async price=>{let was=null;for(let i=0;i<40;i++){const y=await yOf(price);if(was!==null&&Math.abs(y-was)<.05)return;was=y;await page.waitForTimeout(150);}throw Error('The price scale never settled');};
  // Hold the number on the SL line and drag: one contract moves.
- const split=async(from,to)=>gesture(await qty(from),await yOf(to),450);
+ const split=async(from,to)=>{await settled(from);await gesture(await qty(from),await yOf(to),450);};
  // On the narrow screen the labels reach far left: grab the text, not the X.
- const dragLine=async(from,to)=>{const b=await canvas();await gesture({x:b.x+b.width*(phone?.2:.3),y:await yOf(from)},await yOf(to),0);};
+ const dragLine=async(from,to)=>{await settled(from);const b=await canvas();await gesture({x:b.x+b.width*(phone?.2:.3),y:await yOf(from)},await yOf(to),0);};
  const r=v=>Number(v.toFixed(1));
  const noRemoved=async where=>assert.ok(!/Trailing stop…|Bracket order…/.test(await page.locator('body').innerText()),where+': removed button shown');
 
@@ -38,13 +42,14 @@ module.exports=async({page,T,shot,assert,phone})=>{
  await page.getByRole('button',{name:/^BUY 3/}).click();
  await page.waitForFunction(()=>window.chart().getPositions().length===1,null,{timeout:8000});await page.waitForTimeout(600);
  assert.equal(await trail().isDisabled(),true,'Trail needs an SL');
- {const items=await menu(3598);assert.ok(!items.includes('Trail the stop-loss'),'no Trail without an SL');await pick(/^Set stop loss/);}
- await menu(3603.8);await pick(/^Set take profit/);
+ {const items=await menu(3598);assert.ok(!items.includes('Trail the stop-loss'),'no Trail without an SL');assert.ok(!items.some(t=>/^Set /.test(t)),'the menu is Live\'s: '+JSON.stringify(items));await closeMenu();}
+ await exitOrder('stop_market',3598,/^SELL 3[\s\S]*SL line/);await exitOrder('limit',3603.8,/^SELL 3[\s\S]*TP line/);
  const tp=await lines('TP');assert.equal(tp.length,1);
  const sl0=(await lines('SL'))[0][0];
  await split(sl0,r(sl0+1.6));await split(sl0,r(sl0+1.0));
  const placed=await lines('SL');
- assert.deepEqual(placed,[[r(sl0+1.6),1],[r(sl0+1.0),1],[sl0,1]]);
+ // One tick is under two pixels on the phone.
+ assert.deepEqual(placed.map(l=>l[1]),[1,1,1]);[sl0+1.6,sl0+1.0,sl0].forEach((want,i)=>assert.ok(Math.abs(placed[i][0]-want)<(phone?.15:.05),'split '+JSON.stringify(placed)));
  {const items=await menu(r(sl0+.5));await closeMenu();assert.ok(items.includes('Trail the stop-loss'),'menu '+JSON.stringify(items));assert.ok(!items.some(t=>/Trailing stop|Bracket order/.test(t)));}
  await noRemoved('long');await shown();await shot('long-split');
 
@@ -88,7 +93,7 @@ module.exports=async({page,T,shot,assert,phone})=>{
  // Levels inside what the chart shows at this size.
  const range=await T(()=>{const v=window.chart().viewport?.getState?.()??window.chart().getViewport?.();return v.priceRange;});
  const room=Math.min(2.4,(range.max-mark)*.85);
- await menu(r(mark+room));await pick(/^Set stop loss/);await menu(r(mark-Math.min(1.5,(mark-range.min)*.8)));await pick(/^Set take profit/);
+ await exitOrder('stop_market',r(mark+room),/^BUY 3[\s\S]*SL line/);await exitOrder('limit',r(mark-Math.min(1.5,(mark-range.min)*.8)),/^BUY 3[\s\S]*TP line/);
  const sl=(await lines('SL'))[0][0],gap=r(Math.max(.4,(sl-mark)/3));
  await split(sl,r(sl-2*gap));await split(sl,r(sl-gap));
  const start=await lines('SL');assert.equal(start.length,3);

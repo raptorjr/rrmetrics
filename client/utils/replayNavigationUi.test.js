@@ -31,7 +31,7 @@ test('persistent jumps translate the saved frontier position rather than scrolli
 
 test('transient market freshness warning is only shown at a paused actionable frame',()=>{
  assert.ok(source.includes('{!playing&&!busy&&!finished&&!failed&&!fresh(state,active)&&!m.endedMarkets.includes(active?.key)&&<p'));
- assert.ok(source.includes('blocked:direction=>failed||!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
+ assert.ok(source.includes('blocked:direction=>failed||writer.current.conflict||savingExit||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
  assert.ok(source.includes('closeDisabled:failed||!ready||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
  assert.ok(source.includes('const canAct=(key,m=modelRef.current)=>readyNow(m)&&!done(m)&&!capitalFailed(m.state,session)&&fresh(m.state,marketBook(m.state,key))'));
  assert.ok(source.includes('Selected market has reached its final eligible candle.'));
@@ -54,7 +54,7 @@ test('manual pause and paused market changes request bounded forward alignment, 
 
 test('order and risk/strategy appearance is independent of temporary locks but execution guards remain',()=>{
  assert.ok(source.includes('displayBlocked:direction=>failed||!displayReady||!presentation.marketReady(fresh(state,active))'));
- assert.ok(source.includes('blocked:direction=>failed||!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
+ assert.ok(source.includes('blocked:direction=>failed||writer.current.conflict||savingExit||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))'));
  assert.ok(source.includes('ready={ready&&!finished} displayReady={displayReady} canAssign={canChange} displayCanAssign={displayCanChange}'));
  assert.ok(source.includes('canChange={canChange} displayCanChange={displayCanChange} canEdit={canEdit} displayCanEdit={displayCanEdit}'));
  const shared=name=>fs.readFileSync(path.join(__dirname,'../components/shared/'+name+'.jsx'),'utf8');

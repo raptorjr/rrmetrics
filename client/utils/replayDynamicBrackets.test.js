@@ -68,7 +68,8 @@ test('manual scale-out shrinks farthest exits on both sides; scale-in adds to ou
  s=move(s,'stop',95,101,2);
  s=result(changeMarketProtection(s,key,p(s).id,{stopPrice:100,preserveTighterStops:true}));
  assert.deepEqual(levels(s,'stop'),[[100,4],[101,2]]);
- assert.ok(changeMarketProtection(s,key,p(s).id,{targetPrice:null}).error);
+ s=result(changeMarketProtection(s,key,p(s).id,{targetPrice:null}));
+ assert.deepEqual(levels(s,'target'),[]);assert.deepEqual(levels(s,'stop'),[[100,4],[101,2]],'the split SL stays when the TP goes');
 });
 test('checkpoint round trip validates split coverage, persists partial fill IDs and retains legacy compatibility',async()=>{
  const bars=[bar(60,100),bar(120,105,100,105),bar(180,106)];
@@ -86,8 +87,10 @@ test('checkpoint round trip validates split coverage, persists partial fill IDs 
  const cp=createMarketExecutionCheckpoint(s,cursor);
  assert.equal(validateMarketExecutionTransition(prior,[],cp,[]),true);
  assert.equal(p(s).quantity,3);assert.equal(p(s).realizedPnl,20);
+ assert.equal(p(s).dynamicBracket,undefined,'one line per side is a plain SL and TP again');assert.deepEqual([p(s).stopPrice,p(s).targetPrice],[90,110]);
+ assert.equal(validateMarketExecution(prior,[]),true);
  for(const change of [c=>{c.books[0].position.dynamicBracket.targets[0].quantity+=1;},c=>{c.books[0].position.stopPrice=89;},c=>{c.books[0].position.dynamicBracket.side='short';}]){
-  const bad=JSON.parse(JSON.stringify(cp));change(bad);assert.throws(()=>validateMarketExecution(bad,[]));
+  const bad=JSON.parse(JSON.stringify(prior));change(bad);assert.throws(()=>validateMarketExecution(bad,[]));
  }
 });
 const {trailMarketStops}=require('./multiMarketReplay');

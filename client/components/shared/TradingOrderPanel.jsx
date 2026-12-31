@@ -53,7 +53,7 @@ function TradingOrderPanel({phone=false,joinAvailable=false,cover=null,notice=nu
             {exitRow}
             {(()=>{const sides=['long', 'short'].map(direction => {
                 // Reduce only: an opposite market order can close the position, never flip
-                // it. capClose (Virtual): the same, with its own limit and stop reductions.
+                // it. capClose: the same, for the older single-market sessions.
                 const closing=(reduceOnly||capClose)&&orderType==='market'&&!!position&&position.direction!==direction&&quantity>=position.quantity;
                 const sent=closing?position.quantity:quantity;
                 const { error: baseError } = validateReplayOrderDraft(position, direction, sent, join?'market':orderType, orderPrice, currentPrice, spec,maxQuantity);

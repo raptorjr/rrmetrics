@@ -35,15 +35,30 @@ test('multiple independent limits scale in, retain original IDs and allow indivi
  assert.deepEqual(ids(next),[]);assert.deepEqual(ids(next,b),['replay-4']);
  assert.equal(book(s).position,null);assert.deepEqual(ids(s),['replay-1','replay-2']);
 });
-test('opposing flat entry orders never become accidental reductions or reversals',()=>{
+test('an opposite entry keeps waiting, closes the position and opens the rest, as in Live',()=>{
  let s=initial();
- s=submit(s,a,'long',1,'limit',99);
- s=submit(s,a,'short',1,'limit',101);
- s=submit(s,a,'long',1,'limit',98);
- s=success(step(s,[event(a,t+60,100,97,102)]));
- assert.equal(book(s).position.direction,'long');assert.equal(book(s).position.quantity,2);
- assert.deepEqual(book(s).position.fills.map(f=>f.orderId),['replay-1','replay-3']);
- assert.deepEqual(ids(s),[]);assert.equal(s.trades.length,0);
+ s=submit(s,a,'long',2,'limit',99);
+ s=success(submitMarketReplayOrder(s,a,{direction:'short',type:'stop_market',quantity:3,price:97,exits:{stop:{ticks:8},target:null}}));
+ s=submit(s,a,'long',1,'limit',90);
+ s=success(step(s,[event(a,t+60,98.5,98,100)]));
+ assert.deepEqual([book(s).position.direction,book(s).position.quantity],['long',2]);assert.deepEqual(ids(s),['replay-2','replay-3']);
+ s=success(step(s,[event(a,t+120,97,96.5,98)]));
+ // Two closed at 97, one opened short with the order's own SL; the buy that
+ // was to add to the long went with it.
+ assert.equal(s.trades.length,1);assert.equal(s.trades[0].exitPrice,97);assert.equal(s.trades[0].quantity,2);
+ assert.deepEqual([book(s).position.direction,book(s).position.quantity,book(s).position.entryPrice,book(s).position.stopPrice],['short',1,97,99]);
+ assert.deepEqual(ids(s),[]);assert.equal(new Set([...s.trades[0].fills,...book(s).position.fills].map(f=>f.orderId)).size,3);
+});
+test('closing a position cancels what was to add to it and leaves the other direction waiting',()=>{
+ let s=initial();
+ s=submit(s,a,'long',1,'limit',95);s=submit(s,a,'short',2,'limit',105);
+ s=submit(s,a,'long',2);s=submit(s,a,'long',1,'limit',96);
+ const closed=closeMarketReplayPosition(s,a,book(s).position.id);
+ assert.deepEqual(closed.cancelledOrders,['replay-1','replay-4']);assert.deepEqual(ids(success(closed)),['replay-2']);
+ // Fewer contracts than the position only make it smaller.
+ s=submit(initial(),a,'long',1,'limit',99);s=submit(s,a,'short',1,'limit',101);s=submit(s,a,'long',2);
+ s=success(step(s,[event(a,t+60,101,100,101,100)]));
+ assert.equal(book(s).position.quantity,1);assert.equal(book(s).position.realizedPnl,2);assert.deepEqual(ids(s),['replay-1']);
 });
 test('independent reduce-only take-profit orders realize partial exits and cannot overbook the position',()=>{
  let s=submit(initial(),a,'long',3);

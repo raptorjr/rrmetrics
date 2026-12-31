@@ -1,3 +1,15 @@
+## Virtual orders, SL and TP work like Live (2026-12-31)
+
+- Owner request: as close to Live as possible, so that anything disliked in Virtual would be disliked in Live too. The multi-market sessions now read chart gestures, draw lines and labels and build the chart menu with Live's own code.
+- SL and TP lines can cover some of the contracts, each line can be removed on its own, and a limit or stop against the position becomes a TP or SL line. A line dropped past the price closes its contracts at market. Breakeven gathers every SL at the entry price.
+- Waiting orders in the other direction stay when an order fills. When one fills it closes contracts first and opens the rest the other way. Closing a position cancels only the orders that would have added to it.
+- Join bid / ask is a choice in Virtual. Recorded data has no bid and ask, so the order waits one tick from the last price.
+- The chosen order type and price stay after an order, and order type and contracts are kept per market. A double press counts once, and a press while the replay is busy waits up to 3 seconds.
+- The quantity picker, Edit order and Change contracts are on the chart as in Live. The menu's Set and Remove stop loss / take profit entries are gone, because Live has none.
+- Saved sessions open unchanged. A session saved with an SL or TP on only some contracts, or with a waiting order against its position, cannot be opened by an older version of the app.
+- The older single-market sessions keep their simpler behaviour. Virtual still allows at most 100 contracts per order.
+- Covered by `client/utils/replayLiveLines.test.js` and `scripts/trail-preview.cjs --virtual` with and without `--panel`.
+
 ## One design and the same order functions in Live and Virtual (2026-12-31)
 
 - Owner request: the same experience everywhere. The phone's order ticket and sections (one-line empty lists, short Personal risk and Strategy, small ?, no routine info texts) are now the only design, for Live and Virtual on desktop too. The one difference: the desktop keeps "Order entry" with the market, because a split chart can trade several. Virtual now shows the market there as well. Trade history on the desktop stays a table.
