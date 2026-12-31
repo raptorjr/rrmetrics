@@ -1,5 +1,8 @@
 // RR owns execution and replay in both workspaces. Only restore native
-// controls whose data is present: the live adapter has bounded history and
+// controls whose data is present. Virtual offers what Live does, except what
+// follows the wall clock or a calendar date. With hidden dates only the parts
+// that would show one are off; a drawing's settings hide just the date field
+// (HIDDEN_DATE_CSS). The live adapter has bounded history and
 // its own connection status; it is not a native TradeCanvas feed. Live shows
 // RR's own status dot only when something is wrong (liveHealth.js), never the
 // native always-green one. Full screen
@@ -10,12 +13,14 @@ function workspaceChartFeatures(liveMode=false,hideDates=false,hostStatus=false)
   indicatorValueLabels:true,
   replay:false,'toolbar.replay':false,fullscreen:false,'toolbar.fullscreen':false,'dock.watchlist':false,
   depthLadder:false,symbolSearch:true,symbolTyping:false,'hotkeys.symbolSearch':true,'toolbar.compare':false,dragDropImport:false,
-  'statusBar.range':liveMode,'statusBar.rangeTimeframe':false,'statusBar.goToDate':liveMode,
+  'statusBar.range':true,'statusBar.rangeTimeframe':false,'statusBar.goToDate':liveMode,
   'statusBar.market':liveMode&&hostStatus,'statusBar.connection':false,'statusBar.clock':liveMode,
   goToDate:liveMode,'hotkeys.goToDate':liveMode,'menu.chart.goToDate':liveMode,
-  ...(!liveMode&&hideDates?{dataWindow:false,alerts:false,symbolInfo:false,drawingSettings:false,shareView:false,'menu.chart.exportData':false,marks:false}:{})
+  ...(!liveMode&&hideDates?{shareView:false,'menu.chart.exportData':false,marks:false}:{})
  };
 }
+// The Coordinates tab of a drawing: price and time stay, the date goes.
+const HIDDEN_DATE_CSS='.tcw-draw-point [aria-label$=": Date"] { display: none !important; }';
 // The native widget's ticket/execution is disabled in every RR workspace.
 // The headless chart's separate trading capability must start enabled:
 // TradeCanvas initializes both TradingManager.config.enabled and pointer
@@ -34,4 +39,4 @@ function workspaceAllowsExecution(liveMode,paperMode){return !liveMode||!!paperM
 function chartLegend(mobile=false,candleChange=false){
  return {showVolume:false,showSymbol:!mobile,showChange:!mobile||candleChange};
 }
-module.exports={workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution,chartLegend};
+module.exports={HIDDEN_DATE_CSS,workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution,chartLegend};

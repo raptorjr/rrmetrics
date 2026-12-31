@@ -2,13 +2,15 @@
 // and functions. SL/TP set in the ticket, listed and removed under Working
 // orders, dragged on a waiting order, Close all, and never a flipped position.
 module.exports=async({page,T,shot,assert,phone})=>{
+ // The price scale glides after a line is added; aim only when it rests.
+ const settled=async price=>{let was=null;for(let i=0;i<40;i++){const y=await yOf(price);if(was!==null&&Math.abs(y-was)<.05)return;was=y;await page.waitForTimeout(150);}throw Error('The price scale never settled');};
  const box=()=>page.evaluate(()=>{const r=[...document.querySelectorAll('[data-replay-workspace] canvas')].map(e=>e.getBoundingClientRect()).sort((a,b)=>b.width*b.height-a.width*a.height)[0];return {x:r.x,y:r.y,width:r.width,height:r.height};});
  const yOf=async price=>{const b=await box();return b.y+await page.evaluate(price=>{const c=window.chart(),{chartRect,priceRange}=c.viewport?.getState?.()??c.getViewport();return chartRect.y+chartRect.height*(1-(price-priceRange.min)/(priceRange.max-priceRange.min));},price);};
  const lines=()=>T(()=>window.chart().getOrders().map(o=>[({stop:'SL',target:'TP'})[o.meta?.bracketLine]??(/^(SL|TP)/.exec(o.label??'')?.[1])??o.type,o.price,o.quantity]).sort((a,b)=>b[1]-a[1]));
  const next=async n=>{for(let i=0;i<n;i++){await page.getByRole('button',{name:'Next candle'}).click();await page.waitForFunction(()=>!document.querySelector('[aria-label="Next candle"]')?.disabled,null,{timeout:8000});await page.waitForTimeout(120);}await page.waitForTimeout(500);};
  const side=page.locator('.rr-desktop-ticket'),panel=side.locator('[data-rr-order-panel]'),has=async re=>assert.match(await side.innerText(),re),not=async re=>assert.doesNotMatch(await side.innerText(),re);
  const cdp=phone?await page.context().newCDPSession(page):null;
- const drag=async(from,to,at=.3)=>{
+ const drag=async(from,to,at=.3)=>{await settled(from);
   // Wherever the line may be, the chart has to be on screen first.
   await page.evaluate(()=>{for(const e of document.querySelectorAll('*'))if(getComputedStyle(e).overflowY==='auto')e.scrollTop=0;});await page.waitForTimeout(200);
   const b=await box(),x=b.x+b.width*at,y0=await yOf(from),y1=await yOf(to);

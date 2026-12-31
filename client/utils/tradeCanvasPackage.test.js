@@ -147,7 +147,7 @@ test('replay host disables native chart fullscreen in initial and future grid ce
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
   const {workspaceChartFeatures}=require('./workspaceChartFeatures');
   assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
-  assert.match(source,/workspaceChartFeatures\(liveMode,!!practiceSession\?\.mask\?\.hideDates,hostStatus\)/);
+  assert.match(source,/workspaceChartFeatures\(liveMode,hideDates,hostStatus\)/);
   assert.equal(workspaceChartFeatures(false).fullscreen,false);
   assert.equal(workspaceChartFeatures(false)['toolbar.fullscreen'],false);
   assert.equal(workspaceChartFeatures(true).fullscreen,false);
@@ -155,14 +155,15 @@ test('replay host disables native chart fullscreen in initial and future grid ce
   assert.ok(source.includes('[data-replay-workspace] .tcw-toolbar [data-role="fullscreen"]'));
 });
 
-test('replay host disables native live status, range presets and calendar actions in all grid cells',()=>{
+test('replay host has the range presets of Live but no native live status or calendar actions in all grid cells',()=>{
   const fs=require('node:fs');
   const source=fs.readFileSync(require('node:path').join(__dirname,'../components/pages/ReplayTradeCanvasGrid.jsx'),'utf8');
   const {workspaceChartFeatures}=require('./workspaceChartFeatures');
   const features=workspaceChartFeatures(false),live=workspaceChartFeatures(true),providerLive=workspaceChartFeatures(true,false,true);
   assert.equal(providerLive['statusBar.market'],true);
   assert.equal(providerLive['statusBar.connection'],false);
-  for(const key of ['statusBar.range','statusBar.rangeTimeframe','statusBar.goToDate','statusBar.market','statusBar.connection','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate','goToDate']){
+  assert.equal(features['statusBar.range'],true);
+  for(const key of ['statusBar.rangeTimeframe','statusBar.goToDate','statusBar.market','statusBar.connection','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate','goToDate']){
     assert.equal(features[key],false,key);
   }
   for(const key of ['statusBar.range','statusBar.goToDate','statusBar.clock','hotkeys.goToDate','menu.chart.goToDate','goToDate'])assert.equal(live[key],true,key);
@@ -170,8 +171,17 @@ test('replay host disables native live status, range presets and calendar action
   assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
   // Both persistent replay hosts expose Go to. The isolated multi-market
   // preview supplies no handler, and Live continues to omit the control.
-  assert.ok(source.includes("const goToButton=!liveMode&&(!marketSeries||onGoTo)&&widget.addToolbarButton({id:'rr-replay-go-to'"));
-  assert.ok(source.includes('{!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo'));
+  assert.ok(source.includes('const goToAvailable=!liveMode&&(!marketSeries||!!onGoTo)'));
+  // In the status bar, as Live's: the toolbar's free space docks the drawing toolbar.
+  assert.ok(source.includes('<button type="button" data-rr-go-to'));assert.ok(!source.includes('rr-replay-go-to'));
+  assert.ok(source.includes('{goToAvailable&&<ReplayGoTo'));
+});
+
+test('hidden dates keep every drawing tool and hide only what shows a date',()=>{
+  const {workspaceChartFeatures,HIDDEN_DATE_CSS}=require('./workspaceChartFeatures');
+  const open=workspaceChartFeatures(false),masked=workspaceChartFeatures(false,true);
+  assert.deepEqual(Object.keys(masked).filter(k=>masked[k]!==open[k]).sort(),['marks','menu.chart.exportData','shareView']);
+  assert.match(HIDDEN_DATE_CSS,/tcw-draw-point \[aria-label\$=": Date"\]/);
 });
 
 test('shared status bar hides the native market indicator only without provider host status, and the native connection dot always',()=>{
@@ -180,7 +190,8 @@ test('shared status bar hides the native market indicator only without provider 
   const replayRule=source.match(/\$\{!liveMode\?\x60([\s\S]*?)\x60:''\}/)?.[1];
   assert.ok(replayRule);
   assert.ok(replayRule.includes('[data-replay-workspace] .tcw-toolbar [data-role="fullscreen"]'));
-  assert.ok(replayRule.includes('[data-replay-workspace] .tcw-statusbar .tcw-range-bar'));
+  assert.ok(!/tcw-range-bar\s*[,{]/.test(replayRule),'the range presets are shown');
+  assert.ok(replayRule.includes('.tcw-range-bar [data-role="goto"]'),'Go to replaces the calendar');
   assert.ok(replayRule.includes('[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"]'));
   const conditional=source.match(/\$\{!\(liveMode&&hostStatus\)\?\x60([\s\S]*?)\x60:''\}/);
   assert.ok(conditional,'shared bar override must not apply to provider Live');
