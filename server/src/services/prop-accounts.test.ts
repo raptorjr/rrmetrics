@@ -244,3 +244,24 @@ test('Deleting a journey removes its Combines and XFAs with their months, and th
   assert.equal((await call(owner, '/api/prop/journeys/' + kept.id)).body.journey.accounts.length, 1);
   assert.equal((await call(owner, '/api/prop/journeys/' + gone.id, 'DELETE')).status, 404);
 });
+
+test('Every journey action returns its new session already linked: prop rules, journey mask and the same view as reopening it', async () => {
+  const { db, owner, call } = setup();
+  const created = await call(owner, '/api/prop/journeys', 'POST', { name: 'Linked', ruleSet: { id: 'topstep-standard', version: 1 }, sizeKey: '50k', budget: 2000,
+    fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'], mask: { version: 1, hideDates: true, shiftPrices: true } } });
+  const url = '/api/prop/journeys/' + created.body.journey.id;
+  const check = async (label: string, session: any, stage: string) => {
+    assert.equal(session.prop?.stage, stage, label + ': prop on the returned session');
+    assert.ok(session.prop.rules.sizes.length, label + ': rules');
+    assert.match(session.mask.seed, new RegExp('^' + created.body.journey.id + '\\|'), label + ': journey price mask');
+    const reopened = (await call(owner, '/api/backtesting/replay-sessions/' + session.id)).body.session;
+    assert.deepEqual({ prop: session.prop, mask: session.mask }, { prop: reopened.prop, mask: reopened.mask }, label + ': same as reopening');
+  };
+  await check('create', created.body.session, 'combine');
+  const last = () => (db.prepare('SELECT account_id FROM prop_accounts ORDER BY rowid DESC LIMIT 1').get() as { account_id: string }).account_id;
+  db.prepare("UPDATE prop_accounts SET status='failed' WHERE account_id=?").run(last());
+  await check('reset', (await call(owner, url + '/reset', 'POST')).body.session, 'combine');
+  db.prepare("UPDATE prop_accounts SET status='passed' WHERE account_id=?").run(last());
+  await check('start XFA', (await call(owner, url + '/xfa', 'POST', { payoutPath: 'standard' })).body.session, 'xfa');
+  await check('new Combine', (await call(owner, url + '/new-combine', 'POST')).body.session, 'combine');
+});

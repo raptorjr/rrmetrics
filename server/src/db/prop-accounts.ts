@@ -294,7 +294,8 @@ export function createPropJourney(db: Db, owner: string, raw: unknown) {
       .run(session.accountId, id, now);
     if (fees.price > 0) db.prepare(`INSERT INTO prop_ledger(journey_id,account_id,kind,amount_cents,note,created_at) VALUES(?,?,?,?,?,?)`)
       .run(id, session.accountId, 'subscription', -cents(fees.price), ruleSet.rules.priceModel === 'monthly' ? 'Combine 1, first month' : 'Combine 1', now);
-    return { journey: getPropJourney(db, owner, id)!, session };
+    // Read the session again now that it is linked to the journey (see openNext).
+    return { journey: getPropJourney(db, owner, id)!, session: getReplaySession(db, owner, session.id)! };
   })();
 }
 class NoPracticeData extends Error {}
@@ -317,7 +318,10 @@ function openNext(db: Db, owner: string, journey: NonNullable<ReturnType<typeof 
   if (!session) throw new NoPracticeData();
   db.prepare(`INSERT INTO prop_accounts(account_id,journey_id,stage,attempt,parent_account_id,status,started_at) VALUES(?,?,?,?,?,'active',?)`)
     .run(session.accountId, journey.id, stage, attempt, parent, new Date().toISOString());
-  return { session, attempt };
+  // Read the session again now that it is linked to the journey: its prop
+  // rules, journey price mask and the layout carried from the previous
+  // account all depend on that link, and the browser opens it straight away.
+  return { session: getReplaySession(db, owner, session.id)!, attempt };
 }
 const charge = (db: Db, journeyId: string, accountId: string, kind: string, amount: number, note: string) => {
   if (amount > 0) db.prepare('INSERT INTO prop_ledger(journey_id,account_id,kind,amount_cents,note,created_at) VALUES(?,?,?,?,?,?)')

@@ -1,3 +1,8 @@
+## Fix: a new Combine or XFA opened without its prop rules (2026-12-31)
+
+- Creating a journey, Reset, Start XFA, New Combine and Back2Funded opened the new session from a copy read before it was linked to the journey, so the workspace showed no Combine/XFA card and enforced no prop rules in the browser until the session was reopened; the journey price mask and the layout carried from the previous account were also missing on that first open
+- The server now reads the session again after linking it; the server-side prop checks on save were not affected
+
 ## Removed: Multi-market preview (2026-12-31)
 
 - The **Multi-market preview** item in a backtest session's menu and its temporary, unsaved workspace are removed; it was an acceptance tool from before multi-market trading was part of normal Virtual Trading
