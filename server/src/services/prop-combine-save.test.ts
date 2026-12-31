@@ -232,7 +232,8 @@ test('a passed Combine activates an XFA at $0; a payout pays the trader share in
     // Analytics offers the whole journey as one virtual account: Combine then XFA, renumbered.
     const analytics = replayAnalytics(db as any, 'owner') as any;
     const journeyAccount = analytics.accounts.find((a: any) => a.id === 'journey:' + combine.journeyId);
-    assert.equal(journeyAccount.name, 'J · journey'); assert.equal(journeyAccount.tradeCount, 2); assert.equal(journeyAccount.mode, 'practice');
+    assert.equal(journeyAccount.name, 'J · journey'); assert.equal(journeyAccount.tradeCount, 2);
+    assert.equal(journeyAccount.propJourneyId, undefined, 'the journey is not one of its own accounts'); assert.equal(journeyAccount.mode, 'practice');
     const periods = analytics.practicePeriods.filter((p: any) => p.accountId === journeyAccount.id);
     assert.deepEqual(periods.map((p: any) => [p.id, p.sequence]), [[combine.session.id, 1], [x.session.id, 2]]);
     assert.equal(analytics.practicePeriods.filter((p: any) => p.accountId === combine.session.accountId).length, 1, 'the accounts stay as they are');
