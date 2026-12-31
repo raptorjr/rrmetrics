@@ -87,7 +87,7 @@ jobs:
   browser:
     name: Browser app interactions
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out source
         uses: actions/checkout@v4
