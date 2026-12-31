@@ -810,6 +810,9 @@ async function verifyPreview() {
     await page.setViewportSize({width:1440,height:900});
     let calendarCalls=0,finishArchiveImport=null,archiveRequests=0;
     const filters=require('../shared/economicCalendar').DEFAULT_FILTERS,calendarStatus={count:2,earliest:Date.now(),latest:Date.now(),lastSuccess:Date.now(),lastImport:null,nextAttempt:Date.now()+3600000,error:null,sources:[{source:'weekly',count:2,earliest:Date.now(),latest:Date.now()},{source:'archive',count:0,earliest:null,latest:null}]};
+    // The calendar opens on this month and files news by New York date. In the
+    // first hours of a month those differ, so the event waits for its first day.
+    const today=new Date(),newsAt=Math.max(Date.now(),Date.UTC(today.getFullYear(),today.getMonth(),1,12));
     await page.route('**/api/economic-calendar/**',async route=>{
       if(route.request().url().includes('/settings'))return route.fulfill({json:{filters,feedEnabled:false,status:calendarStatus}});
       if(route.request().url().includes('/archive')){
@@ -821,7 +824,7 @@ async function verifyPreview() {
       calendarCalls++;
       const url=new URL(route.request().url()),start=Number(url.searchParams.get('start')),end=Number(url.searchParams.get('end'));
       if(start<Date.UTC(2026,0,1))return route.fulfill({json:{events:[{id:'historic-news',scheduledMs:Date.UTC(2025,10,2)+60000,title:'Historic fixture CPI',currency:'USD',impact:'high',category:'Inflation',source:'archive'},{id:'upcoming-news',scheduledMs:Date.UTC(2025,10,2)+75*60000,title:'Upcoming fixture release',currency:'USD',impact:'medium',category:'Employment',source:'weekly'}].filter(e=>e.scheduledMs>=start&&e.scheduledMs<end),status:calendarStatus,feedEnabled:false}});
-      return route.fulfill({json:{events:[{id:'a',scheduledMs:Date.now(),title:'Fixture CPI',currency:'USD',impact:'high',category:'Inflation',actual:'1%',source:'archive'},{id:'b',scheduledMs:Date.now(),title:'Fixture PMI',currency:'USD',impact:'medium',category:'Business Surveys',source:'weekly'}],status:calendarStatus,feedEnabled:false}});
+      return route.fulfill({json:{events:[{id:'a',scheduledMs:newsAt,title:'Fixture CPI',currency:'USD',impact:'high',category:'Inflation',actual:'1%',source:'archive'},{id:'b',scheduledMs:newsAt,title:'Fixture PMI',currency:'USD',impact:'medium',category:'Business Surveys',source:'weekly'}],status:calendarStatus,feedEnabled:false}});
     });
     await page.goto('http://preview.test/?calendar');
     await page.getByRole('heading',{name:'Economic Calendar',exact:true}).waitFor();
