@@ -171,10 +171,8 @@ test('replay host has the range presets of Live but no native live status or cal
   assert.equal(source.split("features: replayWidgetFeatures,").length-1,2);
   // Both persistent replay hosts expose Go to. The isolated multi-market
   // preview supplies no handler, and Live continues to omit the control.
-  assert.ok(source.includes('const goToAvailable=!liveMode&&(!marketSeries||!!onGoTo)'));
-  // In the status bar, as Live's: the toolbar's free space docks the drawing toolbar.
-  assert.ok(source.includes('<button type="button" data-rr-go-to'));assert.ok(!source.includes('rr-replay-go-to'));
-  assert.ok(source.includes('{goToAvailable&&<ReplayGoTo'));
+  assert.ok(source.includes("const goToButton=!liveMode&&(!marketSeries||onGoTo)&&widget.addToolbarButton({id:'rr-replay-go-to'"));
+  assert.ok(source.includes('{!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo'));
 });
 
 test('hidden dates keep every drawing tool and hide only what shows a date',()=>{
@@ -191,7 +189,7 @@ test('shared status bar hides the native market indicator only without provider 
   assert.ok(replayRule);
   assert.ok(replayRule.includes('[data-replay-workspace] .tcw-toolbar [data-role="fullscreen"]'));
   assert.ok(!/tcw-range-bar\s*[,{]/.test(replayRule),'the range presets are shown');
-  assert.ok(replayRule.includes('.tcw-range-bar [data-role="goto"]'),'Go to replaces the calendar');
+  assert.ok(replayRule.includes('.tcw-range-bar [data-role="goto"]'),'Virtual has its own Go to');
   assert.ok(replayRule.includes('[data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"]'));
   const conditional=source.match(/\$\{!\(liveMode&&hostStatus\)\?\x60([\s\S]*?)\x60:''\}/);
   assert.ok(conditional,'shared bar override must not apply to provider Live');
