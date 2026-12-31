@@ -1,3 +1,13 @@
+## One design and the same order functions in Live and Virtual (2026-12-31)
+
+- Owner request: the same experience everywhere. The phone's order ticket and sections (one-line empty lists, short Personal risk and Strategy, small ?, no routine info texts) are now the only design, for Live and Virtual on desktop too. The one difference: the desktop keeps "Order entry" with the market, because a split chart can trade several. Virtual now shows the market there as well. Trade history on the desktop stays a table.
+- Virtual Trading gained from Live: SL and TP in the ticket, Close all, SL and TP listed under Working orders with an X, and an opposite market order that closes the position at most.
+- A waiting Virtual order carries its SL and TP, with lines to drag out, move or remove. Dropped across the market it becomes the other type, as in Live.
+- Virtual remembers its own SL and TP per market (`virtualExits` in the order ticket preferences), so practice never changes Live's.
+- Waiting orders can have `exits` in the saved session (`client/utils/replayOrderExits.js`). Older sessions open unchanged; an older version of the app ignores them, so a waiting order would then fill without its SL and TP.
+- Not in Virtual: Join, because recorded data has no bid and ask. The older single-market sessions get the design and Close all, not SL and TP in the ticket.
+- Covered by `scripts/trail-preview.cjs --virtual --panel`.
+
 ## Join bid / ask as an order type (2026-12-31)
 
 - Order type has a fourth choice, Join bid / ask. The buttons read BUY @ BID and SELL @ ASK. There is no price to type, so the ticket is as low as with Market.

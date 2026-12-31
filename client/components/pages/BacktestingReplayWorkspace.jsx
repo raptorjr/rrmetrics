@@ -11,6 +11,7 @@ const {evaluateChecklist,setAnswer,makeEvidence}=require('../../../server/src/sh
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
 const FoldArrow=require('../shared/FoldArrow');
+const CloseAllButton=require('../shared/CloseAllButton');
 const {riskRequest}=require('../shared/RiskProfileManager');
 const {evaluateRisk,overrideRisk,increasesExposure,RULES,riskNotice}=require('../../utils/personalRisk');
 const ConcentrationControls=require('../shared/ConcentrationControls');
@@ -707,8 +708,9 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
     if(liquidateAt(candle))return;
     if (pendingOrderRef.current) {traceAction('legacy.orderRejected',{reason:'Existing pending order'});return;}
     const active = positionRef.current;
-    const parsedQuantity = Number(options.quantity ?? quantity);
-    const type = options.type ?? orderType;
+    const type = options.type ?? orderType, wanted = Number(options.quantity ?? quantity);
+    // An opposite market order closes the position at most, as in Live.
+    const parsedQuantity = type === 'market' && active && active.direction !== direction ? Math.min(wanted, active.quantity) : wanted;
     const { triggerPrice, error: orderError } = validateReplayOrderDraft(active, direction, parsedQuantity, type, options.price ?? orderPrice, candle.close, spec);
     if (orderError) { setError(orderError); return; }
     if(increasesExposure(active,direction)&&(riskOverridePending.current||syncRisk(candle.time).rows.some(r=>r.locked))){setError('Personal risk lockout: new or increased exposure is disabled.');return;}
@@ -1159,7 +1161,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
         </div>
 
         <div className="rr-desktop-ticket min-h-0 overflow-y-auto flex flex-col gap-2 p-1 bg-bg-page">
-          <TradingOrderPanel marketLabel={ticker} compactPositions toast={/risk limit|capital exhausted|Select your|Period complete/.test(message)?{key:message,text:message,tone:'warning',onDismiss:()=>setMessage('')}:null} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} {...{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven}} onTrail={toggleTrail} trailing={trailing} trailAvailable={trailAvailable} blocked={direction=>reviewBusy || atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked))}/>
+          <TradingOrderPanel marketLabel={ticker} compactPositions capClose headerAction={<CloseAllButton onCloseAll={()=>{if(pendingOrder)cancelPendingOrder(pendingOrder.id);if(position)closeFromChart(position.id);}} disabled={!position&&!pendingOrder||reviewBusy||historicalLoading||riskBusy}/>} toast={/risk limit|capital exhausted|Select your|Period complete/.test(message)?{key:message,text:message,tone:'warning',onDismiss:()=>setMessage('')}:null} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} {...{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven}} onTrail={toggleTrail} trailing={trailing} trailAvailable={trailAvailable} blocked={direction=>reviewBusy || atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked))}/>
           <OpenTradingPositions compactMarkDetails positions={position?[{...position,marketKey:ticker,label:ticker,decimals:spec.decimals,unrealizedPnl}]:[]} orders={pendingOrder&&pendingOrder.type!=='market'?[{...pendingOrder,marketKey:ticker,label:ticker,decimals:spec.decimals}]:[]} onClose={(_market,id)=>closeFromChart(id)} onCancel={(_market,id)=>cancelPendingOrder(id)}/>
           <ReplayStrategyPanel versionChange={session.strategyVersionChanged?{from:session.strategyPreviousVersion,to:session.selectedStrategy?.version}:null} position={position} managementObservations={managementObservations} onManagementAnswer={observeManagement} canObserve={strategyReady&&!!position} selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
           <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>

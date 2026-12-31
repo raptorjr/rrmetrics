@@ -1,6 +1,7 @@
 // Shared working-order rules for net-position replay books. An order's
 // original intent and position binding never change after submission.
 const {applyReplayFill}=require('./backtestingReplay');
+const {exitsAtFill}=require('./replayOrderExits');
 const MAX_WORKING_ORDERS=100;
 const orderIntent=(position,direction)=>position&&position.direction!==direction?'reduce':'entry';
 const workingOrders=book=>Array.isArray(book?.pendingOrders)?book.pendingOrders:book?.pendingOrder?[book.pendingOrder]:[];
@@ -41,7 +42,10 @@ function validateQueuedOrderCapacity(book,direction,type,quantity){
 // Preserve exact order identity even for unassessed entries and reductions.
 // Legacy V1/V2 fills remain unchanged until the new checkpoint is enabled.
 function applyQueuedFill(position,order,price,time,spec,reason){
- const {intent,...fillOrder}=order;
+ // SL and TP belong to the fill that opens the position; adding to one never
+ // moves its lines.
+ const {intent,exits,...plain}=order;
+ const fillOrder=exits&&!position?{...plain,...exitsAtFill(order,price,spec)}:plain;
  const result=applyReplayFill(position,fillOrder,price,time,spec,reason);
  if(result.error)return result;
  if(!order.id)return result;

@@ -194,4 +194,6 @@ Just after a waiting entry fills, the chart shows the planned SL and TP instead 
 
 A released move of a waiting order or of its planned SL/TP stays where it was dropped until TopstepX or the saved plan shows it, a refusal or a short timeout, like every other order move.
 
+**Virtual Trading (2026-12-31)** has the same waiting entries: the order itself holds its SL and TP (`exits`, `replayOrderExits.js`), measured from the simulated fill unless dragged to an exact price. If a gap fills the order beyond an exact level, the level keeps its distance to the order, so no simulated exit is better than the market gave. Differences from Live: a split line cannot be removed alone, and opposite waiting orders are cancelled when one fills.
+
 Tested offline only, and in a real browser at phone size (`scripts/waiting-entries-preview.cjs`). **Not yet known at TopstepX:** whether a waiting order that fills gets both native orders (ORDER-11 showed the stop), partial fills, and how the bracket behaves when an opposite order turns the position around. ORDER-11 tests 9–14 ask TopstepX this from the phone. Trailing entries are not part of this.

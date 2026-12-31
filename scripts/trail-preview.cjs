@@ -1,7 +1,8 @@
 // Browser check of Trail on a phone and on desktop. Live (default): the real
 // Live workspace, ticket, order engine and chart against an offline TopstepX,
 // steps in trail-steps.cjs. --virtual: the V3 Virtual Trading workspace with a
-// scripted session, steps in trail-virtual-steps.cjs. SHOTS=<dir> keeps
+// scripted session, steps in trail-virtual-steps.cjs, or with
+// --panel the Virtual order panel, steps in virtual-panel-steps.cjs. SHOTS=<dir> keeps
 // screenshots. --phone or --desktop runs one size.
 const assert=require('node:assert/strict');
 const fsp=require('node:fs/promises');
@@ -27,7 +28,7 @@ const shots=process.env.SHOTS,virtual=process.argv.includes('--virtual');
    let n=0;const tag=(virtual?'virtual-':'live-')+(phone?'phone':'desktop');const shot=async name=>{if(shots)await page.screenshot({path:path.join(shots,tag+'-'+String(++n).padStart(2,'0')+'-'+name+'.png')});};
    const T=f=>page.evaluate(f);
    await page.waitForFunction(()=>window.chart?.()?.getData?.()?.length>0,{timeout:30000});await page.waitForTimeout(2500);
-   await require(virtual?'./trail-virtual-steps.cjs':'./trail-steps.cjs')({page,T,shot,assert,phone});
+   await require(virtual?process.argv.includes('--panel')?'./virtual-panel-steps.cjs':'./trail-virtual-steps.cjs':'./trail-steps.cjs')({page,T,shot,assert,phone});
    assert.deepEqual(errors,[]);await context.close();console.log('Trail browser check passed ('+tag+').');
   }
  }finally{await browser?.close();await fsp.rm(output,{recursive:true,force:true});}

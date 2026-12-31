@@ -27,6 +27,7 @@ window.fetch=async(url,init={})=>{
   return json({replaySource:source,bars:bars.filter(x=>x.timestamp>=a&&x.timestamp<=b)});
  }
  if(u.pathname.endsWith('/checkpoint')){T.saves++;return json({revision:++session.revision});}
+ if(u.pathname==='/api/backtesting/order-ticket-preferences'&&body?.virtualExits)T.prefs.virtualExits={...T.prefs.virtualExits,[body.instrument]:body.virtualExits};
  if(u.pathname==='/api/backtesting/order-ticket-preferences')return json({settings:T.prefs,...T.prefs});
  if(u.pathname==='/api/backtesting/indicator-preferences')return json({preferences:{}});
  if(u.pathname==='/api/backtesting/chart-settings')return json({settings:null});

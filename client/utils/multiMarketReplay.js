@@ -9,6 +9,8 @@ const {
 const {orderIntent,workingOrders,reconcileWorkingOrders,validateQueuedOrderCapacity,applyQueuedFill}=require('./replayOrderQueue');
 const {isBracketOrder,moveBracketOrder,replaceBracketLevels,trailReplayStops,nextBracketExit}=require('./replayDynamicBrackets');
 
+const {cleanExits}=require('./replayOrderExits');
+const {beyondEntry}=require('./practiceWaitingEntries');
 function createMultiMarketReplay(markets,{multipleOrders=false}={}){
  if(!Array.isArray(markets)||!markets.length)throw Error('At least one execution market is required.');
  const keys=new Set();
@@ -213,6 +215,7 @@ function currentBook(state,key){
  const book=marketBook(state,key);
  return book?.lastBar&&book.lastBar.time+book.intervalSeconds===state.clock?book:null;
 }
+// draft.exits: the SL and TP for a new position (replayOrderExits.js).
 function submitMarketReplayOrder(state,key,draft){
  const book=currentBook(state,key);
  if(!book)return {error:'No current completed candle for this market.'};
@@ -228,7 +231,8 @@ function submitMarketReplayOrder(state,key,draft){
   marketKey:book.key,instrument:book.instrument,...(draft.strategyEvidence?{strategyEvidence:draft.strategyEvidence}:{})};
  const next={...state,sequence};
  if(queued){
-  const queuedOrder={...order,intent:orderIntent(book.position,direction)};
+  const exits=book.position?null:cleanExits(draft.exits);
+  const queuedOrder={...order,intent:orderIntent(book.position,direction),...(exits?{exits}:{})};
   if(type!=='market'){
    const capacityError=validateQueuedOrderCapacity(book,direction,type,quantity);
    if(capacityError)return {error:capacityError};
@@ -279,11 +283,34 @@ function moveMarketBracketOrder(state,key,intent){
  const result=moveBracketOrder(book.position,specOf(book),book.lastBar.close,intent);
  return result.error?result:{state:replaceBook(state,{...book,position:result.position})};
 }
+// An exact SL or TP price has to stay on its own side of the order.
+function exitProblem(order,exits,entry){
+ for(const kind of ['stop','target'])if(exits?.[kind]?.price!==undefined&&!beyondEntry(order.direction,kind,exits[kind].price,entry))return kind==='stop'?'The SL must stay on the losing side of the order.':'The TP must stay on the winning side of the order.';
+ return '';
+}
+// Sets, moves or removes (price null) the planned SL or TP of a waiting entry.
+function planMarketOrderExit(state,key,orderId,kind,price){
+ const book=marketBook(state,key),order=Array.isArray(book?.pendingOrders)?book.pendingOrders.find(o=>o.id===orderId):null;
+ if(!order||order.intent!=='entry'||!['stop','target'].includes(kind))return {error:'This order is no longer waiting.'};
+ const snapped=price===null?null:snapReplayPrice(price,specOf(book));
+ if(snapped!==null&&!(snapped>0))return {error:'Invalid SL or TP price.'};
+ const {exits:old,...plain}=order,next={stop:null,target:null,...old,[kind]:snapped===null?null:{price:snapped}},problem=exitProblem(order,next,order.triggerPrice);
+ if(problem)return {error:problem};
+ const exits=cleanExits(next);
+ return {state:replaceBook(state,{...book,pendingOrders:book.pendingOrders.map(o=>o.id===orderId?{...plain,...(exits?{exits}:{})}:o)})};
+}
 function moveMarketReplayOrder(state,key,orderId,newPrice){
  if(isBracketOrder(orderId))return moveMarketBracketOrder(state,key,{orderId,newPrice});
  const book=currentBook(state,key),order=workingOrders(book).find(o=>o.id===orderId);
  if(!order||order.id!==orderId)return {error:'Working order or current market mark unavailable.'};
  const spec=specOf(book),triggerPrice=snapReplayPrice(newPrice,spec);
+ if(Array.isArray(book.pendingOrders)&&order.intent==='entry'){
+  // Dropped across the market a waiting entry becomes the other type at that
+  // price, as in Live (owner decision 2026-12-28).
+  const mark=book.lastBar.close,type=triggerPrice===mark?order.type:(triggerPrice<mark)===(order.direction==='long')?'limit':'stop_market';
+  const wrong=validateReplayEntry(order.direction,type,triggerPrice,mark)||exitProblem(order,order.exits,triggerPrice);
+  return wrong?{error:wrong}:{state:replaceBook(state,{...book,pendingOrders:book.pendingOrders.map(o=>o.id===orderId?{...o,type,triggerPrice}:o)})};
+ }
  const error=validateReplayEntry(order.direction,order.type,triggerPrice,book.lastBar.close)
   ||validateReplayLevels(order.direction,triggerPrice,order.stopPrice,order.targetPrice);
  if(error)return {error};
@@ -312,4 +339,4 @@ function multiMarketTotals(state,startingBalance){
  const cents=n=>Math.round(n*100)/100;
  return {realized:cents(realized),unrealized:cents(unrealized),balance:cents(startingBalance+realized),equity:cents(startingBalance+realized+unrealized)};
 }
-module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,trailMarketStops,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,closeMarketReplayPosition,multiMarketTotals};
+module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,trailMarketStops,cancelMarketReplayOrder,moveMarketReplayOrder,planMarketOrderExit,moveMarketBracketOrder,closeMarketReplayPosition,multiMarketTotals};

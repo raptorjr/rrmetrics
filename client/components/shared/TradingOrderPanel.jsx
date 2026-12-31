@@ -7,7 +7,7 @@ const TOAST_FADE_MS=8000;
 // One design for Live and Virtual, phone and desktop. phone: no title, because
 // the toolbar above the chart names the only market; a split desktop chart
 // needs it to say which market the ticket trades.
-function TradingOrderPanel({phone=false,joinAvailable=false,cover=null,notice=null,toast=null,orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,closeLabel='Close position',displayBlocked,displayCloseDisabled=closeDisabled,breakevenAvailable=null,breakevenDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false,maxQuantity=100,presetMaxQuantity=maxQuantity,savingPresets=false,reduceOnly=false,exitRow=null,headerAction=null,headerNote=null,onTrail,trailing=false,trailAvailable=false}){
+function TradingOrderPanel({phone=false,joinAvailable=false,cover=null,notice=null,toast=null,orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven,blocked=()=>false,closeDisabled=false,closeLabel='Close position',displayBlocked,displayCloseDisabled=closeDisabled,breakevenAvailable=null,breakevenDisabled=closeDisabled,displayHistoricalLoading=historicalLoading,stableMarketPending=false,suspension='',canResume=false,resume,marketLabel,compactPositions=false,additionalDraftError=()=>'',readOnly=false,previewOnly=false,maxQuantity=100,presetMaxQuantity=maxQuantity,savingPresets=false,reduceOnly=false,capClose=false,exitRow=null,headerAction=null,headerNote=null,onTrail,trailing=false,trailAvailable=false}){
  const transient=stableMarketPending&&pendingOrder?.type==='market';
  // Keep actual submission locks, but don't flash disabled opacity or insert
  // a tall pending card during a short-lived live market fill.
@@ -52,8 +52,9 @@ function TradingOrderPanel({phone=false,joinAvailable=false,cover=null,notice=nu
             {/* Live: SL and TP for the next order (PracticeExitRow). */}
             {exitRow}
             {(()=>{const sides=['long', 'short'].map(direction => {
-                // Reduce only: an opposite market order can close the position, never flip it.
-                const closing=reduceOnly&&orderType==='market'&&!!position&&position.direction!==direction&&quantity>=position.quantity;
+                // Reduce only: an opposite market order can close the position, never flip
+                // it. capClose (Virtual): the same, with its own limit and stop reductions.
+                const closing=(reduceOnly||capClose)&&orderType==='market'&&!!position&&position.direction!==direction&&quantity>=position.quantity;
                 const sent=closing?position.quantity:quantity;
                 const { error: baseError } = validateReplayOrderDraft(position, direction, sent, join?'market':orderType, orderPrice, currentPrice, spec,maxQuantity);
                 const draftError=baseError||additionalDraftError({direction,type:orderType,quantity,price:orderPrice});
