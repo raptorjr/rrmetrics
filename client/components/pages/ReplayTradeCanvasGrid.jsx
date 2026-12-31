@@ -31,7 +31,7 @@ const {createSharedIndicatorPreferences}=require('../../utils/sharedIndicatorPre
 const {createMarketFavoriteHost}=require('../../utils/marketFavorites');
 const {liveHealth}=require('../../utils/liveHealth');
 const {applyHealthItem}=require('../../utils/liveHealthItem');
-const {workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution,chartLegend}=require('../../utils/workspaceChartFeatures');
+const {HIDDEN_DATE_CSS,workspaceChartFeatures,hostTradingOptions,workspaceAllowsExecution,chartLegend}=require('../../utils/workspaceChartFeatures');
 const { SharedChartHistory } = require('@tradecanvas/chart');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
 const {bookFacts,chartPayloadFacts,nativeChartFacts,briefError}=require('../../utils/replayActionTrace');
@@ -175,6 +175,7 @@ const ReplayTradeCanvasGrid = ({
   const openId=position?.id,openFills=position?.fills;
   const chartExecutions=useMemo(()=>replayExecutionHistory(closedTrades,openId?{id:openId,fills:openFills}:null,executionHistory),[closedTrades,openId,openFills,executionHistory]);
   const providerChartExecutions=useMemo(()=>liveChartExecutions(providerExecutionHistory,executionHistory,providerExecutionScope,providerExecutionDay),[providerExecutionHistory,executionHistory,providerExecutionScope,providerExecutionDay]);
+  const hideDates=!liveMode&&!!practiceSession?.mask?.hideDates;
   const executionOptions=useMemo(()=>({connect:executionHistory.connect,quantities:executionHistory.quantities,formatTime:ms=>practiceTimeLabel(ms/1000,practiceSession)}),[executionHistory.connect,executionHistory.quantities,practiceSession]);
   const restoredRef = useRef(false);
   const pendingLiveViewsRef=useRef(new Map());
@@ -506,7 +507,7 @@ const ReplayTradeCanvasGrid = ({
     // change chart intervals, and the live-feed indicators use wall time.
     // Keep the useful price scale switches and chart settings (time zone).
     const hostNotifications=liveMode&&!!chartAlertSourceId&&(!mobile||!!chartOptions);
-    const replayWidgetFeatures={...workspaceChartFeatures(liveMode,!!practiceSession?.mask?.hideDates,hostStatus),...(hostNotifications?{alerts:false}:{})};
+    const replayWidgetFeatures={...workspaceChartFeatures(liveMode,hideDates,hostStatus),...(hostNotifications?{alerts:false}:{})};
     const cells = [{
       symbol: executionSymbol, symbols: catalogueSymbols(markets),
       ...intervalOptions,
@@ -605,20 +606,6 @@ const ReplayTradeCanvasGrid = ({
         // list replaces this default, including an intentional removal.
         chart.addIndicator(VOLUME_ID);
         addReplayTradingSettingsButton(widget, () => openSettingsRef.current());
-        const goToButton=!liveMode&&(!marketSeries||onGoTo)&&widget.addToolbarButton({id:'rr-replay-go-to',label:'Go to',text:'Go to',side:'left',onClick:button=>{
-          const anchor=button.getClientRects().length?button:button.closest('.tcw-toolbar')?.querySelector('.tcw-toolbar-more');
-          goToRef.current?.(anchor||button);
-        }});
-        // The native host slots come after Indicators. Move only our button to
-        // the interval/chart-type boundary; the shared toolbar carries it along.
-        if(goToButton){
-          const button=goToButton.element,toolbar=button.closest('.tcw-toolbar');
-          const chartType=toolbar?.querySelector('[data-role="charttype"]')?.parentElement;
-          if(chartType?.parentElement===toolbar){
-            button.classList.remove('tcw-toolbar-overflow');button.removeAttribute('data-tcw-folded');
-            toolbar.insertBefore(button,chartType);
-          }
-        }
         chart.setTradingConfig({ lineButtons: { reverse: false, trailStop: false, addStops: true, cancel: true, close: true, removeStops: true } });
         for(const name of ['orderModify','orderQuantityClick','orderQuantityDrag','orderStopAdd','orderCancel','positionModify','positionClose'])chart.on(name,event=>routeChartIntent(widget,name,event));
         // Observe native intents that the host deliberately does not execute.
@@ -950,10 +937,15 @@ const ReplayTradeCanvasGrid = ({
     return {index,symbol,timeframe,loading:widgetStateRef.current.get(widget)?.loading,history:nativeHistoryEnabled&&supportsLiveHistory(timeframe)?historyFor(timeframe).status(symbol,timeframe):null,candleNotice:timeframe==='1d'?null:liveCandleNotice(seriesFor(symbol)?.status)};
   }));
   const statusWidget=historyWidgets[Math.min(activeChart,historyWidgets.length-1)];
-  const historySlot=statusWidget?.getSlot('statusBar.right');
+  const historySlot=(statusWidget??(liveMode?null:marketWidgets[Math.min(activeChart,marketWidgets.length-1)]))?.getSlot('statusBar.right');
   // Outermost left of the shared status bar; empty in the phone layout.
   const infoSlot=statusInfo?(marketWidgets[Math.min(activeChart,marketWidgets.length-1)]?.getSlot('statusBar.left')??null):null;
-  const sessionRows=statusWidget?liveSessionIndicators(marketFor(statusWidget.getSymbol()),hostStatusAt||Date.now(),providerTradingHours):[];
+  // Virtual shows the session of its replay clock in the same place.
+  const activeWidget=marketWidgets[Math.min(activeChart,marketWidgets.length-1)],sessionWidget=liveMode?statusWidget:providerTradingHours?activeWidget:null;
+  const sessionRows=sessionWidget?liveSessionIndicators(marketFor(sessionWidget.getSymbol()),liveMode?hostStatusAt||Date.now():replayTime*1000,providerTradingHours):[];
+  // Go to sits where Live has its own Go to date, and leaves the toolbar's
+  // free space to a docked drawing toolbar.
+  const goToAvailable=!liveMode&&(!marketSeries||!!onGoTo),goToSlot=goToAvailable?activeWidget?.getSlot('statusBar.left')??null:null;
   const historyDetails=historySummary.issues.map(p=>'Chart '+p.pane+' · '+p.symbol+' '+p.timeframe+': '+p.details.join('; ')).join('\n');
   const mobileWidget=mobile?marketWidgets[Math.min(activeChart,marketWidgets.length-1)]:null;
   const mobileIntervals=mobileWidget?.getChart().getFeatures().timeframes||[];
@@ -1004,16 +996,17 @@ const ReplayTradeCanvasGrid = ({
         [data-live-workspace] .tcw-toolbar [data-role="fullscreen"] { display: none !important; }
         ${!liveMode?`
         [data-replay-workspace] .tcw-toolbar [data-role="fullscreen"],
-        [data-replay-workspace] .tcw-statusbar .tcw-range-bar,
+        [data-replay-workspace] .tcw-statusbar .tcw-range-bar [data-role="goto"],
         [data-replay-workspace] .tcw-statusbar [data-tcw-part~="statusBar.clock"] { display: none !important; }
         `:''}
+        ${hideDates?'[data-replay-workspace] '+HIDDEN_DATE_CSS:''}
         /* RR shows its own status dot, and only when something is wrong (liveHealth.js). */
         :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.connection"] { display: none !important; }
         ${!(liveMode&&hostStatus)?`
         :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar [data-tcw-part~="statusBar.market"] { display: none !important; }
         `:''}
         [data-live-workspace] .tcw-statusbar:has([data-rr-session-indicators]) [data-tcw-part~="statusBar.market"] { display: none !important; }
-        [data-live-workspace] .tcw-statusbar:has([data-rr-session-indicators]) .tcw-status-right { gap: 8px; }
+        :is([data-replay-workspace], [data-live-workspace]) .tcw-statusbar:has([data-rr-session-indicators]) .tcw-status-right { gap: 8px; }
         [data-live-workspace] [data-rr-compact-chart] .tcw-statusbar:has([data-rr-session-indicators]) { padding-inline: 5px; }
         [data-live-workspace] [data-rr-compact-chart] .tcw-statusbar:has([data-rr-session-indicators]) :is(.tcw-status-right,.tcw-status-host,[data-rr-session-indicators]) { gap: 5px; }
         :is([data-replay-workspace], [data-live-workspace]) [data-hide-navigation="true"] .tcw-nav { display: none !important; }
@@ -1040,6 +1033,7 @@ const ReplayTradeCanvasGrid = ({
       {mobile&&<MobileChartControls showDailyChange={compactLiveHeader} dailyChange={marketDailyRows.find(row=>row.active)?.change??null} widget={mobileWidget} onOpenIndicators={openMobileIndicators} onOpenMarket={openMobileMarket} onOpenNotifications={mobileHostNotifications?()=>drawingAlerts.openNotifications(mobileWidget,true):undefined} notificationsEnabled={chartAlertsVisible} allowed={mobileIntervals} onOpenOptions={chartOptions?undefined:()=>setLocalOptionsOpen(true)} fullScreen={chartFull} onToggleFullScreen={onToggleChartFull} revision={gridRevision}/>}
       <div data-rr-compact-chart={mobile?'true':undefined} data-rr-status-info={infoSlot?'true':undefined} data-rr-mobile-live={mobile&&liveMode?'true':undefined} className={fullHeight?"w-full flex-1 min-h-0 min-w-0":"w-full h-[430px] min-w-0"} ref={hostRef} data-active-chart={activeChart} data-hide-navigation={!showNavigation?'true':undefined} />
       {!compactLiveHeader&&marketStripSlot&&marketDailyRows.length>0&&createPortal(<MarketDailyStrip rows={marketDailyRows} onSelect={index=>gridRef.current?.setActive(index)}/>,marketStripSlot,'market-daily-strip')}
+      {goToSlot&&createPortal(<button type="button" data-rr-go-to className="inline-flex items-center gap-1 px-1.5 text-xs whitespace-nowrap text-text-secondary hover:text-text-primary focus-visible:outline focus-visible:outline-1" title="Go to a time in the replay" aria-haspopup="dialog" onClick={e=>goToRef.current?.(e.currentTarget)}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Go to</button>,goToSlot,'replay-go-to')}
       {infoSlot&&createPortal(statusInfo,infoSlot,'chart-status-info')}
       {historySlot&&(historySummary.issues.length>0||accountNotice||sessionRows.length>0||economicNewsNotice)&&createPortal(
         <span data-rr-live-status-group className="inline-flex items-center shrink-0" style={{gap:'inherit'}}>
@@ -1055,7 +1049,7 @@ const ReplayTradeCanvasGrid = ({
           </button>
         </span>}
         {economicNewsNotice&&<span role="status" title={economicNewsNotice} className="text-xs text-warning whitespace-nowrap">{mobile?'News · '+(economicNewsNotice.includes('loading')?'Loading':economicNewsNotice.includes('zoom')?'Zoom in':'Stale'):economicNewsNotice}</span>}
-        {sessionRows.length>0&&<LiveSessionIndicators rows={sessionRows} mobile={mobile}/>}
+        {sessionRows.length>0&&<LiveSessionIndicators rows={sessionRows} mobile={mobile} hideDates={hideDates}/>}
         </span>,historySlot,'live-status-group')}
       {economicNewsDetails&&<NewsDayDialog events={economicNewsDetails} chart onClose={()=>setEconomicNewsDetails(null)}/>}
       {accountNoticeDetails&&<AppModal title="Account synchronization" onCancel={()=>setAccountNoticeDetails(null)} dismissOnBackdrop>
@@ -1088,7 +1082,7 @@ const ReplayTradeCanvasGrid = ({
       {contextError&&<div className="absolute bottom-3 left-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{contextError}<button className="ml-2 underline" onClick={()=>{for(const series of cacheRef.current.values())series.failed=false;historyRef.current?.retry();setContextError('');setGridRevision(v=>v+1);void syncShared().catch(reportHistoryError);}}>Retry / dismiss</button></div>}
       {marketFavoriteError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{marketFavoriteError}<button type="button" className="ml-2 underline" onClick={()=>setMarketFavoriteError('')}>Dismiss</button></div>}
       {sharedIndicatorError&&<div className="absolute top-3 right-3 z-40 max-w-[80%] rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs shadow-lg" role="alert">{sharedIndicatorError}<button className="ml-2 underline" onClick={()=>void sharedIndicatorsRef.current?.retry()}>Retry</button></div>}
-      {!liveMode&&(!marketSeries||onGoTo)&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
+      {goToAvailable&&<ReplayGoTo openRef={goToRef} onGoTo={onGoTo} replayTime={replayTime}/>}
       {chartMenu&&<ChartOptionsMenu chart={chartMenu} onClose={closeOptions} developerTools={!!chartOptions?.developerTools} technical={chartOptions?.technical} showReport={!!chartOptions}/>}
       {!mobile&&settingsOpen&&<ReplayTradingSettings group={settingsGroup} onGroup={group=>{setSettingsGroup(group);if(settingsStatus==='ready')setSettingsError('');}} onClose={()=>setSettingsOpen(false)} onMoreSettings={openMoreSettings}
         status={settingsStatus} error={settingsError} onRetry={refreshSettings} keepValid={keepValidCount}

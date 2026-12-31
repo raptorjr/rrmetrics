@@ -1153,6 +1153,7 @@ details[open] > summary .rr-fold-arrow { transform:rotate(90deg); }
 
 /* Keep the Live account group centered independently of its changing market strip. */
 .rr-live-desktop-header{grid-template-columns:minmax(0,1fr) minmax(0,55%) minmax(0,1fr)}
+@media(max-width:1023px){[data-replay-workspace] .rr-live-desktop-header{grid-template-columns:auto minmax(0,1fr) auto}}
 .rr-live-desktop-gear{width:34px;height:34px}
 [data-rr-daily-percent],.rr-mobile-daily-change{display:inline-block;width:9ch;flex:none;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rr-mobile-daily-change{width:7.5ch}

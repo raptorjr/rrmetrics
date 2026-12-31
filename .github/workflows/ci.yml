@@ -87,7 +87,7 @@ jobs:
   browser:
     name: Browser app interactions
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -124,6 +124,8 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/trail-preview.cjs --virtual
           CHROMIUM_PATH="$(command -v google-chrome)" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/trail-preview.cjs --virtual --panel
+          CHROMIUM_PATH="$(command -v google-chrome)" \
+          NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/drawing-parity-preview.cjs
           CHROMIUM_PATH="$(command -v google-chrome)" \
           NODE_PATH="$RUNNER_TEMP/rr-preview/node_modules" node scripts/waiting-entries-preview.cjs --xfa
           CHROMIUM_PATH="$(command -v google-chrome)" \
