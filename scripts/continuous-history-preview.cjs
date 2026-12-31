@@ -304,12 +304,15 @@ async function verifyPreview() {
     await virtual.getByRole('button',{name:'Close MNQ position',exact:true}).waitFor();
     await virtual.getByLabel('Order type',{exact:true}).selectOption('limit');
     await virtual.getByLabel('Order price',{exact:true}).fill('19990');
+    // Two Buy presses within half a second count as one, as in Live.
+    await page.waitForTimeout(600);
     await virtual.getByRole('button',{name:/^BUY 1 @ LIMIT/}).click();
     const cancel=virtual.getByRole('button',{name:/^Cancel .*#/});
     await cancel.waitFor();
     const cancelLabel=await cancel.getAttribute('aria-label');
-    // Submitting a limit can restore the previous market ticket by design.
+    // The chosen order type stays after an order, as in Live.
     const savedOrderType=await virtual.getByLabel('Order type',{exact:true}).inputValue();
+    assert.equal(savedOrderType,'limit');
     await virtual.locator('.tcw-grid-cell').first().evaluate(el=>window.virtualNavigationCell=el);
     const indexReads=navIndexReads;
     const time=()=>virtual.locator('span[aria-live="off"]').first().textContent();

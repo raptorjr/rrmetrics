@@ -2,10 +2,11 @@
 // initial seed and overlapping ticks never have their volumes summed.
 const {createRestChartSource}=require('./liveRestCharts');
 const {createMinuteSeries}=require('./liveMarketData');
+const {STOPPED}=require('./marketFault');
 const {streamReason}=require('./liveMirrorEvents');
 const {regularSession,allScheduledClosed}=require('./liveTradingCalendar');
 const {retainSessionQuote,retainMarketObservation,restoreMarketDailyState}=require('./marketDailyChange');
-const {livePriceReadiness}=require('./practiceMarketReadiness');
+const {livePriceReadiness,marketFeedState,CHECK_GRACE}=require('./practiceMarketReadiness');
 const MINUTE=60000,MAX_BUFFER=50000;
 // A brief transport failure can recover; a second replacement in a short
 // period indicates a competing API client. Never fight it indefinitely.
@@ -110,7 +111,10 @@ function initialLatestPriceEvent(entry,channel,receivedAt){
  if(!livePriceReadiness({contract:{id:entry.contractId},price:q.price,livePriceObservation:{contractId:entry.contractId,price:q.price,observedAt:q.ms,receivedAt}},entry.contractId,receivedAt).ready)return null;
  return {contractId:entry.contractId,trades:[],quote:q,latest:true};
 }
+// A phone that sleeps cannot notice a lost server; a timer gap is not silence.
+const RELAY_SILENCE_MS=15000,TIMER_GAP_MS=3000;
 const tracePrice=fields=>{try{require('./tradingDiagnostics').record('market-price',fields);}catch{/* diagnostics never block prices */}};
+const traceFeed=fields=>{try{require('./tradingDiagnostics').record('market-feed',fields);}catch{/* diagnostics never block prices */}};
 function createStreamingChartSource({request,readEvents,releaseView,signal,onChange,onStatus,onRevoked,now=Date.now,diagnostics=null}){
  const viewId=typeof globalThis.crypto?.randomUUID==='function'?globalThis.crypto.randomUUID():null;let revision=0;
  const nextView=()=>viewId?{id:viewId,revision:++revision}:undefined;
@@ -124,7 +128,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  const selectedMarkets=()=>markets.filter(m=>visible.includes(m.displaySymbol));
  const closed=()=>allScheduledClosed(selectedMarkets(),now());
  function halt(){if(cycle){cycle.controller.abort();clearInterval(cycle.timer);cycle=null;}}
- function mark(status,recovering=false){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status,dailyChangeRecovering:recovering,livePriceObservation:null,liveQuoteObservation:null}]));publish();onStatus(status);}
+ function mark(status,recovering=false){streamed=Object.fromEntries(Object.entries({...history,...streamed}).map(([symbol,item])=>[symbol,{...item,status,feed:null,dailyChangeRecovering:recovering,livePriceObservation:null,liveQuoteObservation:null}]));publish();onStatus(status);}
  function stop(){if(stopped)return;stopped=true;clearTimeout(restartTimer);clearTimeout(closureTimer);clearTimeout(startupTimer);halt();release();rest.stop();signal.removeEventListener('abort',stop);}
  signal.addEventListener('abort',stop,{once:true});
  function fail(c,status){if(!current(c))return;mark(status);halt();}
@@ -165,18 +169,18 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   const at=now();let changed=false;
   for(const [symbol,channel] of c.channels){
    if(!channel.series)continue;
-   const prior=streamed[symbol],fresh=channel.receivedAt>0&&at-channel.receivedAt<15000;
+   const prior=streamed[symbol],feed=marketFeedState(channel,at),fresh=feed!=='stopped'&&(channel.receivedAt>0&&at-channel.receivedAt<(channel.feed?CHECK_GRACE:15000)||feed==='quiet');
    if(!channel.corrected&&at>=channel.cutoff+MINUTE+5000)void reconcile(c,symbol,channel);
    const schedule=regularSession(history[symbol]?.market?.instrument,at);
-   const status=!fresh&&schedule?.marketOpen===false?schedule.label:!fresh?'WebSocket · waiting for market data':!channel.corrected?(channel.attempts>=3&&!channel.correcting?'WebSocket · initial candle unverified':(channel.seeded?'WebSocket · initial volume provisional':'WebSocket · first candle partial')):'Connected';
+   const status=!fresh&&schedule?.marketOpen===false?schedule.label:feed==='stopped'?STOPPED:!fresh?'WebSocket · waiting for market data':!channel.corrected?(channel.attempts>=3&&!channel.correcting?'WebSocket · initial candle unverified':(channel.seeded?'WebSocket · initial volume provisional':'WebSocket · first candle partial')):'Connected';
    if(!channel.dirty&&prior?.status===status)continue;
    const bars=channel.barsDirty?channel.series.snapshot():prior?.candles??channel.series.snapshot();
    const price=latestStreamPrice(channel.quote,channel.lastTrade,bars.at(-1)?.close);
    const observation=c.relayConnected?channel.livePriceObservation:null;
-   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,sessionQuote:channel.sessionQuote,dailyChangeObservation:channel.dailyChangeObservation,status,livePriceObservation:observation,liveQuoteObservation:c.relayConnected?channel.liveQuoteObservation:null,receivedAt:channel.receivedAt||history[symbol]?.receivedAt,continuity:channel.epoch?{epoch:channel.epoch,sequence:channel.sequence,fromMs:channel.recovered?channel.cutoff:channel.cutoff+MINUTE,corrected:channel.corrected}:null}};
+   streamed={...streamed,[symbol]:{...history[symbol],candles:bars,price,feed:channel.feed,sessionQuote:channel.sessionQuote,dailyChangeObservation:channel.dailyChangeObservation,status,livePriceObservation:observation,liveQuoteObservation:c.relayConnected?channel.liveQuoteObservation:null,receivedAt:channel.receivedAt||history[symbol]?.receivedAt,continuity:channel.epoch?{epoch:channel.epoch,sequence:channel.sequence,fromMs:channel.recovered?channel.cutoff:channel.cutoff+MINUTE,corrected:channel.corrected}:null}};
    channel.dirty=false;channel.barsDirty=false;changed=true;
   }
-  if(at-c.connectedAt>=60000&&[...c.channels.values()].every(ch=>ch.series&&ch.receivedAt>0&&at-ch.receivedAt<15000))recovery.stable();
+  if(at-c.connectedAt>=60000&&[...c.channels.values()].every(ch=>ch.series&&(ch.receivedAt>0&&at-ch.receivedAt<15000||marketFeedState(ch,at)==='quiet')))recovery.stable();
   if(changed)publish();
  }
  async function initialize(c){
@@ -203,6 +207,27 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    if(error.status===404){fail(c,'WebSocket disconnected — history unavailable');return;}
    retryStream(c,error.status===429?'rate-limited':'network','WebSocket disconnected — history unavailable',error.retryAfterMs);
   }
+ }
+ // The server says why the prices are silent. For a confirmed slow market it
+ // also repeats the last price, so a phone that just connected can use it.
+ function acceptFeed(c,feed){
+  const at=now();c.feedSeen=true;
+  for(const f of feed.contracts){
+   const ch=c.byContract.get(f.contractId);if(!ch)continue;
+   const last=Math.max(f.quote?.ms??-Infinity,f.trade?.ms??-Infinity),prior=ch.feed?.state;
+   ch.feed={state:f.state,receivedAt:at,lastMs:Number.isFinite(last)?last:null};
+   if(prior!==f.state){
+    traceFeed({feed:f.state,ageMs:ch.receivedAt?at-ch.receivedAt:0,...(feed.line?{lineAnswers:feed.line.answers,lineSilentMs:feed.line.silentMs,...(feed.line.pingMs===null?{}:{linePingMs:feed.line.pingMs})}:{})});
+   }
+   if(prior!==f.state||f.state!=='live')ch.dirty=true;
+   if(f.state!=='quiet')continue;
+   if(f.quote&&(!ch.quote||f.quote.ms>ch.quote.ms))ch.quote=f.quote;
+   if(f.trade&&(!ch.lastTrade||f.trade.ms>ch.lastTrade.ms))ch.lastTrade=f.trade;
+   const latest=ch.quote&&(!ch.lastTrade||ch.quote.ms>=ch.lastTrade.ms)?ch.quote:ch.lastTrade;
+   if(latest&&latest.price>0&&!(ch.livePriceObservation?.observedAt>=latest.ms))ch.livePriceObservation={contractId:f.contractId,price:latest.price,observedAt:latest.ms,receivedAt:at};
+  }
+  const stopped=[...c.channels.values()].some(ch=>ch.feed?.state==='stopped');
+  if(stopped!==c.stopped){c.stopped=stopped;onStatus(stopped?STOPPED:'WebSocket market stream');}
  }
  function accept(c,batch){
   if(!current(c))return;
@@ -272,6 +297,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    }
    ch.dailyChangeObservation=retainMarketObservation(ch.dailyChangeObservation,event.quote,newestTrade,ch.receivedAt);
   }
+  if(batch.feed)acceptFeed(c,batch.feed);
   update(c);
  }
  async function connect(retry=false){
@@ -282,14 +308,15 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   const symbols=visible.filter(symbol=>markets.some(m=>m.displaySymbol===symbol)).slice(0,12);
   if(!symbols.length)return;
   const controller=new AbortController(),channels=new Map(),byContract=new Map();
-  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={symbol,series:null,cutoff:0,buffer:[],baseline:null,epoch:null,sequence:0,recovered:false,quote:null,...restoreMarketDailyState(streamed[symbol],m.key),lastTrade:null,livePriceObservation:null,liveQuoteObservation:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
-  const c={controller,channels,byContract,initializing:false,timer:null,connectedAt:now(),lastRelayAt:now(),relayConnected:false};cycle=c;
+  for(const symbol of symbols){const m=markets.find(m=>m.displaySymbol===symbol),ch={symbol,series:null,cutoff:0,buffer:[],baseline:null,epoch:null,sequence:0,recovered:false,quote:null,...restoreMarketDailyState(streamed[symbol],m.key),lastTrade:null,feed:null,livePriceObservation:null,liveQuoteObservation:null,receivedAt:0,dirty:true,barsDirty:true,corrected:false,correcting:false,attempts:0,retryAt:0};channels.set(symbol,ch);byContract.set(m.key,ch);}
+  const c={controller,channels,byContract,initializing:false,timer:null,connectedAt:now(),lastRelayAt:now(),timerAt:now(),relayConnected:false,stopped:false};cycle=c;
   mark('Connecting WebSocket market stream',true);
   c.timer=setInterval(()=>{
+   const tickAt=now();if(tickAt-c.timerAt>TIMER_GAP_MS||tickAt<c.timerAt)c.lastRelayAt=Math.max(c.lastRelayAt,tickAt);c.timerAt=tickAt;
    if(closed()&&[...c.channels.values()].every(ch=>!ch.correcting&&now()-ch.receivedAt>15000)){waitForOpen();return;}
    // The server sends a heartbeat even for quiet markets. A silent SSE
    // transport is a connection problem, not evidence of zero trades.
-   if(now()-c.lastRelayAt>(c.relayConnected?35000:120000)){interrupted(c,'WebSocket disconnected — relay heartbeat timed out');return;}
+   if(now()-c.lastRelayAt>(c.feedSeen?RELAY_SILENCE_MS:c.relayConnected?35000:120000)){interrupted(c,'WebSocket disconnected — relay heartbeat timed out');return;}
    update(c);
   },250);
   try{
@@ -301,7 +328,7 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
    if(error.status===401||error.status===403){revoke(c,error);return;}
    if(error.status===429){retryStream(c,'rate-limited','Market Hub connection limit reached',error.retryAfterMs);return;}
    if(error.status===404){fail(c,'WebSocket disconnected — stored session unavailable');return;}
-   interrupted(c,'WebSocket disconnected — '+streamReason(error.message));
+   interrupted(c,'WebSocket disconnected — '+(Number.isFinite(error.status)?'':'server unreachable · ')+streamReason(error.message));
   }
  }
  function schedule(manual=false,foreground=false){

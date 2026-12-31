@@ -2,15 +2,17 @@
 const {liveMarketSpec}=require('./liveMarketCatalogue');
 const {practiceMarketReadiness,livePriceReadiness}=require('./practiceMarketReadiness');
 const {replayPositionColors}=require('./backtestingReplay');
+const {asWorkingOrder}=require('./joinOrders');
 const finite=Number.isFinite;
 const positiveSize=n=>Number.isSafeInteger(n)&&n>0;
 const readOnlyButtons=Object.freeze({reverse:false,trailStop:false,addStops:false,cancel:false,close:false,removeStops:false});
 const executionButtons=Object.freeze({...readOnlyButtons,addStops:true,cancel:true,close:true,removeStops:true});
-function nativeOrder(o,accountId){
+function nativeOrder(row,accountId){
+ const o=asWorkingOrder(row);
  if(!positiveSize(o.size)||!['Buy','Sell'].includes(o.side))return null;
  let type,price,stopPrice;
  // Do not guess bracket associations, trailing stop levels or prices for
- // unpriced market/join orders. Those remain visible in the account table.
+ // market orders or a join order without a price. Those remain visible in the account table.
  if(o.type===1){type='limit';price=o.limitPrice;}
  else if(o.type===4){type='stop';price=o.stopPrice;}
  else if(o.type===3&&finite(o.limitPrice)&&finite(o.stopPrice)){
@@ -59,8 +61,11 @@ function applyReadOnlyAccountOverlay(chart,book,series,tagSide,labelUnits,format
  // No execution callback is wired here. The chart also has a host-side
  // execution guard independent of its own lock and button configuration.
  chart.setFeatures({trading:true});
- const practice=!!book?.practiceEditable&&(!book.nativeUnitAggregate||book.nativeUnitMoveEditable)&&book.fresh&&series?.contract?.id===book.contractId;
- const editable=(!book?.nativeUnitAggregate||book.nativeUnitMoveEditable===true)&&!!(book?.editable&&series?.status==='Connected'||practice&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,now).ready)&&!book.positions.some(p=>p.pausedReason);
+ // simulated: a Virtual market (replayLiveBook.js), always at its current
+ // completed candle. Same lines, buttons and labels.
+ const simulated=book?.simulated===true;
+ const practice=simulated?book.practiceEditable:!!book?.practiceEditable&&(!book.nativeUnitAggregate||book.nativeUnitMoveEditable)&&book.fresh&&series?.contract?.id===book.contractId;
+ const editable=(!book?.nativeUnitAggregate||book.nativeUnitMoveEditable===true)&&!!(simulated&&practice||book?.editable&&series?.status==='Connected'||practice&&practiceMarketReadiness(book.fresh,series,series?.market?.instrument,book.contractId,now).ready)&&!book.positions.some(p=>p.pausedReason);
  chart.setTradingLocked(!editable);
  const spec=liveMarketSpec(series?.contract);
  const mark=series?.status==='Connected'||livePriceReadiness(series,book?.contractId,now).ready?series.price:null;

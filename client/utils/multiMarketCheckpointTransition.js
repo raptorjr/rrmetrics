@@ -86,7 +86,8 @@ function validateMarketExecutionTransition(prior,priorTrades,next,nextTrades){
   for(const order of workingOrders(book)){
    const previous=oldOrders.get(order.id);
    if(previous){
-    const fields=queued?[...immutableOrderFields,'intent','stopPrice','targetPrice']:immutableOrderFields;
+    // A waiting entry dropped across the market changes type, not identity.
+    const fields=queued?[...immutableOrderFields.filter(f=>f!=='type'||order.intent!=='entry'),'intent','stopPrice','targetPrice']:immutableOrderFields;
     if(fields.some(key=>!same(previous[key],order[key])))fail('Saved working order identity changed.');
    }else if(sequenceOf(order.id)<=prior.orderSequence)fail('Previously allocated order ID cannot be reused.');
   }

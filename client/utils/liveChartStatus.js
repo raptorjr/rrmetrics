@@ -1,3 +1,5 @@
+const {marketFeedState,CHECK_GRACE}=require('./practiceMarketReadiness');
+const {STOPPED}=require('./marketFault');
 const {regularSessionTiming,regularDailySession}=require('./liveTradingCalendar');
 // Round upward so the status never reads "0m" before a boundary.
 // Minute resolution avoids changing native status-bar width every second.
@@ -19,6 +21,7 @@ function liveChartStatus(series,market,at=Date.now()){
  const schedule=regularSessionTiming(market?.instrument,at),status=series?.status??'';
  const marketState=marketStatusText(schedule,at);
  const state=(state,message,delayed=false)=>({connection:{state,message,delayed},market:marketState});
+ if(status===STOPPED)return state('error','No prices');
  if(/reconnect manually/i.test(status))return state('error','Reconnect required');
  if(/retrying in|waiting for retry/i.test(status))return state('connecting','Reconnecting');
  if(/revoked|unavailable|failed|disconnected|market data replaced|connection limit reached/i.test(status))return state('error','Disconnected');
@@ -29,7 +32,8 @@ function liveChartStatus(series,market,at=Date.now()){
  if(/last known/i.test(status))return state('error','Stale data');
  if(/waiting/i.test(status))return state('connecting','Waiting for data');
  if(status==='Connected'||/initial volume provisional|first candle partial|initial candle unverified/i.test(status)){
-  return at-(series.receivedAt??0)<15000?state('connected','Live'):state('connecting','Waiting for data');
+  // A slow market is still live (owner, 2026-12-30).
+  return at-(series.receivedAt??0)<(series.feed?CHECK_GRACE:15000)||marketFeedState(series,at)==='quiet'?state('connected','Live'):state('connecting','Waiting for data');
  }
  return state('connecting','Loading');
 }

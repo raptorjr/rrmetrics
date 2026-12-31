@@ -5,14 +5,23 @@ const tradingTrace=require('./tradingDiagnostics');
 const KEY='rr:practice-reservation:v1';
 const same=(a,b)=>a?.connectionId===b.connectionId&&a?.accountId===b.accountId&&a?.contractId===b.contractId;
 function createCoordinatedPracticeGuard({local,storage,scope,nonce,request}){
- let grantedNonce=null;
+ let grantedNonce=null,running=0,revision=0,releasing=null;
  function read(){
   const raw=storage.getItem(KEY);if(raw===null)return null;
   const value=JSON.parse(raw);
   if(!value||typeof value.nonce!=='string'||!value.nonce||typeof value.connectionId!=='string'||!Number.isSafeInteger(value.accountId)||typeof value.contractId!=='string')throw Error('Shared execution reservation needs recovery.');
   return value;
  }
- async function run(task,continuing,verificationOnly=false){
+ // While this page works on its own order, a status answer can be older than
+ // the reservation it is about. Count the work, so status() can tell.
+ async function run(...args){
+  running++;revision++;
+  try{return await reserved(...args);}finally{running--;revision++;}
+ }
+ // A leftover release of this page's own finishes first: a new order must
+ // not be refused because of it.
+ const settled=async start=>{while(releasing)await releasing.catch(()=>{});return start();};
+ async function reserved(task,continuing,verificationOnly=false){
   let token=read();
   if(token&&!same(token,scope))throw Error('An earlier RR execution reservation belongs to another account or market. Reopen that account and market to reconcile.');
   if(!token){
@@ -49,13 +58,20 @@ function createCoordinatedPracticeGuard({local,storage,scope,nonce,request}){
   }
  }
  async function status(){
-  const token=read();
+  const token=read(),before=revision,stored=storage.getItem(KEY);
   const result=await request('status',{...scope,nonce:token&&same(token,scope)?token.nonce:'status-only'});
+  // The answer overlapped an order of this page or of another tab in this
+  // browser. It then names our own reservation as someone else's, or as left
+  // behind. The next check tells.
+  if(running||revision!==before||storage.getItem(KEY)!==stored)return {ok:true,busy:true,owned:true,localReservation:false,sameScope:true,canRetryRelease:false};
   return {...result,localReservation:!!token,sameScope:!token||same(token,scope),canRetryRelease:!!token&&same(token,scope)&&!local.blocked()};
  }
  // Only the local Web Lock can authorize a release retry. A different
  // device cannot clear an unresolved operation; no blind timeout.
- async function retryRelease(){
+ function retryRelease(){
+  return releasing??=releaseLeftover().finally(()=>{releasing=null;});
+ }
+ async function releaseLeftover(){
   return local.runNew(async()=>{
    const token=read();if(!token||!same(token,scope))throw Error('Reopen the original market to recover the reservation.');
    grantedNonce=null;
@@ -65,7 +81,14 @@ function createCoordinatedPracticeGuard({local,storage,scope,nonce,request}){
    return true;
   });
  }
- return {...local,status,retryRelease,runNew:task=>local.runNew(continuing=>run(task,continuing)),runNext:task=>local.runNext(continuing=>run(task,continuing)),runOwned:task=>local.runOwned(continuing=>run(task,continuing)),runVerification:task=>local.runOwned(continuing=>run(task,continuing,true)),runRecovery:(expected,task)=>local.runRecovery(expected,continuing=>run(task,continuing))};
+ // Finish our own leftover without asking. Only a lasting failure is shown.
+ async function checkStatus(){
+  const result=await status();
+  if(!result.canRetryRelease||!result.owned||running||releasing)return result;
+  try{await retryRelease();}catch{return result;}
+  return status();
+ }
+ return {...local,status,checkStatus,retryRelease,runNew:task=>settled(()=>local.runNew(continuing=>run(task,continuing))),runNext:task=>settled(()=>local.runNext(continuing=>run(task,continuing))),runOwned:task=>local.runOwned(continuing=>run(task,continuing)),runVerification:task=>local.runOwned(continuing=>run(task,continuing,true)),runRecovery:(expected,task)=>local.runRecovery(expected,continuing=>run(task,continuing))};
 }
 function browserCoordinatedPracticeGuard(scope){
  const local=browserPracticeGuard();

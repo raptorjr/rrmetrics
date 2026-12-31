@@ -9,6 +9,13 @@ const ReplayStatisticsPanel=require('../shared/ReplayStatisticsPanel');
 const ReplayAccountPanel=require('../shared/ReplayAccountPanel');
 const {TradingWorkspaceHeader,TradingWorkspaceBody,TradingWorkspaceHistory}=require('../shared/TradingWorkspaceLayout');
 const OpenTradingPositions=require('../shared/OpenTradingPositions');
+const CloseAllButton=require('../shared/CloseAllButton');
+const PracticeExitRow=require('./PracticeExitRow');
+const VirtualOrderEditor=require('./VirtualOrderEditor');
+const {virtualGesture,lineRows}=require('../../utils/replayLiveBook');
+const {practiceChartMenu}=require('../../utils/practiceChartMenu');
+const {createOrderTaps,droppedTapText,TAP_EXPIRE_MS}=require('../../utils/orderTaps');
+const {ticksFromField}=require('../../utils/practiceBracketTrading');
 const ReplayTradeHistory=require('../shared/ReplayTradeHistory');
 const ReplayTradeReview=require('../shared/ReplayTradeReview');
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
@@ -22,27 +29,33 @@ const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const {replaySpeedAtPercent,replaySpeedPercent,restoreReplaySpeed,timeframeSeconds,clearReplayChartViewport,resetReplayChartLayout}=require('../../utils/historicalReplay');
 const {createReplayRateMeter,replayRateLabel}=require('../../utils/replayRateMeter');
 const {replayPerformance:perf}=require('../../utils/replayPerformance');
-const {createReplayActionTrace,bookFacts,orderDraftFacts,changeFacts,briefError,traceExecutionChanges}=require('../../utils/replayActionTrace');
+const {createReplayActionTrace,bookFacts,orderDraftFacts,briefError,traceExecutionChanges}=require('../../utils/replayActionTrace');
 const ReplayDiagnosticsButton=require('../shared/ReplayDiagnosticsButton');
-const {hasCurrentActionMark,hasShortActionGap,sameActionBook,prepareReplayAction}=require('../../utils/replayActionAlignment');
+const {hasCurrentActionMark,hasShortActionGap,prepareReplayAction}=require('../../utils/replayActionAlignment');
 const {advancePlaybackBatch,MAX_PLAYBACK_BATCH_FRAMES}=require('../../utils/replayPlaybackBatch');
 const {loadPersistentMarketReplay,workspaceSnapshot,createCheckpointWriter,canNavigateBacktest,emptyNavigationState,canSkipIdleFrames,advanceIdleToClock}=require('../../utils/persistentMultiMarketWorkspace');
 const {createTrail}=require('../../utils/trailingStop');
-const {marketBook,changeMarketProtection,trailMarketStops,cancelMarketReplayOrder,moveMarketReplayOrder,moveMarketBracketOrder,multiMarketTotals}=require('../../utils/multiMarketReplay');
-const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,capitalFailed,capitalExhausted,propStatus}=require('../../utils/multiMarketLifecycle');
+const {marketBook,trailMarketStops,cancelMarketReplayOrder,moveMarketReplayOrder,planMarketOrderExit,setMarketExitLine,placeMarketExitLine,multiMarketTotals}=require('../../utils/multiMarketReplay');
+const {advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition,applyLifecycleLine,resizeLifecycleOrder,capitalFailed,capitalExhausted,propStatus}=require('../../utils/multiMarketLifecycle');
 const {PropRulesCard}=require('../shared/PropRulesCard');
 const {syncMarketRisk}=require('../../utils/multiMarketRisk');
 const {workingOrders,validateQueuedOrderCapacity}=require('../../utils/replayOrderQueue');
 const {increasesExposure,overrideRisk,riskNotice}=require('../../utils/personalRisk');
 const {evaluateChecklist,setAnswer,makeEvidence}=require('../../../server/src/shared/strategy-checklist');
-const {INSTRUMENT_SPECS,calculateTradePnl,replayOrderMenu,seedReplayOrderPrice,replayBreakevenPrice,canMoveToBreakeven,snapReplayPrice}=require('../../utils/backtestingReplay');
-const {MARKET_DRAFT,afterTicketSubmission}=require('../../utils/orderTicketDraft');
+const {INSTRUMENT_SPECS,calculateTradePnl,seedReplayOrderPrice,replayBreakevenPrice}=require('../../utils/backtestingReplay');
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const control='rounded-lg bg-bg-input border border-border px-3 py-1.5 text-sm disabled:opacity-40';
 const fresh=hasCurrentActionMark;
 const unsafe=state=>state.books.some(b=>b.position||workingOrders(b).length);
 const context=(model,session)=>({profile:model.profile,session,events:model.risk.events,overridePending:model.overridePending});
 const empty=[];
+// Join has no price, and older saved sessions do not know it.
+const savedTicket=t=>t.orderType==='join'?{...t,orderType:'market',orderPrice:''}:t;
+const restoredExits=prefs=>{const v=prefs?.virtualExits;return v&&typeof v==='object'?{...v}:{};};
+function exitLevels(exits,instrument){
+ const v=exits?.[instrument],level=n=>Number.isSafeInteger(n)&&n>0?{ticks:n}:null;
+ return v?{stop:level(v.stopTicks),target:level(v.targetTicks)}:null;
+}
 function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,sessions=[],onSwitchSession,visible=true}){
  // An XFA payout taken here updates the rules the engine reads at once.
  const [propPayouts,setPropPayouts]=useState(null);
@@ -69,7 +82,7 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
  const [error,setError]=useState(''),[saveError,setSaveError]=useState(''),[notice,setNotice]=useState(null),noticeRef=useRef(null);
  const [review,setReview]=useState(null),[reviewRefresh,setReviewRefresh]=useState(0),[editingPresets,setEditingPresets]=useState(false),[presetDraft,setPresetDraft]=useState(['1','2','3','5','10']);
  const [savingPresets,setSavingPresets]=useState(false),presetSaveRef=useRef(false);
- const [armed,setArmed]=useState(false),armedRef=useRef(false),previousTicket=useRef(MARKET_DRAFT);
+ const [armed,setArmed]=useState(false),armedRef=useRef(false);
  const drawingSnapshotRef=useRef(null),drawingQueue=useRef(null);
  if(!drawingQueue.current)drawingQueue.current=require('../../utils/reviewDrawingSnapshots').createDrawingSnapshotQueue();
  const captureRef=useRef(null),activeViewRef=useRef(null),chartPendingRef=useRef(null),concentrationRef=useRef(null),observations=useRef(new Map());
@@ -93,6 +106,12 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
  const arm=value=>{armedRef.current=value;setArmed(value);};
  const commit=next=>{modelRef.current=next;if(mounted.current)setModel(next);};
  const patch=changes=>{if(modelRef.current)commit({...modelRef.current,...changes});};
+ const [exitDraft,setDraft]=useState(null);
+ const setExitDraft=draft=>{
+  setDraft(draft);
+  const stopTicks=ticksFromField(draft.stop),targetTicks=ticksFromField(draft.target),m=modelRef.current;
+  if(m&&stopTicks!==undefined&&targetTicks!==undefined)patch({exits:{...m.exits,[draft.instrument]:{stopTicks,targetTicks}}});
+ };
  const updateTicket=changes=>{const m=modelRef.current;if(m&&!lock.current)patch({ticket:{...m.ticket,...changes}});};
  const setReady=ready=>{if(chartReadyRef.current!==ready)actionTrace.record('workspace.chartReady',{ready,clock:modelRef.current?.state.clock});chartReadyRef.current=ready;setChartReady(ready);};
  const readyNow=(m=modelRef.current)=>!!m&&chartReadyRef.current&&!writer.current.conflict&&!chartPendingRef.current?.('clock',m.state.clock);
@@ -130,7 +149,7 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
     selection:{strategy:session.selectedStrategy??null,policy:session.strategyPolicy??'fixed',answers:sameStrategy?saved?.strategyChecklist?.answers??[]:[]},
     unavailable:!!session.strategySelectionUnavailable,selectionDirty:!!session.strategyVersionChanged,
     overridePending:false,management:saved?.managementObservations??[],
-    ticket:{speed:restoreReplaySpeed(saved||session.priorSetup,timeframeSeconds(session.priorSetup?.timeframe||market.baseTimeframe)),quantity:saved?.quantity??session.priorSetup?.quantity??1,quantityPresets:choosePresets(prefs,saved?.quantityPresets??session.priorSetup?.quantityPresets),orderType:saved?.orderType??'market',orderPrice:saved?.orderPrice??''}});
+    exits:restoredExits(prefs),ticket:{speed:restoreReplaySpeed(saved||session.priorSetup,timeframeSeconds(session.priorSetup?.timeframe||market.baseTimeframe)),quantity:saved?.quantity??session.priorSetup?.quantity??1,quantityPresets:choosePresets(prefs,saved?.quantityPresets??session.priorSetup?.quantityPresets),orderType:saved?.orderType??'market',orderPrice:saved?.orderPrice??''}});
   }).catch(e=>{if(!controller.signal.aborted){actionTrace.record('workspace.loadError',{error:briefError(e)});setLoadError(e.message||'Unable to load historical replay.');}});
   return()=>{mounted.current=false;controller.abort();playingRef.current=false;};
  },[session.id,loadRevision]);
@@ -179,7 +198,7 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
   if(!readyNow(m))throw Error('Wait for the historical charts to synchronize before saving.');
   const layout=captureRef.current?.();
   if(!layout)throw Error('Chart layout is not ready.');
-  const payload=workspaceSnapshot({state:m.state,cursor:m.cursor,session,layout,ticket:m.ticket,riskEvents:m.risk.events,selection:m.selection,unavailable:m.unavailable,management:m.management});
+  const payload=workspaceSnapshot({state:m.state,cursor:m.cursor,session,layout,ticket:savedTicket(m.ticket),riskEvents:m.risk.events,selection:m.selection,unavailable:m.unavailable,management:m.management});
   const samples=[...observations.current.entries()],drawingSnapshots=drawingQueue.current.batch();
   try{
    const result=await writer.current.save(payload,samples.map(([,v])=>v),drawingSnapshots);
@@ -278,8 +297,11 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
   const m=modelRef.current;if(!m||navigating.current||!m.loaded.markets.some(x=>x.key===key)||key===m.activeKey)return;
   // A changed focus clears the context-specific draft and assessment.
   // In-flight submissions verify the exact captured model before committing.
-  arm(false);previousTicket.current=MARKET_DRAFT;
-  commit({...m,activeKey:key,ticket:{...m.ticket,orderType:'market',orderPrice:''},selection:{...m.selection,answers:[]}});
+  arm(false);
+  // Order type and contracts are kept per market, as in Live.
+  const {quantity,orderType}=m.ticket,drafts={...m.drafts,[m.activeKey]:{quantity,orderType}},kept=drafts[key]??{quantity,orderType:'market'};
+  const book=marketBook(m.state,key),price=['market','join'].includes(kept.orderType)?'':seedReplayOrderPrice(kept.orderType,book.lastBar?.close||0,INSTRUMENT_SPECS[book.instrument]);
+  commit({...m,activeKey:key,drafts,ticket:{...m.ticket,...kept,orderPrice:price},selection:{...m.selection,answers:[]}});
   if(!playingRef.current&&chartReadyRef.current)void alignPausedMarket(key);
  };
  // Save the old cut before a revision-checked navigation; do not show
@@ -298,12 +320,12 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
   const selection=restart?{...m.selection,answers:[]}:m.selection;
   const ticket=restart?{...m.ticket,orderType:'market',orderPrice:''}:m.ticket;
   const management=restart?[]:m.management;
-  const payload=workspaceSnapshot({state:next.state,cursor:next.cursor,session,layout,ticket,riskEvents:next.risk.events,selection,unavailable:m.unavailable,management});
+  const payload=workspaceSnapshot({state:next.state,cursor:next.cursor,session,layout,ticket:savedTicket(ticket),riskEvents:next.risk.events,selection,unavailable:m.unavailable,management});
   await writer.current.save({...payload,navigation:action});
   if(!mounted.current)return false;
   arm(false);setSaveError('');setError('');
   if(restart){
-   observations.current.clear();drawingQueue.current.clear();noticeRef.current=null;setNotice(null);setReview(null);setReviewRefresh(n=>n+1);previousTicket.current=MARKET_DRAFT;
+   observations.current.clear();drawingQueue.current.clear();noticeRef.current=null;setNotice(null);setReview(null);setReviewRefresh(n=>n+1);
    setReady(false);setChartGeneration(n=>n+1);
   }else if(scroll)setJumpRevision(n=>n+1);
   commit({...modelRef.current,...next,selection,ticket,management,loaded:restart?{...m.loaded,restoreLayout:layout,freshLayout:false}:m.loaded});
@@ -463,7 +485,8 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
   });
  };
  const addingBlocked=(m,direction,key)=>increasesExposure(marketBook(m.state,key)?.position,direction)&&(m.overridePending||m.selectionDirty||noticeRef.current?.pause||m.risk.rows.some(r=>r.locked)||m.unavailable||(m.selection.strategy?.definition.enforcement==='lock'&&!evaluateChecklist(m.selection.strategy.definition,m.selection.answers).eligible&&!armedRef.current));
- const submit=async(key,draft,options={})=>{
+ const submit=async(key,wish,options={})=>{
+  let draft=wish;
   const captured=modelRef.current;
   const attemptId=++actionSequence.current;
   traceAction('order.submitAttempt',key,{attemptId,draft:orderDraftFacts(draft),fromChart:!!options.fromChart});
@@ -475,6 +498,11 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
    if(!canAct(key,m))m=await prepareAction(key,m,attemptId);
    if(m.selectionDirty||m.overridePending||addingBlocked(m,draft.direction,key))throw Error('New exposure or order submission is restricted by your current risk or strategy rules.');
    const b=marketBook(m.state,key),adds=increasesExposure(b.position,draft.direction),selection=m.selection;
+   // Recorded data has no bid and ask: one tick from the last price stands
+   // in for them.
+   if(draft.type==='join')draft={...draft,type:'limit',price:b.lastBar.close+(draft.direction==='long'?-1:1)*INSTRUMENT_SPECS[b.instrument].tickSize};
+   // A limit or stop against the position is one of its TP or SL lines.
+   if(b.position&&!adds&&draft.type!=='market')return apply(m,applyLifecycleLine(m.state,s=>placeMarketExitLine(s,key,{type:draft.type,price:Number(draft.price),quantity:draft.quantity}),context(m,session)));
    let acknowledged=false;
    if(adds&&selection.strategy){
     const assessment=evaluateChecklist(selection.strategy.definition,selection.answers),mode=selection.strategy.definition.enforcement;
@@ -487,16 +515,16 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
    }
    concentrationRef.current?.resume();
    const evidence=adds?makeEvidence(selection.strategy,selection.answers,'replay-'+(m.state.sequence+1),b.lastBar.time,acknowledged):null;
-   const result=await submitLifecycleOrder(m.loaded.merged,m.state,m.cursor,key,{...draft,...(evidence?{strategyEvidence:evidence}:{})},context(m,session));
+   const wanted=!b.position?exitLevels(m.exits,b.instrument):null;
+   const result=await submitLifecycleOrder(m.loaded.merged,m.state,m.cursor,key,{...draft,...(wanted?{exits:wanted}:{}),...(evidence?{strategyEvidence:evidence}:{})},context(m,session));
    traceAction('order.engineResult',key,{attemptId,accepted:!result.error,error:result.error?briefError(result.error):undefined,resultBook:result.state?bookFacts(marketBook(result.state,key)):null});
    if(modelRef.current!==m)throw Error('Order context changed. Review the current setup and submit again.');
-   const restore=afterTicketSubmission({options,type:draft.type,previous:previousTicket.current});
    if(result.error)return apply(m,result);
    // Capture only accepted pending exposure orders, never rejected drafts.
    if(adds&&draft.type!=='market'&&result.order&&workingOrders(marketBook(result.state,key)).some(o=>o.id===result.order.id))
     drawingQueue.current.collectSubmission(result.order.id,key,b.lastBar.time,drawingSnapshotRef.current);
    arm(false);
-   return apply(m,result,{selection:adds?{...selection,answers:[]}:selection,ticket:restore?{...m.ticket,orderType:restore.type,orderPrice:restore.price}:m.ticket});
+   return apply(m,result,{selection:adds?{...selection,answers:[]}:selection});
   },{key,attemptId});
   traceAction('order.submitResult',key,{attemptId,accepted:!!accepted});
   return accepted;
@@ -515,11 +543,49 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
   return accepted;
  };
  const close=(key,id)=>mutate(key,'position.close',{positionId:id},m=>closeLifecyclePosition(m.state,key,id,context(m,session)));
- const cancel=(key,id)=>mutate(key,'order.cancel',{orderId:id},m=>cancelMarketReplayOrder(m.state,key,id),false);
- const move=(key,id,price)=>mutate(key,'order.move',{orderId:id,newPrice:price},m=>moveMarketReplayOrder(m.state,key,id,price));
- const splitBracket=(key,intent)=>mutate(key,'position.splitBracket',{orderId:intent.orderId,quantity:intent.quantity,moveQuantity:intent.moveQuantity,newPrice:intent.newPrice},m=>moveMarketBracketOrder(m.state,key,intent));
- const protect=(key,id,changes)=>mutate(key,'position.protect',{positionId:id,changes:changeFacts(changes)},m=>changeMarketProtection(m.state,key,id,changes));
- const breakeven=(key,id)=>{const m=modelRef.current,b=marketBook(m.state,key),sp=INSTRUMENT_SPECS[b?.instrument];if(b?.position?.id===id&&canMoveToBreakeven(b.position,b.lastBar.close,sp))void protect(key,id,{stopPrice:replayBreakevenPrice(b.position,sp),preserveTighterStops:true});};
+ const cancelOrder=(key,id)=>mutate(key,'order.cancel',{orderId:id},m=>cancelMarketReplayOrder(m.state,key,id),false);
+ const planExit=(key,{orderId,kind},price)=>mutate(key,'order.planExit',{orderId,kind,newPrice:price},m=>planMarketOrderExit(m.state,key,orderId,kind,price),false);
+ const setLine=(key,line)=>mutate(key,'position.line',{kind:line.kind,orderId:line.orderId,newPrice:line.price,moveQuantity:line.quantity},m=>applyLifecycleLine(m.state,s=>setMarketExitLine(s,key,line),context(m,session)));
+ const moveOrder=(key,id,price)=>mutate(key,'order.move',{orderId:id,newPrice:price},m=>moveMarketReplayOrder(m.state,key,id,price));
+ // Every gesture on the chart, and the X on a row, means what it means in Live.
+ const chartAction=(name,payload,key)=>{
+  const b=modelRef.current&&marketBook(modelRef.current.state,key);if(!b)return;
+  if(name==='quantity'){const o=workingOrders(b).find(o=>o.id===payload?.orderId);if(o&&!b.position&&workingOrders(b).length===1)setEditing({key,order:o,quantityOnly:true});return;}
+  const g=virtualGesture(b,INSTRUMENT_SPECS[b.instrument],name,payload);
+  if(!g){traceAction('chart.gestureIgnored',key,{name,orderId:payload?.orderId});return;}
+  if(g.plan)return planExit(key,g.plan,g.plan.price);
+  if(g.move)return moveOrder(key,g.move.orderId,g.move.price);
+  if(g.cancel)return cancelOrder(key,g.cancel);
+  return setLine(key,g.line);
+ };
+ const cancel=(key,id)=>chartAction('cancel',{orderId:id},key);
+ const [editing,setEditing]=useState(null);
+ const resizeOrder=(key,order,quantity,price=order.triggerPrice)=>mutate(key,'order.resize',{orderId:order.id,quantity,newPrice:price},m=>{
+  if(quantity>order.quantity&&addingBlocked(m,order.direction,key))return {error:'A larger order is restricted by your current risk or strategy rules.'};
+  let r=resizeLifecycleOrder(m.state,key,order.id,quantity,context(m,session));if(r.error)return r;
+  const id=marketBook(r.state,key).pendingOrders[0].id;
+  if(price!==order.triggerPrice){r=moveMarketReplayOrder(r.state,key,id,price);if(r.error)return r;}
+  // The new order keeps a picture of the drawings, as any submitted order.
+  drawingQueue.current.collectSubmission(id,key,marketBook(m.state,key).lastBar.time,drawingSnapshotRef.current);
+  return r;
+ });
+ const applyEdit=({price,quantity})=>{
+  const {key,order}=editing;setEditing(null);
+  if(quantity!==order.quantity)return void resizeOrder(key,order,quantity,price);
+  void chartAction('modify',{orderId:order.id,newPrice:price},key);
+ };
+ // Close all: every waiting order goes first, so none can fill meanwhile.
+ const closeAll=async()=>{
+  alignmentRequest.current++;setPlay(false);
+  if(lock.current)await lock.current.done;
+  for(const b of modelRef.current.state.books)for(const o of workingOrders(b))if(!await cancelOrder(b.key,o.id))return;
+  for(const {key} of modelRef.current.state.books){
+   const p=marketBook(modelRef.current.state,key)?.position;
+   if(p&&!await close(key,p.id))return;
+  }
+ };
+ // Every SL line gathers at the entry price, as in Live.
+ const breakeven=(key,id)=>{const m=modelRef.current,b=marketBook(m.state,key),sp=INSTRUMENT_SPECS[b?.instrument],p=b?.position;if(p?.id!==id)return;const price=replayBreakevenPrice(p,sp);if(p.direction==='long'?price<b.lastBar.close:price>b.lastBar.close)void setLine(key,{positionId:id,kind:'stop',price,all:true});else setError('Breakeven is not possible at the current price.');};
  // Trail, as in Live: every SL level moves the same number of ticks as the
  // market's best completed close since Trail was pressed, keeping gaps, never
  // back; TP untouched. Kept only in this tab, like Live: not saved. Turns
@@ -568,27 +634,41 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
  },[model,trailRetry,trailing]);
  const menu=(ctx,key)=>{
   const m=modelRef.current;if(lock.current||!canRequest(key,m)||ctx.price==null){traceAction('workspace.menuRejected',key,{price:ctx.price});return [];}
-  const b=marketBook(m.state,key),p=b.position,orders=workingOrders(b),sp=INSTRUMENT_SPECS[b.instrument],current=b.lastBar.close,clicked=snapReplayPrice(ctx.price,sp),items=[];
-  if(!Number.isFinite(clicked)||clicked<=0){traceAction('workspace.menuRejected',key,{price:ctx.price,reason:'Invalid snapped price'});return [];}
-  traceAction('workspace.menuBuild',key,{price:ctx.price,snappedPrice:clicked});
-  if(p){
-   items.push({label:'Close position',onSelect:()=>close(key,p.id)});
-   if(canMoveToBreakeven(p,current,sp))items.push({label:'Move to breakeven',onSelect:()=>breakeven(key,p.id)});
-   if(trailRef.current?.key===key&&trailRef.current.positionId===p.id)items.push({label:'Stop trailing the stop-loss',onSelect:()=>stopTrail()});
-   else if(hasStop(p))items.push({label:'Trail the stop-loss',onSelect:()=>toggleTrail(key)});
-   if(p.direction==='long'?clicked<current:clicked>current)items.push({label:p.dynamicBracket?'Set all stop losses':'Set stop loss',onSelect:()=>protect(key,p.id,{stopPrice:clicked})});
-   if(p.direction==='long'?clicked>current:clicked<current)items.push({label:p.dynamicBracket?'Set all take profits':'Set take profit',onSelect:()=>protect(key,p.id,{targetPrice:clicked})});
-   if(p.stopPrice!=null&&(!p.dynamicBracket||p.dynamicBracket.targets.length===1))items.push({label:'Remove stop loss',onSelect:()=>protect(key,p.id,{stopPrice:null})});
-   if(p.targetPrice!=null&&(!p.dynamicBracket||p.dynamicBracket.stops.length===1))items.push({label:'Remove take profit',onSelect:()=>protect(key,p.id,{targetPrice:null})});
+  traceAction('workspace.menuBuild',key,{price:ctx.price});
+  return practiceChartMenu(ctx,()=>menuState(key));
+ };
+ // Live's own chart menu reads the market in Live's words.
+ const menuState=key=>{
+  const m=modelRef.current;if(!m||lock.current||!canRequest(key,m))return {ready:false};
+  const b=marketBook(m.state,key),p=b.position,sp=INSTRUMENT_SPECS[b.instrument],waiting=workingOrders(b),trailingHere=trailRef.current?.key===key&&trailRef.current.positionId===p?.id;
+  const rows=[...lineRows(p,sp),...waiting],find=id=>rows.find(o=>o.id===id);
+  return {ready:true,entryReady:!m.overridePending&&!m.selectionDirty,bracketMode:true,accountId:session.id,contractId:key,price:b.lastBar.close,spec:sp,maxQuantity:100,quantity:m.ticket.quantity,presets:m.ticket.quantityPresets,
+   position:p?{...p,providerId:p.id}:null,resizeEligible:!p&&waiting.length===1,
+   orders:rows.map(o=>({id:o.id,providerId:o.id,providerType:o.type==='limit'?1:4,providerStatus:1,direction:o.direction,quantity:o.quantity,rawPrice:o.triggerPrice,fillVolume:0,parentOrderId:null,exitRole:o.exitRole??null})),
+   canClose:!!p,canBreakeven:!!p,canTrail:hasStop(p),trailing:trailingHere,draftBlocked:draft=>addingBlocked(m,draft.direction,key),
+   close:id=>void close(key,id),breakeven:()=>breakeven(key,p.id),toggleTrail:()=>toggleTrail(key),cancel:id=>void cancel(key,id),reject:setError,
+   modify:(id,price)=>price===undefined?setEditing({key,order:find(id),quantityOnly:false}):void chartAction('modify',{orderId:id,newPrice:price},key),
+   resize:(id,quantity)=>void resizeOrder(key,find(id),quantity),
+   submit:draft=>void submit(key,draft,{fromChart:true})};
+ };
+ // A Buy or Sell pressed while the replay is busy waits its turn for a few
+ // seconds, and an accidental double press counts once, as in Live.
+ const taps=useRef(null);taps.current??=createOrderTaps();
+ const press=async(direction,options={})=>{
+  const m=modelRef.current,key=m?.activeKey;if(!m||!taps.current.accept(direction))return;
+  const t=m.ticket,type=options.type??t.orderType,draft={direction,type,quantity:Number(options.quantity??t.quantity),price:options.price??t.orderPrice},seen=marketBook(m.state,key).position?.direction??null;
+  const until=performance.now()+TAP_EXPIRE_MS;
+  while(lock.current||!readyNow()){
+   if(!mounted.current||closing.current)return;
+   if(performance.now()>until){setError(droppedTapText({dropped:[{draft,waitedFor:'order'}],reason:'late'}));return;}
+   await new Promise(done=>setTimeout(done,40));
   }
-  if(orders.length===1)items.push({label:'Cancel pending order',onSelect:()=>cancel(key,orders[0].id)});
-  else if(orders.length)items.push({label:'Cancel working order',onSelect:()=>{},submenu:orders.map(o=>({label:(o.direction==='long'?'Buy ':'Sell ')+o.quantity+' · '+(o.type==='limit'?'Limit':'Stop')+' @ '+Number(o.triggerPrice).toFixed(sp.decimals)+' · #'+o.id.slice(7),onSelect:()=>cancel(key,o.id)}))});
-  if(!m.overridePending&&!m.selectionDirty)items.push(...replayOrderMenu(clicked,current,m.ticket.quantityPresets,m.ticket.quantity,v=>Number(v).toFixed(sp.decimals),draft=>{
-   const latest=marketBook(modelRef.current.state,key);
-   if(!sameActionBook(b,latest)){traceAction('workspace.staleMenuRejected',key,{draft:orderDraftFacts(draft),previousPositionId:p?.id,previousQuantity:p?.quantity,previousOrders:orders.map(o=>o.id),sameOrderArray:workingOrders(latest)===orders});setError('Order context changed. Reopen the chart menu.');return;}
-   void submit(key,draft,{type:draft.type,fromChart:true});
-  },{spec:sp,position:p,allowDraft:draft=>{const capacity=validateQueuedOrderCapacity(b,draft.direction,draft.type,draft.quantity),restricted=!capacity&&addingBlocked(m,draft.direction,key);if(capacity||restricted)actionTrace.record('workspace.menuDraftRejected',{key,clock:m.state.clock,draft:orderDraftFacts(draft),reason:capacity||'Risk or strategy restriction'});return !capacity&&!restricted;}}));
-  return items;
+  const p=marketBook(modelRef.current.state,key).position;
+  // Meant to close or add to what was on screen; never to open the other side.
+  if(seen&&p?.direction!==seen){setError('The position changed just before this action.');return;}
+  // An opposite market order closes the position at most.
+  if(type==='market'&&p&&p.direction!==direction)draft.quantity=Math.min(draft.quantity,p.quantity);
+  return submit(key,draft,options);
  };
  const chooseStrategy=async(strategy,policy)=>{
   setPlay(false);
@@ -651,19 +731,23 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
  const displayReady=presentation.ready&&!finished;
  const books=useMemo(()=>!loaded||!state?null:Object.fromEntries(loaded.markets.map(x=>{const b=marketBook(state,x.key);return [replayMarketSymbol(x),{...b,spec:INSTRUMENT_SPECS[b.instrument],currentPrice:b.lastBar?.close||0,closedTrades:state.trades.filter(t=>t.marketKey===x.key)}];})),[loaded,state]);
  const positions=state?state.books.filter(b=>b.position).map(b=>({...b.position,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,unrealizedPnl:calculateTradePnl(b.position,b.lastBar.close,INSTRUMENT_SPECS[b.instrument].pointValue),stale:!fresh(state,b),closeDisabled:failed||!ready||!(fresh(state,b)||playing&&hasShortActionGap(state,b))})):[];
- const orders=state?state.books.flatMap(b=>workingOrders(b).map(o=>({...o,label:loaded.markets.find(x=>x.key===b.key).label,decimals:INSTRUMENT_SPECS[b.instrument].decimals,cancelDisabled:!ready}))):[];
+ const orders=state?state.books.flatMap(b=>[...lineRows(b.position,INSTRUMENT_SPECS[b.instrument]),...workingOrders(b)].map(o=>({...o,marketKey:b.key,label:loaded.markets.find(x=>x.key===b.key).label,decimals:INSTRUMENT_SPECS[b.instrument].decimals,cancelDisabled:!ready}))):[];
+ // SL and TP for the next order, kept per market. The model has the last
+ // valid values, so an order never waits for the field to lose focus.
+ const exitFields=exitDraft?.instrument===active?.instrument&&exitDraft?exitDraft:{instrument:active?.instrument,stop:String(m?.exits[active?.instrument]?.stopTicks??''),target:String(m?.exits[active?.instrument]?.targetTicks??'')};
+ const saveExits=()=>{const saved=modelRef.current?.exits[exitFields.instrument];if(exitDraft&&saved)void saveTicketPreferences(authFetch,{instrument:exitFields.instrument,virtualExits:saved}).catch(()=>{if(mounted.current)setError('Could not save SL and TP for next time.');});};
  const totals=state?multiMarketTotals(state,session.startingBalance):null;
  const accountStart=session.accountStartingBalance??session.startingBalance;
  const progress=m?Math.max(0,Math.min(100,100*(state.clock-loaded.merged.firstClock)/(loaded.merged.endClock-loaded.merged.firstClock))):0;
- const ticketProps=m?{...ticket,presetMaxQuantity:PRESET_MAX,savingPresets,spec,position,additionalDraftError:draft=>validateQueuedOrderCapacity(active,draft.direction,draft.type,draft.quantity),editingPresets,presetDraft,currentPrice:price,historicalLoading:!ready,displayHistoricalLoading:!presentation.ready,unrealizedPnl:position?calculateTradePnl(position,price,spec.pointValue):0,realizedOpenPnl:position?.realizedPnl||0,error,
-  changeOrderType:type=>{previousTicket.current={type:ticket.orderType,price:ticket.orderPrice};updateTicket({orderType:type,orderPrice:seedReplayOrderPrice(type,price,spec)});},
+ const ticketProps=m?{...ticket,presetMaxQuantity:PRESET_MAX,savingPresets,spec,position,additionalDraftError:draft=>draft.type==='join'||position&&position.direction!==draft.direction?'':validateQueuedOrderCapacity(active,draft.direction,draft.type,draft.quantity),editingPresets,presetDraft,currentPrice:price,historicalLoading:!ready,displayHistoricalLoading:!presentation.ready,unrealizedPnl:position?calculateTradePnl(position,price,spec.pointValue):0,realizedOpenPnl:position?.realizedPnl||0,error,
+  changeOrderType:type=>updateTicket({orderType:type,orderPrice:type==='join'?'':seedReplayOrderPrice(type,price,spec)}),
   setOrderPrice:value=>updateTicket({orderPrice:value}),setError,resetOrderPrice:()=>updateTicket({orderPrice:seedReplayOrderPrice(ticket.orderType,price,spec)}),
   adjustQuantity:n=>updateTicket({quantity:Math.max(1,Math.min(100,ticket.quantity+n))}),setQuantity:quantity=>updateTicket({quantity}),setPresetDraft,setEditingPresets,
   savePresets:async()=>{const values=presetDraft.map(Number);if(!validPresets(values)){setError('Presets must be five whole numbers from 1 to '+PRESET_MAX+'.');return;}if(presetSaveRef.current||lock.current)return;presetSaveRef.current=true;setSavingPresets(true);try{const prefs=await saveTicketPreferences(authFetch,{presets:values});if(mounted.current){updateTicket({quantityPresets:prefs.presets,...(values[0]<=100&&modelRef.current?.ticket.quantity===ticket.quantity?{quantity:values[0]}:{})});setEditingPresets(false);setError('');}}catch{if(mounted.current)setError('Could not save shared presets. Previous presets retained; retry.');}finally{presetSaveRef.current=false;if(mounted.current)setSavingPresets(false);}},
-  openPosition:(direction,options={})=>submit(m.activeKey,{direction,type:options.type??ticket.orderType,quantity:Number(options.quantity??ticket.quantity),price:options.price??ticket.orderPrice},options),
+  openPosition:press,joinAvailable:true,reduceOnly:true,breakevenAvailable:!!position,
   cancelPendingOrder:id=>cancel(m.activeKey,id),closeFromChart:id=>close(m.activeKey,id),moveToBreakeven:()=>breakeven(m.activeKey,position?.id),
   onTrail:()=>toggleTrail(m.activeKey),trailing:trailing&&trailRef.current?.key===m.activeKey&&trailRef.current.positionId===position?.id,trailAvailable:hasStop(position)&&!failed&&ready&&!finished&&(fresh(state,active)||playing&&hasShortActionGap(state,active)),
-  blocked:direction=>failed||!ready||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
+  blocked:direction=>failed||writer.current.conflict||savingExit||finished||!(fresh(state,active)||playing&&hasShortActionGap(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
   displayBlocked:direction=>failed||!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key)||m.selectionDirty||m.overridePending||addingBlocked(m,direction,m.activeKey),
   closeDisabled:failed||!ready||!(fresh(state,active)||playing&&hasShortActionGap(state,active)),displayCloseDisabled:failed||!displayReady||!presentation.marketReady(fresh(state,active))||m.endedMarkets.includes(active.key),compactPositions:true,marketLabel:market?.label}:null;
  const canSeek=ready&&maySeek(m),canRestart=ready&&mayRestart(m);
@@ -682,8 +766,8 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
        baseCandles={empty} pagedMode pagedSource={loaded.sources[0].loader} historicalStart={session.startTime} historicalEnd={session.endTime} practiceSession={session}
        replayTime={state.clock} onGoTo={goTo} jumpRevision={jumpRevision} spec={spec} currentPrice={price} captureRef={captureRef} drawingSnapshotRef={drawingSnapshotRef} pendingRef={chartPendingRef} restoreLayout={loaded.restoreLayout} freshLayout={loaded.freshLayout} onReady={setReady} onRestoreError={setError}
        position={position} closedTrades={state.trades} chartMenuItems={menu}
-       onOrderModify={({orderId,newPrice},key)=>move(key,orderId,newPrice)} onOrderQuantityDrag={(intent,key)=>splitBracket(key,intent)} onOrderCancel={({orderId},key)=>cancel(key,orderId)}
-       onPositionModify={({positionId,stopLoss,takeProfit},key)=>protect(key,positionId,{stopPrice:stopLoss,targetPrice:takeProfit})} onPositionClose={({positionId},key)=>close(key,positionId)}/>
+       virtualPresets={ticket.quantityPresets} onOrderModify={(p,k)=>chartAction('modify',p,k)} onOrderQuantityClick={(p,k)=>chartAction('quantity',p,k)} onOrderQuantityDrag={(p,k)=>chartAction('split',p,k)} onOrderCancel={(p,k)=>chartAction('cancel',p,k)} onOrderStopAdd={(p,k)=>chartAction('stopAdd',p,k)}
+       onPositionModify={(p,k)=>chartAction('position',p,k)} onPositionClose={({positionId},key)=>close(key,positionId)}/>
      </div>
      <div className="shrink-0 border-t border-border px-3 py-2 space-y-1">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
@@ -704,7 +788,9 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
      </div>
      {goingTo&&<div role="status" className="absolute z-40 top-12 right-3 max-w-[90%] flex items-center gap-3 rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary shadow-lg">Preparing scheduled jump… <button type="button" className="text-accent underline whitespace-nowrap" onClick={()=>{stopGoTo.current=true;}}>Stop Go to</button></div>}
     </>} sidebar={<>
-     <TradingOrderPanel {...ticketProps}/>
+     <TradingOrderPanel marketLabel={market?.label} compactPositions
+      headerAction={<CloseAllButton onCloseAll={closeAll} disabled={savingExit||finished||failed||(!positions.length&&!orders.length)}/>}
+      exitRow={<PracticeExitRow virtual key={active.instrument} stop={exitFields.stop} target={exitFields.target} onStop={stop=>setExitDraft({...exitFields,stop})} onTarget={target=>setExitDraft({...exitFields,target})} onSave={saveExits} tickValue={spec.tickSize*spec.pointValue} quantity={ticket.quantity}/>} {...ticketProps}/>
      <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel} compactMarkDetails/>
      <PropRulesCard prop={session.prop} state={state} failed={failed} onRequestPayout={ready&&!playing?status=>{setPayoutError('');setPayoutDraft({max:status.payout.max,minimum:status.payout.minimum,split:status.payout.split,amount:String(status.payout.max)});}:null}/>
      {/* An intermediate merged frame can belong to another market. This is
@@ -718,6 +804,7 @@ function PersistentMultiMarketWorkspace({session:givenSession,datasets,onExit,se
     </>}/>
    <TradingWorkspaceHistory title={'Trade history · '+state.trades.length+' closed'}><ReplayTradeHistory trades={state.trades} session={session} showMarket onReview={reviewTrade} reviewDisabled={!ready||!flat} reviewRefresh={reviewRefresh}/></TradingWorkspaceHistory>
   </>}
+  {visible&&editing&&<VirtualOrderEditor {...editing} label={loaded?.markets.find(x=>x.key===editing.key)?.label} spec={INSTRUMENT_SPECS[marketBook(state,editing.key).instrument]} presets={ticket.quantityPresets} resizable={!editing.order.exitRole&&!marketBook(state,editing.key).position&&workingOrders(marketBook(state,editing.key)).length===1} onApply={applyEdit} onClose={()=>setEditing(null)}/>}
   <ReplayRiskNotice notice={notice} onAcknowledge={()=>{noticeRef.current=null;setNotice(null);}} modalReady={visible&&!busy&&!review}/>
   {visible&&payoutDraft&&<AppModal title="Request payout" busy={payoutBusy} onCancel={()=>{if(!payoutBusy)setPayoutDraft(null);}}><form className="space-y-3 text-sm" onSubmit={async e=>{
    e.preventDefault();if(payoutBusy)return;setPayoutBusy(true);setPayoutError('');

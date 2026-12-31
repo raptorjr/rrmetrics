@@ -7,6 +7,7 @@ const {validatePositionBracket}=require('./replayDynamicBrackets');
 const {MLL_EXIT}=require('./propCombineRules');
 // Forced exits at an account failure: cash exhausted, or a prop Combine's MLL.
 const LIQUIDATION=['Account capital exhausted',MLL_EXIT];
+const {validExits}=require('./replayOrderExits');
 const whole=n=>Number.isSafeInteger(n)&&n>=0;
 const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const price=x=>Number.isFinite(x)&&x>0;
@@ -44,6 +45,8 @@ function reconcile(t,source,open,sequence,clock){
    ||t.revealedAt>clock||(t.rMultiple!=null&&!Number.isFinite(t.rMultiple)))fail('Completed trade does not reconcile with its fills.');
  }
 }
+// An entry placed while flat that now waits against the open position.
+const against=(b,o)=>o.intent==='entry'&&o.positionId===null&&!!b.position&&b.position.direction!==o.direction;
 function validateMarketExecution(checkpoint,trades){
  if(!object(checkpoint)||![2,3].includes(checkpoint.version)||!object(checkpoint.cursor)||checkpoint.cursor.version!==1
   ||!whole(checkpoint.cursor.clock)||!whole(checkpoint.orderSequence)||!Array.isArray(checkpoint.cursor.sources)
@@ -98,16 +101,17 @@ function validateMarketExecution(checkpoint,trades){
   for(const o of workingOrders(b)){
    if(!object(o)||o.marketKey!==s.key||o.instrument!==s.instrument||!side(o.direction)||!qty(o.quantity)
     ||!['limit','stop_market'].includes(o.type)||!price(o.triggerPrice)||!level(o.stopPrice)||!level(o.targetPrice)
-    ||validateReplayQuantity(b.position,o.direction,o.quantity))fail('Invalid working order.');
+    ||!(against(b,o)&&queued)&&validateReplayQuantity(b.position,o.direction,o.quantity))fail('Invalid working order.');
    unique(o.id);
    if(queued){
     const orderNumber=Number(o.id.slice(7));
     if(orderNumber<=previousOrder||!['entry','reduce'].includes(o.intent)||!Object.hasOwn(o,'positionId')||
-     (o.positionId!==null&&o.positionId!==b.position?.id)||o.intent!==orderIntent(b.position,o.direction))fail('Invalid working order queue identity or intent.');
+     (o.positionId!==null&&o.positionId!==b.position?.id)||!against(b,o)&&o.intent!==orderIntent(b.position,o.direction))fail('Invalid working order queue identity or intent.');
     previousOrder=orderNumber;
+    if(Object.hasOwn(o,'exits')&&(o.intent!=='entry'||!validExits(o.exits)))fail('Invalid planned SL or TP.');
    }else if((o.positionId??null)!==(b.position?.id??null))fail('Invalid working order.');
   }
-  if(queued&&reconcileWorkingOrders(b.position,b.pendingOrders).cancelled.length)fail('Working orders exceed available position capacity.');
+  if(queued&&reconcileWorkingOrders(b.position,b.pendingOrders,{opposite:true}).cancelled.length)fail('Working orders exceed available position capacity.');
  });
  let lastReveal=-Infinity;
  for(const t of trades){

@@ -54,12 +54,17 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
   // A local SSE heartbeat says nothing about the upstream socket. Probe
   // only a silent server ws transport. A pong is never a price or event.
   let probing=false;
-  const inbound=()=>{lastFrame=Date.now();probing=false;};
+  // Server only: ask sooner than that whether a silent line still answers.
+  // The short limit applies only once this line has answered a ping before.
+  let quickPing,probeAt=null,answers=false,pingMs=null;
+  const inbound=()=>{lastFrame=Date.now();probing=false;probeAt=null;};
+  const pong=()=>{answers=true;if(probeAt!==null)pingMs=Date.now()-probeAt;inbound();};
+  const probe=()=>{if(probeAt===null)probeAt=Date.now();socket.ping();};
   const pending=new Map();
   function finish(reason){
-   if(closed)return;failure=safeError(reason);terminal=safeHubFailure(reason);closed=true;clearTimeout(timer);clearInterval(ping);
+   if(closed)return;failure=safeError(reason);terminal=safeHubFailure(reason);closed=true;clearTimeout(timer);clearInterval(ping);clearInterval(quickPing);
    signal?.removeEventListener('abort',abort);
-   socket?.off?.('pong',inbound);
+   socket?.off?.('pong',pong);
    for(const p of pending.values()){clearTimeout(p.timer);p.reject(reason);}
    pending.clear();
    if(socket&&(socket.readyState===0||socket.readyState===1||socket.readyState===2)){try{if(typeof socket.terminate==='function')socket.terminate();else if(socket.readyState!==2)socket.close();}catch{}}
@@ -88,7 +93,7 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
    finish(reason);response.destroy?.();
   });
   const probeMarket=hub==='market'&&typeof socket.ping==='function'&&typeof socket.on==='function';
-  if(probeMarket)socket.on('pong',inbound);
+  if(probeMarket)socket.on('pong',pong);
   socket.onclose=e=>finish(fault('WebSocket closed (code '+(Number.isInteger(e.code)?e.code:0)+')'));
   socket.onmessage=e=>{
    try{
@@ -103,12 +108,17 @@ function openHub(hub,token,signal,onEvent,WebSocketImpl=WebSocket){
        try{
         if(probeMarket&&quiet>=45000){
          if(probing){finish(fault('Market stream heartbeat timed out'));return;}
-         probing=true;socket.ping();
+         probing=true;probe();
         }
         send({type:6});
        }catch{finish(fault('WebSocket ping failed'));}
       },15000);
-      resolve({invoke,close,isOpen:()=>!closed,failureReason:()=>failure,terminal:()=>terminal});continue;
+      if(probeMarket)quickPing=setInterval(()=>{
+       const at=Date.now();
+       if(answers&&probeAt!==null&&at-probeAt>=10000){finish(fault('Market stream heartbeat timed out'));return;}
+       if(probeAt===null&&at-lastFrame>=4500)try{probe();}catch{finish(fault('WebSocket ping failed'));}
+      },5000);
+      resolve({invoke,close,health:()=>({silentMs:Math.max(0,Date.now()-lastFrame),answers,pingMs}),isOpen:()=>!closed,failureReason:()=>failure,terminal:()=>terminal});continue;
      }
      if(frame?.type===3){
       const p=pending.get(frame.invocationId);

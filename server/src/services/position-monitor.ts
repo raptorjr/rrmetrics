@@ -50,6 +50,9 @@ export function monitorCloseAt(symbol:string,now:number):number|null{
  return after&&!after.tradingOpen&&after.tradingNextAt-t.tradingNextAt<HOUR?null:t.tradingNextAt;
 }
 const HOUR=3600000;
+// A device that shows the account reports every 4 seconds while it is visible.
+const WATCH_MS=10000,MAX_VIEWS=100;
+type Watch={device:string;source:string;accounts:number[];at:number};
 export class PositionMonitor{
  readonly push:PushStore;
  private timer:ReturnType<typeof setInterval>|null=null;
@@ -57,6 +60,7 @@ export class PositionMonitor{
  private startedAt:number|null=null;
  private states=new Map<string,MonitorState>();
  private prices=new Map<string,{price:number|null;at:number;next:number}>();
+ private watches=new Map<string,Watch>();
  constructor(private db:Db,encryptionKey:string,private source:AccountSource|null=null,private origin=()=>configuredDeviceSite()?.origin??null,
   private liveEnabled=()=>!!readLiveAccessDigest(),private now=Date.now,private send:typeof fetch=fetch){
   new DeviceAuthStore(db);this.push=new PushStore(db,encryptionKey);
@@ -170,6 +174,24 @@ export class PositionMonitor{
    if(result.check)this.source?.check(scope);
   }
  }
+ // A device says which accounts it has on screen; none means it stopped.
+ // Kept in memory only. Returns whether there is any message to hold back.
+ watching(owner:string,origin:string,sourceId:string,endpoint:unknown,view:string,accounts:number[]){
+  const now=this.now(),device=this.push.list(owner,origin,endpoint).currentId;
+  for(const [k,w] of this.watches)if(now-w.at>WATCH_MS)this.watches.delete(k);
+  if(!device)return false;
+  const key=device+'\n'+view,needed=this.grants().some(g=>g.owner===owner&&g.source_id===sourceId&&g.options.exits);
+  if(!needed||!accounts.length)this.watches.delete(key);
+  else if(this.watches.has(key)||this.watches.size<MAX_VIEWS)this.watches.set(key,{device,source:sourceId,accounts,at:now});
+  return needed;
+ }
+ // An SL or TP hit is not news on a device that shows the account. It must
+ // have reported after the hit: a phone locked just before still gets it.
+ private seenThere(d:Delivery,now:number):'seen'|'unsure'|null{
+  const account=Number(/^fill:(\d+):\d+:\d+$/.exec(d.key)?.[1]??NaN);
+  const views=[...this.watches.values()].filter(w=>w.device===d.device_id&&w.source===d.source_id&&w.accounts.includes(account)&&now-w.at<=WATCH_MS);
+  return !views.length?null:views.some(w=>w.at>d.created_at)?'seen':'unsure';
+ }
  // A retry of a problem that is over by now would only alarm.
  private wanted(d:Delivery){
   if(!this.current(d))return false;
@@ -183,6 +205,8 @@ export class PositionMonitor{
   await Promise.all(rows.filter(d=>!devices.has(d.device_id)&&devices.add(d.device_id)).map(async d=>{
    const save=(status:string,next=now)=>this.db.prepare('UPDATE rr_position_deliveries SET status=?,next_at=? WHERE message_id=? AND device_id=?').run(status,next,d.message_id,d.device_id);
    if(d.origin!==origin||!this.wanted(d)){save('skipped');return;}
+   const seen=this.seenThere(d,now);
+   if(seen){if(seen==='seen')save('watched');else save('pending',now+500);return;}
    this.db.prepare('UPDATE rr_position_deliveries SET attempts=attempts+1 WHERE message_id=? AND device_id=?').run(d.message_id,d.device_id);
    const outcome=await this.push.message(d.owner,d.origin,d.device_id,{title:d.title,body:d.body,tag:'rr-monitor-'+d.id},Math.floor((d.expires_at-now)/1000),()=>this.current(d),this.send,this.now()).catch(()=>'failed');
    if(outcome==='accepted'||outcome==='expired'||outcome==='unavailable'){save(outcome==='expired'?'failed':outcome);return;}
