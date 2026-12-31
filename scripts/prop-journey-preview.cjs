@@ -35,6 +35,7 @@ async function run(){
     if(p==='/api/prop/rule-sets'&&request.method()==='POST'){const created={id:'own-1',version:1,builtIn:false,name:body.name,rules:body.rules};state.own=[created];return route.fulfill({status:201,json:{ruleSet:created}});}
     if(p==='/api/prop/rule-sets')return route.fulfill({json:{ruleSets:[...ruleSets,...(state.own??[])]}});
     if(p==='/api/prop/journeys'&&request.method()==='GET')return route.fulfill({json:{journeys:state.journeys}});
+    if(request.method()==='DELETE'&&p==='/api/prop/journeys/j1'){posts.push([p,'DELETE']);state.journeys=[];return route.fulfill({json:{deleted:true,accounts:3}});}
     if(p==='/api/prop/journeys'){state.journeys=[journey({name:body.name})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s1',name:body.name+' · Combine 1'}}});}
     if(p.endsWith('/reset')){state.journeys=[journey({canReset:false,budgetLeft:902,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'failed',tradingDays:4},{accountId:'a2',stage:'combine',attempt:2,status:'active',tradingDays:0}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'s2',name:'Topstep 50K · Combine 2'}}});}
     if(p.endsWith('/xfa')){state.journeys=[journey({xfaPending:false,canStartXfa:false,accounts:[{accountId:'a1',stage:'combine',attempt:1,status:'passed'},{accountId:'x1',stage:'xfa',attempt:1,status:'active',payoutPath:body.payoutPath}]})];return route.fulfill({status:201,json:{journey:state.journeys[0],session:{id:'x1',name:'Topstep 50K · XFA 1'}}});}
@@ -115,12 +116,15 @@ async function run(){
    await page.locator('[data-created]').getByText('Combine 2').waitFor();
    await list.getByText('$902').waitFor();
    await list.getByText('Failed after 4 trading days · Maximum Loss Limit').waitFor();
-   await list.getByRole('button',{name:'Add money'}).click();
+   // Scroll first: the menu closes when its row scrolls, as it should for a person.
+   const openMenu=async name=>{const b=list.getByRole('button',{name});await b.scrollIntoViewIfNeeded();await page.waitForTimeout(150);await b.click();};
+   const journeyMenu=async item=>{await openMenu('Actions for Topstep 50K');await page.getByRole('group',{name:'Journey actions'}).getByRole('button',{name:item}).click();};
+   await journeyMenu('Add money');
    await page.getByRole('dialog').getByLabel('Amount ($)').fill('100');
    await page.getByRole('dialog').getByRole('button',{name:'Add',exact:true}).click();
    await list.getByText('$1,002').waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/deposit',{amount:100}]);
-   await list.getByRole('button',{name:'Summary'}).click();
+   await journeyMenu('Summary');
    const summary=page.getByRole('dialog');
    await summary.getByText('Pass rate').waitFor();await summary.getByText('Combine 1, first month').waitFor();
    await summary.getByRole('region',{name:'Combines'}).getByText('0 passed · 1 failed').waitFor();
@@ -145,11 +149,12 @@ async function run(){
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/xfa',{payoutPath:'consistency'}]);
    await list.getByText('XFA 1 · Consistency').waitFor();
    // Close the XFA by hand, after a confirmation.
-   await list.getByRole('button',{name:'Close XFA'}).click();
+   await openMenu(/^Actions for XFA 1/);
+   await page.getByRole('group',{name:'Actions'}).getByRole('button',{name:'Close XFA'}).click();
    await page.getByRole('dialog').getByRole('button',{name:'Close XFA'}).click();
    await list.getByText(/^Closed after/).waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/close-xfa',{accountId:'x1'}]);
-   assert.equal(await list.getByRole('button',{name:'Close XFA'}).count(),0);
+   assert.equal(await list.getByRole('button',{name:/^Actions for XFA 1 · Consistency/}).count(),0,'no menu items left for a closed XFA');
    // A lost XFA without a payout offers Back2Funded.
    state.journeys=[{...state.journeys[0],accounts:state.journeys[0].accounts.map(a=>a.accountId==='x1'?{...a,status:'failed',back2Funded:{fee:599,ready:true,left:2}}:a)}];
    await page.evaluate(()=>window.dispatchEvent(new Event('prop-reload')));
@@ -158,6 +163,13 @@ async function run(){
    await page.getByRole('dialog').getByRole('button',{name:'Reactivate · $599'}).click();
    await list.getByText('XFA 1 · Back2Funded 1 · Consistency').waitFor();
    assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1/back2funded',{accountId:'x1'}]);
+   // Delete the whole journey from its menu, after a confirmation naming what goes.
+   await journeyMenu('Delete journey');
+   await page.getByRole('dialog').getByText(/This deletes the whole journey: \d+ Combines? and \d+ XFAs? with their trades/).waitFor();
+   await shot('7-delete-journey');
+   await page.getByRole('dialog').getByRole('button',{name:'Delete journey'}).click();
+   await list.locator('[data-prop-journey]').waitFor({state:'detached'});
+   assert.deepEqual(posts.at(-1),['/api/prop/journeys/j1','DELETE']);
    // Account switcher in the Virtual view (desktop only, like Virtual Trading).
    if(name==='desktop'){
    const selection=async()=>JSON.parse(await page.locator('[data-selection]').textContent());

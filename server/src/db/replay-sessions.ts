@@ -546,6 +546,21 @@ export function deleteReplayAccount(db:Db,owner:string,accountId:string,input:un
     return {deleted:true as const};
   })();
 }
+// Delete a whole prop journey: every Combine and XFA with its months, trades
+// and drawings, then the journey with its budget, fees and payouts.
+export function deletePropJourney(db:Db,owner:string,journeyId:string){
+  return db.transaction(()=>{
+    const journey=db.prepare('SELECT id FROM prop_journeys WHERE id=? AND user_id=?').get(journeyId,owner);
+    if(!journey)return {error:'Journey not found.',status:404} as const;
+    const accounts=(db.prepare('SELECT account_id FROM prop_accounts WHERE journey_id=?').all(journeyId) as {account_id:string}[]).map(r=>r.account_id);
+    for(const accountId of accounts){
+      for(const row of accountRows(db,owner,accountId))db.prepare('DELETE FROM replay_sessions WHERE id=? AND user_id=?').run(row.id,owner);
+      db.prepare('DELETE FROM replay_accounts WHERE id=? AND user_id=?').run(accountId,owner);
+    }
+    db.prepare('DELETE FROM prop_journeys WHERE id=? AND user_id=?').run(journeyId,owner);
+    return {deleted:true as const,accounts:accounts.length};
+  })();
+}
 export function saveReplaySession(db: Db, owner: string, session: string, input: unknown) {
   if (!record(input) || !integer(input.revision) || !record(input.checkpoint) || !Array.isArray(input.trades)) return { error:'Invalid checkpoint.', status:400 } as const;
   const c = input.checkpoint, trades = input.trades;

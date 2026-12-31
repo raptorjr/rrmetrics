@@ -1,3 +1,9 @@
+## Virtual Trading row menus and Delete journey (2026-12-31)
+
+- Prop journeys, their Combines/XFAs and virtual accounts use the same "…" menu as backtest sessions instead of loose links and buttons (shared `ActionMenu`)
+- Journey menu: Summary, Add money, **Delete journey**; Combine/XFA menu: Statistics, Close XFA; virtual account menu: Statistics, Delete
+- Delete journey asks first, then removes all its Combines and XFAs (months, trades, drawings) and its budget, fees and payouts; `DELETE /api/prop/journeys/:id`
+
 ## Virtual account switcher: grouped by journey, account and backtests (2026-12-31)
 
 - The Virtual view's account switcher groups accounts instead of one flat "Virtual accounts" list: a group per prop journey (Combines and XFAs as children), a group per virtual account (years as children, setting the Year filter) and one Backtesting group for traditional backtest sessions

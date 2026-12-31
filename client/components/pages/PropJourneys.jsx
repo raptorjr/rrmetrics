@@ -2,6 +2,7 @@ const React=require('react');
 const {useState,useEffect,useRef}=React;
 const {AppModal,useConfirm}=require('../shared/AppModal');
 const InfoTooltip=require('../shared/InfoTooltip');
+const ActionMenu=require('../shared/ActionMenu');
 const {authFetch}=require('../../helper');
 const {journeySummary}=require('../../utils/propJourneySummary');
 const {toDraft}=require('../../utils/propRuleSetDraft');
@@ -136,10 +137,7 @@ function usePropJourneyActions({disabled,onOpened,onChanged}){
  // Per-account actions on a journey's child row: close an active XFA by
  // hand (for example to free a place), or reactivate a lost one (Back2Funded).
  const accountActions=(j,a)=>{
-  if(!j||a.stage!=='xfa')return null;
-  if(a.status==='active')return <button type="button" className="text-xs text-text-secondary underline disabled:opacity-40" disabled={disabled||busy} onClick={()=>void run(async()=>{
-   if(!(await askConfirm({title:'Close '+accountLabel(a)+'?',message:'The XFA becomes read-only. Its trades and payouts stay in the journey.',danger:true,confirmLabel:'Close XFA'})))return;
-   await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/close-xfa',{accountId:a.accountId});onChanged();})}>Close XFA</button>;
+  if(!j||a.stage!=='xfa'||a.status==='active')return null;
   if(!a.back2Funded)return null;
   const b=a.back2Funded,full=j.maxXfas!=null&&j.activeXfas>=j.maxXfas;
   return <button type="button" className={primary+small} title={full?'Most XFAs at once ('+j.maxXfas+') reached. Close an XFA first.':b.ready?undefined:'The budget does not cover Back2Funded.'} disabled={disabled||busy||!b.ready} onClick={()=>void run(async()=>{
@@ -151,8 +149,7 @@ function usePropJourneyActions({disabled,onOpened,onChanged}){
   {j.xfaPending&&<button type="button" className={primary+small} title={limitHint(j)} disabled={disabled||busy||!j.canStartXfa} onClick={()=>{setPayoutPath('standard');setXfaFor(j);}}>Start XFA{j.fees.activation>0?' · '+money(j.fees.activation):''}</button>}
   {j.newCombineReady===false&&j.xfaLimitReached&&!j.xfaPending&&<span className="text-xs text-text-secondary">{limitHint(j)}</span>}
   {j.canNewCombine&&<button type="button" className={primary+small} disabled={disabled||busy} onClick={()=>run(async()=>{const r=await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/new-combine');onChanged();onOpened(r.session);})}>New Combine · {money(j.fees.price)}</button>}
-  <button type="button" className={secondary+small} disabled={disabled||busy} onClick={()=>{setAmount('');setDeposit(j);}}>Add money</button>
-  <button type="button" className={secondary+small} onClick={()=>setSummary(j)}>Summary</button>
+  {menu(j)}
  </div>;
  const modals=<>
   {summary&&<PropJourneySummary journey={summary} onClose={()=>setSummary(null)}/>}
@@ -168,7 +165,22 @@ function usePropJourneyActions({disabled,onOpened,onChanged}){
    <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={()=>setDeposit(null)}>Cancel</button><button className={primary} disabled={busy||!(Number(amount)>0)}>Add</button></div>
   </form></AppModal>}
  </>;
- return {actions,modals,accountActions};
+
+ // Menu items for a Combine or XFA row.
+ const accountMenu=(j,a)=>[{label:'Close XFA',icon:'close',hidden:!j||a.stage!=='xfa'||a.status!=='active',onSelect:()=>void run(async()=>{
+  if(!(await askConfirm({title:'Close '+accountLabel(a)+'?',message:'The XFA becomes read-only. Its trades and payouts stay in the journey.',danger:true,confirmLabel:'Close XFA'})))return;
+  await post('/api/prop/journeys/'+encodeURIComponent(j.id)+'/close-xfa',{accountId:a.accountId});onChanged();})}];
+ const deleteJourney=j=>void run(async()=>{
+  const combines=j.accounts.filter(a=>a.stage==='combine').length,xfas=j.accounts.length-combines;
+  const parts=[combines&&combines+' '+(combines===1?'Combine':'Combines'),xfas&&xfas+' '+(xfas===1?'XFA':'XFAs')].filter(Boolean).join(' and ');
+  if(!(await askConfirm({title:'Delete '+j.name+'?',message:'This deletes the whole journey'+(parts?': '+parts+' with their trades and drawings,':'')+' and its budget, fees and payouts. It cannot be undone.',danger:true,confirmLabel:'Delete journey'})))return;
+  await request('/api/prop/journeys/'+encodeURIComponent(j.id),{method:'DELETE'});onChanged();});
+ const menu=j=><ActionMenu label={'Actions for '+j.name} title="Journey actions" disabled={disabled||busy} items={[
+  {label:'Summary',icon:'summary',onSelect:()=>setSummary(j)},
+  {label:'Add money',icon:'money',onSelect:()=>{setAmount('');setDeposit(j);}},
+  {label:'Delete journey',icon:'delete',tone:'danger',onSelect:()=>deleteJourney(j)},
+ ]}/>;
+ return {actions,modals,accountActions,accountMenu};
 }
 
 // Journey summary: what the prop path cost and paid, and how the Combines
