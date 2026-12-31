@@ -1,3 +1,7 @@
+## Removed: Multi-market preview (2026-12-31)
+
+- The **Multi-market preview** item in a backtest session's menu and its temporary, unsaved workspace are removed; it was an acceptance tool from before multi-market trading was part of normal Virtual Trading
+
 ## Virtual Trading row menus and Delete journey (2026-12-31)
 
 - Prop journeys, their Combines/XFAs and virtual accounts use the same "…" menu as backtest sessions instead of loose links and buttons (shared `ActionMenu`)

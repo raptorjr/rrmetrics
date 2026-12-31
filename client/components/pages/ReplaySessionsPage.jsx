@@ -6,7 +6,6 @@ const ActionMenu = require('../shared/ActionMenu');
 const { authFetch } = require('../../helper');
 const { replaySessionRangeChoices, getSessionMarkets } = require('../../utils/historicalReplay');
 const Workspace = require('./BacktestingReplayWorkspace').default;
-const MultiMarketPreviewWorkspace=require('./MultiMarketPreviewWorkspace');
 const PersistentMultiMarketWorkspace=require('./PersistentMultiMarketWorkspace');
 const {usePersistentMultiMarket}=require('../../utils/persistentMultiMarketWorkspace');
 const ReplayTradeHistory = require('../shared/ReplayTradeHistory');
@@ -35,7 +34,6 @@ async function compatibleReplaySession(session){
 function SessionActions({session,disabled,onAction,onStatistics,onHistory}){
   const action=kind=>onAction(kind,session);
   return <ActionMenu label={'Actions for '+session.name} title="Session actions" disabled={disabled} items={[
-    {label:'Multi-market preview',tone:'accent',hidden:session.mode!=='backtest',onSelect:()=>action('multiMarketPreview')},
     {label:'Statistics',icon:'statistics',hidden:session.mode==='practice'||!onStatistics,onSelect:()=>onStatistics(session.accountId)},
     {label:'Trade history',icon:'history',onSelect:()=>onHistory(session.id)},
     {label:'Rename',icon:'rename',hidden:session.mode==='practice',onSelect:()=>action('rename')},
@@ -46,7 +44,7 @@ function ReplaySessionsPage({onStatistics,visible=true}) {
   const [sessions,setSessions] = useState([]), [datasets,setDatasets] = useState([]);
   const [active,setActive] = useState(null), [creating,setCreating] = useState(false), [busy,setBusy] = useState(true);
   const [error,setError] = useState(''), [filter,setFilter] = useState('all');
-  const [history,setHistory]=useState(null),[preview,setPreview]=useState(null);
+  const [history,setHistory]=useState(null);
   const [riskProfiles,setRiskProfiles]=useState([]),[riskChoice,setRiskChoice]=useState('unrestricted:1'),[riskLoadError,setRiskLoadError]=useState('');
   const loadRiskProfiles=()=>{setRiskLoadError('');return riskRequest().then(d=>setRiskProfiles(d.profiles)).catch(e=>{setRiskProfiles([]);setRiskLoadError(e.message);});};
   const [collapsed,setCollapsed]=useState({});
@@ -90,7 +88,7 @@ function ReplaySessionsPage({onStatistics,visible=true}) {
   // but never reload or replace an open replay session during navigation.
   const wasVisible=useRef(visible);
   useEffect(()=>{
-    if(visible&&!wasVisible.current&&!active&&!preview&&!history)void load();
+    if(visible&&!wasVisible.current&&!active&&!history)void load();
     wasVisible.current=visible;
   },[visible]);
   useEffect(()=>{
@@ -132,7 +130,6 @@ function ReplaySessionsPage({onStatistics,visible=true}) {
     } catch(e) {setError(e.message);} finally {setBusy(false);}
   };
   const openAction=(kind,session)=>{
-    if(kind==='multiMarketPreview'){if(session.mode==='backtest')setPreview(session);return;}
     setActionError('');setRenameName(session.name);setAction({kind,session});
   };
   const openAccountDelete=group=>{setActionError('');setAction({kind:'deleteAccount',group,sessions:sessions.filter(s=>s.accountId===group.id)});};
@@ -189,7 +186,6 @@ function ReplaySessionsPage({onStatistics,visible=true}) {
     if(session.sealed||session.status==='completed'||session.accountStatus==='depleted')throw Error('This session is read-only. Open its trade history from the session list.');
     setActive(await compatibleReplaySession(session));
   };
-  if(preview)return <MultiMarketPreviewWorkspace visible={visible} key={preview.id} session={preview} datasets={datasets} onExit={()=>setPreview(null)}/>;
   if(active&&usePersistentMultiMarket(datasets,active))return <PersistentMultiMarketWorkspace visible={visible} key={active.id} session={active} datasets={datasets} sessions={sessions.filter(s=>s.mode===active.mode&&!s.sealed&&s.status!=='completed'&&s.accountStatus!=='depleted')} onSwitchSession={switchSession} onExit={()=>{setActive(null);void load();}}/>;
   if(active) return <Workspace visible={visible} key={active.id} session={active} sessions={sessions.filter(s=>s.mode===active.mode&&!s.sealed&&s.status!=='completed'&&s.accountStatus!=='depleted')} onSwitchSession={switchSession} onExit={()=>{setActive(null);void load();}}/>;
   if(history)return <div className="space-y-4 p-6 lg:p-8">

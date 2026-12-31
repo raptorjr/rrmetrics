@@ -101,12 +101,11 @@ test('automatic replay saves are silent on success but retain failure and partia
 test('Virtual workspace stays mounted independently of page selection and pauses while hidden',()=>{
  const app=fs.readFileSync(path.join(__dirname,'../trades.jsx'),'utf8');
  const legacy=fs.readFileSync(path.join(__dirname,'../components/pages/BacktestingReplayWorkspace.jsx'),'utf8');
- const preview=fs.readFileSync(path.join(__dirname,'../components/pages/MultiMarketPreviewWorkspace.jsx'),'utf8');
  const sessions=fs.readFileSync(path.join(__dirname,'../components/pages/ReplaySessionsPage.jsx'),'utf8');
  assert.ok(app.includes("return null; // Stable Virtual host is rendered independently below."));
  assert.ok(app.includes("(virtualVisited||currentPage==='backtesting')&&<div data-virtual-host hidden="));
  assert.ok(app.includes("inert={currentPage!=='backtesting'||displayPreferences.loading?true:undefined}"));
- for(const workspace of [source,legacy,preview]){
+ for(const workspace of [source,legacy]){
   assert.ok(workspace.includes('visible=true'));
   assert.ok(workspace.includes('visibleRef.current=visible'));
   assert.ok(workspace.includes('data-replay-workspace="true" className="relative min-w-0'));
@@ -118,5 +117,4 @@ test('Virtual workspace stays mounted independently of page selection and pauses
  assert.ok(source.includes('canContinue:()=>mounted.current&&visibleRef.current'));
  assert.ok(source.includes('if(visibleRef.current&&!closing.current&&readyNow()&&!lock.current)void saveRef.current(false)'));
  assert.ok(legacy.includes('if(!visible){setIsPlaying(false)'));
- assert.ok(preview.includes('if(!visible)setPlaying(false)'));
 });
