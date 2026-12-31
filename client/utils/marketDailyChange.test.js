@@ -169,3 +169,31 @@ test('subsecond live updates do not alternate with unavailable at a rounded cloc
  const rollover=ts('2026-12-09T23:01:00Z');
  assert.equal(marketDailyChange({market:exact,series:{...series,dailyChangeObservation:{ms:rollover*1000,receivedAt:rollover*1000,price:105}},live:true,at:rollover}),null);
 });
+
+test('the last daily change stays from the close until the next opening, over breaks, weekends and holidays',()=>{
+ const exact={...market,key:'CON.F.US.MGC.G27'};
+ const day=(close,reopen,extra={})=>{
+  const end=ts(close),series={market:exact,status:'Market closed · waiting for scheduled reopening',sessionQuote:{ms:(end-600)*1000,previousClose:100},dailyChangeObservation:{ms:(end-5)*1000,price:103,receivedAt:(end-5)*1000},...extra};
+  const read=at=>marketDailyChange({market:exact,series,live:true,at});
+  for(const at of [end,end+20,ts(reopen)-1]){const r=read(at);assert.equal(r?.percent,3,close+' at '+at);assert.equal(r.stale,undefined);}
+  assert.equal(read(ts(reopen)),null,'a new session waits for its own reference');
+ };
+ day('2026-12-09T22:00:00Z','2026-12-09T23:00:00Z'); // daily break
+ day('2026-12-11T22:00:00Z','2026-12-13T23:00:00Z'); // weekend
+ day('2026-12-31T22:00:00Z','2027-01-03T23:00:00Z'); // New Year's Day
+});
+test('a page opened after the close uses the saved session, and never one from an earlier session',()=>{
+ const exact={...market,key:'CON.F.US.MGC.G27'},end=ts('2026-12-31T22:00:00Z'),at=end+7200;
+ const saved={contractId:exact.key,previousClose:100,referenceMs:(end-60)*1000,price:102,priceMs:(end-60)*1000};
+ const read=series=>marketDailyChange({market:exact,series:{status:'REST candles',receivedAt:at*1000,...series},live:true,at});
+ assert.equal(read({savedDayChange:saved}).percent,2);
+ // The server stopped listening earlier that day: the last candle is newer.
+ assert.equal(read({savedDayChange:{...saved,priceMs:(end-7200)*1000},candles:[{time:end-60,close:104}]}).percent,4);
+ // A page that slept since the afternoon does not beat the server's last price.
+ assert.equal(read({savedDayChange:saved,dailyChangeObservation:{ms:(end-9000)*1000,price:90},candles:[{time:end-9000,close:90}]}).percent,2);
+ assert.equal(read({savedDayChange:{...saved,referenceMs:(end-2*86400)*1000}}),null);
+ assert.equal(read({savedDayChange:{...saved,priceMs:(end-2*86400)*1000}}),null);
+ // A quote after the close may already carry the next reference.
+ assert.equal(read({savedDayChange:saved,sessionQuote:{ms:(end+30)*1000,previousClose:103}}).percent,2);
+ assert.equal(read({candles:[{time:end-60,close:104}]}),null,'candles alone never replace the provider reference');
+});

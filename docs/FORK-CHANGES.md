@@ -1,3 +1,10 @@
+## The daily change stays after the close (2027-01-01)
+
+- Owner request: the percentage beside the market in Live turned into a dash when the exchange closed, while TopstepX kept showing it. The last one now stays until the next opening, over the daily break, weekends and holidays.
+- It is still the provider's own reference: the server saves each contract's previous close and last price while a price stream runs (`projectx_day_changes`, at most every 30 seconds), because a page opened after the close has no stream. `market-day-changes` returns them without a provider request, and the browser asks only while the market is closed.
+- Readings count only from the session that just ended. If the server stopped listening before the close, the last candle gives the price. Without a saved reference it stays a dash; candles never replace the reference.
+- Display only, never an order price. At the opening it waits for the new session's own reference.
+
 ## Virtual has Live's drawing tools and chart bars (2026-12-31)
 
 - Owner request: Live is the template, and Virtual copies everything that is possible.

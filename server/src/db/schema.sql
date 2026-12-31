@@ -801,6 +801,18 @@ CREATE TABLE IF NOT EXISTS projectx_market_contracts (
 );
 CREATE INDEX IF NOT EXISTS idx_projectx_market_contracts_market
  ON projectx_market_contracts(broker_connection_id,market_key,last_seen_ms);
+
+-- Provider previous close and last price of the newest session, one row per
+-- contract. Shown as the daily change while the exchange is closed.
+CREATE TABLE IF NOT EXISTS projectx_day_changes (
+ broker_connection_id TEXT NOT NULL REFERENCES broker_connections(id) ON DELETE CASCADE,
+ contract_id TEXT NOT NULL,
+ previous_close REAL NOT NULL CHECK(previous_close>0),
+ reference_ms INTEGER NOT NULL,
+ price REAL NOT NULL CHECK(price>0),
+ price_ms INTEGER NOT NULL,
+ PRIMARY KEY(broker_connection_id,contract_id)
+);
 -- Append-only versioned roll-map metadata. No prices or historical bars
 -- are archived here. Each segment starts at a UTC instant; daily labels
 -- are explicit and separate. No implicit latest-version activation.

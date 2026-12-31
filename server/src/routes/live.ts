@@ -1139,6 +1139,17 @@ for(const kind of ['market-catalogue','market-bars','market-history-probe'] as c
  }finally{chartSlots.release(id,exclusive);if(delay>0||!chartSlots.busy(id))chartNext.set(id,Math.max(chartNext.get(id)??0,Date.now()+delay));}
 });
 
+// The last daily change of each contract, for a chart opened while the
+// exchange is closed. Saved prices only: no provider session or request.
+live.post('/api/live/market-day-changes',async c=>{
+ const body=await c.req.json().catch(()=>null),id=body?.connectionId;
+ if(typeof id!=='string'||!id||id.length>128)return c.json({error:'Select a TopstepX connection.'},400);
+ const db=c.get('db'),connection=await brokerDb.findById(db,id);
+ if(!connection||connection.owner!==c.get('user').id||connection.broker!=='projectx'||!liveProviderEnabled(db,id))return c.json({error:'Live connection unavailable.'},404);
+ if(!liveRequestAuthorized(c))return c.json({error:'Live access unavailable.'},403);
+ return c.json({changes:projectXMarketSessions.dayChanges(db).read(id)});
+});
+
 // Explicit chart stop, scoped to the authenticated owner and opaque view.
 live.post('/api/live/market-view-release',async c=>{
  const body=await c.req.json().catch(()=>null),id=body?.connectionId,view=body?.view;

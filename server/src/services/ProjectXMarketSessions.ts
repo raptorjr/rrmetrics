@@ -3,6 +3,7 @@ import type {Db} from '../db/connection';
 import {liveProviderEnabled} from '../db/live-preferences';
 import {validMirrorTokenExpiry} from './ProjectXAccountMirror';
 import {createProjectXMarketAdapter,type ProjectXMarketEnd} from './ProjectXSharedMarketAdapter';
+import {ProjectXDayChanges} from './ProjectXDayChanges';
 import {SharedMarketHub,type MarketAdapter,type MarketLease,type MarketSnapshotLease,type MarketNotice,type MarketScope} from './shared-market-hub';
 
 export function marketConnectionKey(username:string){return createHash('sha256').update(username.trim().toLowerCase()).digest('hex');}
@@ -26,7 +27,21 @@ type AdapterFactory=typeof createProjectXMarketAdapter;
 export class ProjectXMarketSessions{
  private sessions=new Map<string,Session>();
  private cooldowns=new Map<string,number>();
+ private days=new WeakMap<Db,ProjectXDayChanges>();
  constructor(private hub=new SharedMarketHub(),private factory:AdapterFactory=createProjectXMarketAdapter,private now=Date.now){}
+ dayChanges(db:Db){
+  let days=this.days.get(db);
+  if(!days)this.days.set(db,days=new ProjectXDayChanges(db));
+  return days;
+ }
+ // Every price passes here once, however many charts and alerts listen.
+ private observed(adapter:MarketAdapter,db:Db,sourceId:string):MarketAdapter{
+  const days=this.dayChanges(db);
+  return {...adapter,open:(scope,signal,emit)=>adapter.open(scope,signal,event=>{
+   try{days.observe(sourceId,event);}catch{/* display only: prices must keep flowing */}
+   emit(event);
+  })};
+ }
  cooldown(key:string){return Math.max(0,(this.cooldowns.get(key)??0)-this.now());}
  private backoff(key:string,ms:number){
   for(const [id,until] of this.cooldowns)if(until<=this.now())this.cooldowns.delete(id);
@@ -46,11 +61,11 @@ export class ProjectXMarketSessions{
   if(!s){
    if(this.sessions.size>=64)return null;
    const scope={owner,provider:'projectx',identity:key,sourceId};
-   const entry:Session={scope,version:encryptedToken,db,refs:0,end:null,adapter:this.factory({scope,token,authorized:providerAuthorized,onEnd:end=>{
+   const entry:Session={scope,version:encryptedToken,db,refs:0,end:null,adapter:this.observed(this.factory({scope,token,authorized:providerAuthorized,onEnd:end=>{
     entry.end=end;
     if(end.terminal?.code==='session-revoked')expireLiveProviderToken(db,sourceId,encryptedToken);
     if(end.terminal?.code==='rate-limited')this.backoff(key,end.terminal.retryAfterMs??60000);
-   }})};
+   }}),db,sourceId)};
    s=entry;this.sessions.set(key,s);
   }
   const entry=s;

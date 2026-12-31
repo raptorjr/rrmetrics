@@ -122,8 +122,20 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
  let markets=[],history={},streamed={},archives={},visible=[],started=false,stopped=false,cycle=null,restartTimer=null,closureTimer=null,revoked=false,startupTimer=null,starting=false,startupFailures=0,startupLayout=null;
  const recovery=createMarketReconnectPolicy(now);
  const alive=()=>!stopped&&!signal.aborted;
+ // The last session's daily change per contract, saved by the server. Asked
+ // for only while the exchange is closed, when no price stream is open.
+ let dayChanges=new Map(),dayRead=null;
+ const withDay=items=>Object.fromEntries(Object.entries(items).map(([symbol,item])=>{const saved=dayChanges.get(item.market?.key);return [symbol,saved&&item.savedDayChange!==saved?{...item,savedDayChange:saved}:item];}));
+ function readDayChanges(){
+  dayRead??=Promise.resolve().then(()=>request('market-day-changes',{},signal)).then(data=>{
+   if(!alive()||!Array.isArray(data?.changes))return false;
+   dayChanges=new Map(data.changes.filter(c=>typeof c?.contractId==='string').map(c=>[c.contractId,c]));
+   history=withDay(history);streamed=withDay(streamed);publish();return true;
+  }).catch(()=>false).finally(()=>{dayRead=null;});
+  return dayRead;
+ }
  const publish=()=>{if(alive())onChange({markets,series:{...history,...streamed},archives});};
- const rest=createRestChartSource({request,signal,now,polling:false,diagnostics,onChange:data=>{markets=data.markets;history=data.series;archives=data.archives??{};publish();},onStatus});
+ const rest=createRestChartSource({request,signal,now,polling:false,diagnostics,onChange:data=>{markets=data.markets;history=withDay(data.series);archives=data.archives??{};publish();},onStatus});
  const current=c=>alive()&&cycle===c&&!c.controller.signal.aborted;
  const selectedMarkets=()=>markets.filter(m=>visible.includes(m.displaySymbol));
  const closed=()=>allScheduledClosed(selectedMarkets(),now());
@@ -136,7 +148,10 @@ function createStreamingChartSource({request,readEvents,releaseView,signal,onCha
   // Keep an already authorized source lease through the daily break. A
   // closed or revoked upstream session is never reopened by a detached lease.
   halt();clearTimeout(closureTimer);mark('Market closed · waiting for scheduled reopening');
-  const check=()=>{if(!alive())return;if(closed())closureTimer=setTimeout(check,15000);else void connect();};
+  let dayKnown=false;
+  const readDay=()=>{void readDayChanges().then(ok=>{dayKnown=ok;});};
+  readDay();
+  const check=()=>{if(!alive())return;if(closed()){if(!dayKnown)readDay();closureTimer=setTimeout(check,15000);}else void connect();};
   closureTimer=setTimeout(check,15000);
  }
  function retryStream(c,kind,status,retryAfterMs){
