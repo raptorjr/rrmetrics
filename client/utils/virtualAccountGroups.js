@@ -9,11 +9,11 @@ const yearOf=sequence=>Math.floor((sequence-1)/12)+1;
 function virtualAccountGroups(accounts,periods=[]){
  const list=accounts||[];
  const journeys=list.filter(a=>a.journeyId&&String(a.id).startsWith('journey:'));
- const members=new Set(list.filter(a=>a.propJourneyId).map(a=>a.key));
+ const members=new Set(list.filter(a=>a.propJourneyId&&!journeys.includes(a)).map(a=>a.key));
  const groups=[];
  for(const j of journeys){
   const name=String(j.name).replace(/ · journey$/,'');
-  const children=list.filter(a=>a.propJourneyId===j.journeyId).sort((x,y)=>(x.propOrder??0)-(y.propOrder??0)).map(a=>({key:a.key,label:String(a.name).startsWith(name+' · ')?String(a.name).slice(name.length+3):a.name,account:a}));
+  const children=list.filter(a=>a.propJourneyId===j.journeyId&&!journeys.includes(a)).sort((x,y)=>(x.propOrder??0)-(y.propOrder??0)).map(a=>({key:a.key,label:String(a.name).startsWith(name+' · ')?String(a.name).slice(name.length+3):a.name,account:a}));
   groups.push({kind:'journey',id:j.key,label:name,key:j.key,children});
  }
  for(const a of list){

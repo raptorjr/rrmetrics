@@ -2,6 +2,7 @@
 
 - The Virtual view's account switcher groups accounts instead of one flat "Virtual accounts" list: a group per prop journey (Combines and XFAs as children), a group per virtual account (years as children, setting the Year filter) and one Backtesting group for traditional backtest sessions
 - Ticking a journey selects it as one account and drops its single Combines/XFAs, and the other way round; groups are collapsible and open where the selection is; search finds children in collapsed groups
+- Fix: the journey itself no longer also appears as a "journey" child under its own group (it copied the last account's journey mark)
 
 ## Prop journeys: Back2Funded (2026-12-30)
 

@@ -315,7 +315,7 @@ export function replayAnalytics(db: Db, owner: string) {
       if(!periods.length||!members.length)continue;
       const id='journey:'+j.id,all=ids.flatMap(a=>(membersByAccount.get(a)??[]).flatMap(s=>s.trades??[]));
       const outcomes=calculateTradeStats(all),last=members.at(-1)!;
-      accounts.push({...last,id,accountId:id,name:j.name+' · journey',accountName:j.name+' · journey',key:'replay::'+id,journeyId:j.id,
+      accounts.push({...last,propJourneyId:undefined,propOrder:undefined,id,accountId:id,name:j.name+' · journey',accountName:j.name+' · journey',key:'replay::'+id,journeyId:j.id,
         startingBalance:members[0].startingBalance,realizedPnl:members.reduce((n,a)=>n+a.realizedPnl,0),
         tradeCount:all.length,winRate:outcomes.winRate,winningTradeCount:outcomes.wins,decisiveTradeCount:outcomes.wins+outcomes.losses} as any);
       periods.forEach((p,i)=>practicePeriods.push({...p,accountId:id,sequence:i+1}));

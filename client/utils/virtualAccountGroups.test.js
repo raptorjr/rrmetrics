@@ -9,7 +9,8 @@ const accounts=[
  acc('c1','Topstep 50K · Combine 1',{propJourneyId:'j1',propOrder:0}),
  acc('b1','Test 2',{mode:'backtest'}),
  acc('b2','Test 3',{mode:'backtest'}),
- acc('journey:j1','Topstep 50K · journey',{journeyId:'j1'}),
+ // The server builds the journey from its last account, so it may carry that account's marks.
+ acc('journey:j1','Topstep 50K · journey',{journeyId:'j1',propJourneyId:'j1',propOrder:1}),
 ];
 const periods=[1,2,12,13,25].map(sequence=>({accountId:'p1',sequence})).concat([{accountId:'c1',sequence:1},{accountId:'journey:j1',sequence:1}]);
 
