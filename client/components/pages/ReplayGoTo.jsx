@@ -21,7 +21,7 @@ function ReplayGoTo({openRef,onGoTo,replayTime}){
   };
   useEffect(()=>{alive.current=true;void refresh();return()=>{alive.current=false;++generation.current;};},[]);
   useEffect(()=>{
-    openRef.current=button=>{const rect=button.getBoundingClientRect(),below=window.innerHeight-rect.bottom;setAnchor(previous=>previous?null:{left:Math.max(8,Math.min(rect.left,window.innerWidth-320)),...(rect.top>below?{bottom:below+rect.height+4,maxHeight:Math.max(80,rect.top-12)}:{top:rect.bottom+4,maxHeight:Math.max(80,below-12)})});};
+    openRef.current=button=>{const rect=button.getBoundingClientRect();setAnchor(previous=>previous?null:{left:Math.max(8,Math.min(rect.left,window.innerWidth-320)),top:rect.bottom+4,maxHeight:Math.max(80,window.innerHeight-rect.bottom-12)});};
     return()=>{openRef.current=null;};
   },[openRef]);
   useEffect(()=>{
