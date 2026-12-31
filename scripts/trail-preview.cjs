@@ -18,8 +18,10 @@ const shots=process.env.SHOTS,virtual=process.argv.includes('--virtual');
   const always=path.join(output,'ready.js');require('node:fs').writeFileSync(always,"const ready=()=>({ready:true,reason:null});module.exports={livePriceReadiness:ready,practiceMarketReadiness:ready,freshExecutableQuote:()=>null,closedTicketText:()=>null};");
   await new Promise((resolve,reject)=>webpack({...config,mode:'development',devtool:false,entry:{preview:virtual?'./scripts/trail-virtual-preview.fixture.jsx':'./scripts/waiting-entries-preview.fixture.jsx'},output:{...config.output,path:output},plugins:[...config.plugins,new webpack.NormalModuleReplacementPlugin(/practiceMarketReadiness$/,always)]},(e,s)=>e||s.hasErrors()?reject(e||Error(s.toString('errors-only'))):resolve()));
   browser=await chromium.launch(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{});
+  // Virtual is a desktop workspace: its replay controls and status bar leave a
+  // phone-sized chart too low to aim at a tick, so that window is taller.
   for(const phone of process.argv.includes('--desktop')?[false]:process.argv.includes('--phone')?[true]:[true,false]){
-   const context=await browser.newContext(phone?{viewport:{width:390,height:844},deviceScaleFactor:2,hasTouch:true,isMobile:true}:{viewport:{width:1440,height:900}}),page=await context.newPage(),errors=[];
+   const context=await browser.newContext(phone?{viewport:{width:390,height:virtual?924:844},deviceScaleFactor:2,hasTouch:true,isMobile:true}:{viewport:{width:1440,height:900}}),page=await context.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(e.message));if(process.env.VERBOSE)page.on('console',m=>console.log('>',m.text().slice(0,300)));
    await page.route('**/*',route=>{const u=new URL(route.request().url());
     if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/preview.css"><div id="root"></div><script src="/previewBundle.js"></script>'});

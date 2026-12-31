@@ -16,6 +16,8 @@ const closeAt=i=>i<40?3600+3*Math.sin(i/3):i<70?3600+(i-39)*.1:3603-(i-69)*.2;
 const bars=Array.from({length:N},(_,i)=>{const c=r(closeAt(i)),o=r(i?closeAt(i-1):c);return {timestamp:t0+i*60000,open:o,high:r(Math.max(o,c)+.1),low:r(Math.min(o,c)-.1),close:c,volume:5};});
 const source='c'.repeat(64);
 const session={id:'trail-preview',name:'Trail preview',mode:'backtest',sequence:1,startTime:iso(t0),endTime:iso(t0+(N-1)*60000),startingBalance:50000,revision:0,checkpoint:null,riskProfile:null,trades:[]};
+// ?masked: hidden dates, as in blind practice.
+if(location.search.includes('masked'))session.mask={version:1,hideDates:true,shiftPrices:false};
 const datasets=[{instrument:'MGC',source_symbol:'',timeframe:'1m',data_kind:'ohlcv',start_time:session.startTime,end_time:session.endTime}];
 const T=window.T={misses:[],saves:0,prefs:{presets:[1,2,3,5,10]}};
 const json=(v,s=200)=>new Response(JSON.stringify(v),{status:s,headers:{'Content-Type':'application/json'}});
