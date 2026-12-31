@@ -48,6 +48,12 @@ test('nothing is sent without a fresh price, a fresh bid and ask, room for the s
  const refused=topstep({answer:{'Order/place':'refuse'}});assert.equal((await refused.engine.placeWaiting({direction:'long',type:'limit',join:true,quantity:1,seen:null})).status,'refused');assert.equal(refused.plans().length,0);
  const lost=topstep({answer:{'Order/place':'lost-after'}});assert.equal((await lost.engine.placeWaiting({direction:'long',type:'limit',join:true,quantity:1,seen:null})).status,'done');assert.equal(lost.sent.length,1);assert.equal(lost.orders().length,1);
 });
+test('the rules of a Combine or XFA stop a Join before it is sent, but never the way out',async()=>{
+ const asked=[],t=topstep({entryCheck:async({direction,quantity})=>{asked.push([direction,quantity]);return 'Too large today.';}});
+ const o=await t.engine.press({draft:{direction:'long',type:'join',quantity:4},seen:null,maxQuantity:10});
+ assert.equal(o.status,'blocked');assert.match(o.message,/Too large today/);assert.deepEqual(asked,[['long',4]]);assert.equal(t.sent.length,0);assert.equal(t.plans().length,0);
+ t.trade(0,1);assert.equal((await t.engine.press({draft:{direction:'short',type:'join',quantity:1},seen:t.seen(),maxQuantity:10})).status,'done');assert.equal(asked.length,1);
+});
 test('ticket rules: no price needed, only with Position Brackets, remembered per market',()=>{
  const state={entryReady:true,maxQuantity:5,price:100,position:null,orders:[],bracketMode:true},draft=(direction,quantity=1)=>({direction,quantity,type:'join',price:0});
  assert.equal(bracketDraftKind(state,draft('long')),'wait');assert.equal(bracketDraftKind(state,draft('long',6)),null);
