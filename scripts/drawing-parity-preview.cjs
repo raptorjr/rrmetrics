@@ -15,10 +15,9 @@ const shots=process.env.SHOTS;
   await new Promise((resolve,reject)=>webpack({...config,mode:'development',devtool:false,entry:{live:'./scripts/waiting-entries-preview.fixture.jsx',virtual:'./scripts/trail-virtual-preview.fixture.jsx'},output:{...config.output,path:output},plugins:[...config.plugins,new webpack.NormalModuleReplacementPlugin(/practiceMarketReadiness$/,always)]},(e,s)=>e||s.hasErrors()?reject(e||Error(s.toString('errors-only'))):resolve()));
   browser=await chromium.launch(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{});
   const found={};
-  // Live's fixture has a 333 px notice column beside the chart; 1536 is a
-  // 1920 screen at 125% scaling.
+  // Live's fixture has a 333 px notice column beside the chart.
   for(const [name,entry,query] of [['live','live',''],['virtual','virtual',''],['masked','virtual','?masked']]){
-   const context=await browser.newContext({viewport:{width:(Number(process.env.WIDTH)||1536)+(entry==='live'?333:0),height:900}}),page=await context.newPage(),errors=[];
+   const context=await browser.newContext({viewport:{width:(Number(process.env.WIDTH)||1920)+(entry==='live'?333:0),height:900}}),page=await context.newPage(),errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    await page.route('**/*',route=>{const u=new URL(route.request().url());
     if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/'+entry+'.css"><div id="root"></div><script src="/'+entry+'Bundle.js"></script>'});
@@ -34,11 +33,10 @@ const shots=process.env.SHOTS;
   const {live}=found,without=(list,...drop)=>list.filter(x=>!drop.some(d=>x.startsWith(d)));
   for(const name of ['virtual','masked']){
    const v=found[name];
-   assert.deepEqual(v.toolbar,live.toolbar,name+' toolbar');assert.deepEqual(v.sidebar,live.sidebar,name+' drawing tools');
+   assert.deepEqual(without(v.toolbar,':Go to'),live.toolbar,name+' toolbar');assert.deepEqual(v.sidebar,live.sidebar,name+' drawing tools');
    assert.deepEqual(without(v.selection,'alert:'),without(live.selection,'alert:'),name+' selection toolbar');
    assert.deepEqual(v.settings,live.settings,name+' drawing settings');
-   assert.equal(v.docked,1,name+' docks');assert.equal(v.status.filter(x=>/Go to/.test(x)).length,1,name+' has one Go to');assert.ok(v.status.includes(':1M'));
-   assert.deepEqual(v.goTo,[true],name+' Go to opens above its button');
+   assert.equal(v.docked,1,name+' docks');assert.ok(v.toolbar.includes(':Go to'));assert.ok(!v.status.some(x=>/Go to/.test(x)));assert.ok(v.status.includes(':1M'));
    assert.deepEqual(v.fields,name==='masked'?['Price','Time']:live.fields,name+' coordinates');
   }
   assert.equal(live.docked,1);
