@@ -14,6 +14,7 @@ const {VOLUME_ID,volumeChartPlugins}=require('../../utils/volumeIndicator');
 const customChartPlugins=[...sessionPlugins,...volumeChartPlugins];
 const {restoreReviewChartObservation}=require('../../utils/reviewChartObservation');
 const {applyChartMarketPrecision,marketDecimals}=require('../../utils/marketPriceFormat');
+const {HIDDEN_DATE_CSS}=require('../../utils/workspaceChartFeatures');
 const reviewFeatures={
  replay:false,navigation:false,fullscreen:false,layouts:false,alerts:false,accountPanel:false,orderTicket:false,bracketOrders:false,depthLadder:false,
  symbolSearch:false,symbolTyping:false,compare:false,shareView:false,dragDropImport:false,customTimeframes:false,intervalTyping:false,
@@ -45,7 +46,7 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSna
    widget=new ChartWidget(host.current,{
     symbol,timeframe:initial,timeframes:allowed,theme,ui:'modern',plugins:customChartPlugins,trading:false,layouts:false,shareUrl:false,
     overlayContainer:host.current,
-    features:{...reviewFeatures,...(session.mask?.hideDates?{dataWindow:false,symbolInfo:false,drawingSettings:false,marks:false}:{})},
+    features:{...reviewFeatures,...(session.mask?.hideDates?{marks:false}:{})},
     chartOptions:{timeFormatter:replayChartTimeFormatter(session),timeZone:getDisplayTimeZone(),features:{trading:false,tradingContextMenu:false,saveLoad:true,timeframes:allowed,defaultTimeframeFavorites:intervals.defaults.filter(tf=>allowed.includes(tf))}},
     resampleTimeframes:true,onTimeframeChange:tf=>callback.current?.(tf)
    });
@@ -93,6 +94,7 @@ function ReviewChartView({result,source,session,timeframe,onTimeframe,drawingSna
  },[source,session,drawingSnapshot]);
  return <div className="relative flex-1 min-h-0 min-w-0">
   {drawingError&&<p role="status" className="absolute top-1 left-2 z-10 text-xs text-warning">{drawingError}</p>}
+  {session.mask?.hideDates&&<style>{'[data-review-workspace] '+HIDDEN_DATE_CSS}</style>}
   <div data-review-workspace ref={host} className={'absolute inset-0 '+(!result?'invisible':'')}/>
   {error&&<p role="alert" className="absolute inset-0 flex items-center justify-center bg-bg-surface text-sm text-negative p-4">{error}</p>}
  </div>;

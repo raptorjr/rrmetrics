@@ -1,3 +1,12 @@
+## Virtual has Live's drawing tools and chart bars (2026-12-31)
+
+- Owner request: Live is the template, and Virtual copies everything that is possible.
+- The drawing toolbar docks in the top toolbar at the same window width as in Live. Virtual's "Go to" text button took the room it needs, so on a 1920 screen at 125% scaling only Live could dock it. **Go to** now sits in the bottom bar, where Live has Go to date, and its menu opens upward.
+- Sessions with hidden dates have the full drawing settings, the bell, the Data window and symbol details. Only the date field on a drawing's Coordinates tab is hidden (`HIDDEN_DATE_CSS`). Share, CSV export and event marks stay off there, because they carry real dates. The trade review chart follows the same rule.
+- The bottom bar has Live's range presets (1D to All), and the exchange and Topstep session countdowns, which follow the replay clock. With hidden dates they show only the time left.
+- The header uses Live's layout from 1024 px.
+- Not in Virtual: the bar's wall clock (the replay clock is under the chart), economic news marks, and alerts sent by the server.
+- `scripts/drawing-parity-preview.cjs` draws in both workspaces and compares them; it runs in CI.
 ## Combine and XFA accounts get the Live-like Virtual trading (2026-12-31)
 
 - `development` with the shared trading panel (#433) and Live's order, SL and TP rules (#434) is merged into the prop journey branch.

@@ -79,6 +79,8 @@ async function run(){
    await dialog.getByLabel('Combine rules').getByText('5 mini / 50 micro').waitFor();
    await paths.getByRole('radio',{name:/^No activation fee/}).click();
    await size.getByText('$85 /month').waitFor();
+   // The fees follow the chosen path just after the prices do.
+   for(let i=0;i<40&&await dialog.getByLabel('XFA activation ($)').inputValue()!=='0';i++)await page.waitForTimeout(50);
    assert.equal(await dialog.getByLabel('XFA activation ($)').inputValue(),'0');
    await size.getByRole('radio',{name:'100K',exact:true}).click();
    await dialog.getByRole('button',{name:'Buy Combine · $129'}).waitFor();

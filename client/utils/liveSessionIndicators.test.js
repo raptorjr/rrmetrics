@@ -24,6 +24,7 @@ test('details use shared display preferences across midnight and keep the countd
  try{setActiveDisplayPreferences({timeZone:'Europe/Oslo',dateFormat:'dmy-dot',timeFormat:'24h'});
  assert.match(sessionIndicatorDetails(row),/08\.12\.2026 00:00/);
  assert.match(sessionIndicatorDetails(row),/in 1h/);
+ assert.doesNotMatch(sessionIndicatorDetails(row,true),/20\d\d|\d\d:\d\d/);assert.match(sessionIndicatorDetails(row,true),/in 1h/);
  setActiveDisplayPreferences({timeZone:'America/New_York',dateFormat:'ymd-dash',timeFormat:'12h'});
  assert.match(sessionIndicatorDetails(row),/2026-12-07 06:00 PM/i);
  }finally{setActiveDisplayPreferences(null);}

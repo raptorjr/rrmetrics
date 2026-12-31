@@ -26,5 +26,6 @@ function liveSessionIndicators(market,at,providerHours){
  const schedule=regularSessionTiming(market?.instrument,at);
  return sessionIndicators(schedule,typeof providerHours==='function'&&schedule?providerHours(schedule,market,at):null,at);
 }
-function sessionIndicatorDetails(row){return row.label+' '+formatDateTimeEST(row.nextAt)+' · in '+row.countdown+' (regular schedule)';}
+// Hidden dates (blind practice): only how long is left.
+function sessionIndicatorDetails(row,hideDates=false){return row.label+' '+(hideDates?'':formatDateTimeEST(row.nextAt)+' · ')+'in '+row.countdown+' (regular schedule)';}
 module.exports={topstepTradingHours,sessionIndicators,liveSessionIndicators,sessionIndicatorDetails};
