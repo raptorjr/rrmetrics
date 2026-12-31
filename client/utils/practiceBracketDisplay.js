@@ -40,16 +40,21 @@ function linesToOrders(book,tickSize,lines){
  const p=book.positions[0];
  return lines.map(l=>({id:l.id,side:p.side==='buy'?'sell':'buy',type:TYPE[l.kind],price:toPrice(l.ticks,tickSize),quantity:l.quantity,meta:{providerStatus:1,parentOrderId:null,fillVolume:0,bracketLine:l.kind}}));
 }
+// The lines and what is missing, once each side is known. rest: the orders
+// that are not part of them.
+function bookWithSides(book,sides,tickSize,rest){
+ const lines=kinds.flatMap(kind=>sides[kind].lines.map(l=>({...l,kind})));
+ const missing=kinds.filter(kind=>sides[kind].native&&sides[kind].none>0);
+ return {...book,orders:[...rest,...linesToOrders(book,tickSize,lines)],
+  bracketSides:sides,bracketTick:tickSize,bracketMissing:missing,bracketNote:[stopNote(sides.stop),splitOpen(sides)?'Split':null].filter(Boolean).join(' · ')};
+}
 // The book as the trader thinks of it: one line per price with its contracts.
 function bracketBook(book,tickSize){
  const p=book?.positions?.length===1?book.positions[0]:null;
  if(!p||!positive(tickSize)||!positive(p.entryPrice))return book;
  const exits=book.orders.filter(o=>exitOf(p,o)&&[undefined,1,6].includes(o.meta?.providerStatus));
  const sides=bracketSides({side:p.side==='buy'?'long':'short',size:p.quantity,averagePrice:p.entryPrice,tickSize,rows:exits.map(o=>({id:o.id,kind:o.type==='stop'?'stop':'target',price:o.price,quantity:o.quantity-(o.meta?.fillVolume>0?o.meta.fillVolume:0)}))});
- const lines=kinds.flatMap(kind=>sides[kind].lines.map(l=>({...l,kind})));
- const missing=kinds.filter(kind=>sides[kind].native&&sides[kind].none>0);
- return {...book,orders:[...book.orders.filter(o=>!exits.includes(o)),...linesToOrders(book,tickSize,lines)],
-  bracketSides:sides,bracketTick:tickSize,bracketMissing:missing,bracketNote:[stopNote(sides.stop),splitOpen(sides)?'Split':null].filter(Boolean).join(' · ')};
+ return bookWithSides(book,sides,tickSize,book.orders.filter(o=>!exits.includes(o)));
 }
 // What a released gesture means. shown: contracts on that line on screen.
 function bracketGesture(book,name,payload){
@@ -97,4 +102,4 @@ function pendingBracketBook(book,pending){
  const orders=linesToOrders(book,book.bracketTick,pending.lines.map((l,i)=>({...l,id:'rr-bracket-pending:'+i}))).map(o=>({...o,draggable:false,quantitySplitDraggable:false}));
  return {...book,orders:[...book.orders.filter(o=>!ids.has(o.id)),...orders],bracketMissing:[],bracketNote:stops||!book.bracketNote.startsWith('No SL')?book.bracketNote.replace(/^No SL( · )?/,''):book.bracketNote};
 }
-module.exports={otherMarketsToTidy,bracketSides,splitOpen,needsTidy,bracketBook,bracketGesture,bracketPending,bracketPendingOver,pendingBracketBook};
+module.exports={bookWithSides,otherMarketsToTidy,bracketSides,splitOpen,needsTidy,bracketBook,bracketGesture,bracketPending,bracketPendingOver,pendingBracketBook};

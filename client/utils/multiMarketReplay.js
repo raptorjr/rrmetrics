@@ -6,8 +6,8 @@ const {
  updateReplayLevels,validateReplayEntry,validateReplayLevels,snapReplayPrice,
  calculateTradePnl,evaluateEntryOrder,evaluateCandleExit,
 }=require('./backtestingReplay');
-const {orderIntent,workingOrders,reconcileWorkingOrders,validateQueuedOrderCapacity,applyQueuedFill}=require('./replayOrderQueue');
-const {isBracketOrder,moveBracketOrder,replaceBracketLevels,trailReplayStops,nextBracketExit}=require('./replayDynamicBrackets');
+const {orderIntent,workingOrders,reconcileWorkingOrders,validateQueuedOrderCapacity,applyQueuedFill,ordersAfterClose}=require('./replayOrderQueue');
+const {isBracketOrder,moveBracketOrder,replaceBracketLevels,trailReplayStops,nextBracketExit,setLine,positionSides,withLines}=require('./replayDynamicBrackets');
 
 const {cleanExits}=require('./replayOrderExits');
 const {beyondEntry}=require('./practiceWaitingEntries');
@@ -52,11 +52,26 @@ function advanceQueuedFrame(state,clock,byKey,beforeExposure,ending,allowAdditio
   put({...book,pendingOrders:book.pendingOrders.filter(o=>!ids.has(o.id))});
   for(const order of orders)outcomes.push({marketKey:book.key,orderId:order.id,reason});
  };
+ // A waiting entry against the position closes contracts, and what is left of
+ // it opens the other side with its own SL and TP. Both parts are new
+ // executions, each with its own ID.
+ const turn=(book,order,price,reason)=>{
+  const closes=Math.min(order.quantity,book.position.quantity),opens=order.quantity-closes;
+  if(!Number.isSafeInteger(next.sequence+2)){cancel(book,[order],'Order sequence exhausted.');return;}
+  put({...book,pendingOrders:book.pendingOrders.filter(o=>o.id!==order.id)});
+  next={...next,sequence:next.sequence+1};
+  fill(marketBook(next,book.key),{id:'replay-'+next.sequence,direction:order.direction,quantity:closes},price,reason);
+  if(!opens||marketBook(next,book.key).position)return;
+  next={...next,sequence:next.sequence+1};
+  const id='replay-'+next.sequence;
+  fill(marketBook(next,book.key),{...order,id,quantity:opens,positionId:null,...(order.strategyEvidence?{strategyEvidence:{...order.strategyEvidence,orderId:id}}:{})},price,reason);
+ };
  const fill=(book,order,price,reason)=>{
+  if(order.intent==='entry'&&book.position&&book.position.direction!==order.direction){turn(book,order,price,reason);return;}
   const result=applyQueuedFill(book.position,order,price,book.lastBar.time,specOf(book),reason);
   if(result.error){cancel(book,order.id?[order]:[],'Invalid working order cancelled');outcomes.push({marketKey:book.key,orderId:order.id,error:result.error});return;}
   const remaining=book.pendingOrders.filter(o=>o.id!==order.id);
-  const reconciled=result.trade?{kept:[],cancelled:remaining}:reconcileWorkingOrders(result.position,remaining);
+  const reconciled=result.trade?ordersAfterClose(result.trade.direction,remaining):reconcileWorkingOrders(result.position,remaining,{opposite:true});
   const trade=result.trade?identifyTrade(book,result.trade,clock):null;
   put({...book,position:result.position,pendingOrders:reconciled.kept});
   if(trade)next={...next,trades:[...next.trades,trade]};
@@ -103,7 +118,7 @@ function advanceQueuedFrame(state,clock,byKey,beforeExposure,ending,allowAdditio
  for(const key of ending){
   const book=marketBook(next,key),p=book.position;
   if(p)fill(book,{direction:p.direction==='long'?'short':'long',quantity:p.quantity},book.lastBar.close,'End of period');
-  else cancel(book,book.pendingOrders,'End of period: working order cancelled');
+  cancel(marketBook(next,key),marketBook(next,key).pendingOrders,'End of period: working order cancelled');
  }
  const allow=beforeExposure?beforeExposure(next):true;
  for(const original of state.books){
@@ -243,7 +258,7 @@ function submitMarketReplayOrder(state,key,draft){
   const result=applyQueuedFill(book.position,queuedOrder,bar.close,bar.time,spec,reason);
   if(result.error)return result;
   const trade=result.trade?identifyTrade(book,result.trade,state.clock):null;
-  const reconciled=trade?{kept:[],cancelled:book.pendingOrders}:reconcileWorkingOrders(result.position,book.pendingOrders);
+  const reconciled=trade?ordersAfterClose(trade.direction,book.pendingOrders):reconcileWorkingOrders(result.position,book.pendingOrders,{opposite:true});
   const updated=replaceBook(next,{...book,position:result.position,pendingOrders:reconciled.kept});
   return {state:trade?{...updated,trades:[...updated.trades,trade]}:updated,trade,cancelledOrders:reconciled.cancelled.map(o=>o.id)};
  }
@@ -255,8 +270,33 @@ function submitMarketReplayOrder(state,key,draft){
 function changeMarketProtection(state,key,positionId,changes){
  const book=currentBook(state,key);
  if(!book?.position||book.position.id!==positionId)return {error:'Position or current market mark unavailable.'};
- const result=book.position.dynamicBracket?replaceBracketLevels(book.position,changes,book.lastBar.close,specOf(book)):updateReplayLevels(book.position,changes,book.lastBar.close,specOf(book));
+ const result=book.position.dynamicBracket||Array.isArray(book.pendingOrders)&&!changes.preserveTighterStops&&(changes.stopPrice===null||changes.targetPrice===null)?replaceBracketLevels(book.position,changes,book.lastBar.close,specOf(book)):updateReplayLevels(book.position,changes,book.lastBar.close,specOf(book));
  return result.error?result:{state:replaceBook(state,{...book,position:result.position})};
+}
+// One SL or TP gesture as in Live. Dropped past the price, those contracts
+// leave at the current price and the other side loses its farthest lines.
+function setMarketExitLine(state,key,line){
+ const book=currentBook(state,key),p=book?.position;
+ if(!p||!Array.isArray(book.pendingOrders)||line.positionId!==undefined&&line.positionId!==p.id)return {error:'The position changed just before this action.'};
+ const r=setLine(p,specOf(book),book.lastBar.close,line);
+ if(r.error)return r;
+ if(r.position)return {state:replaceBook(state,{...book,position:r.position})};
+ if(r.exit>=p.quantity)return closeMarketReplayPosition(state,key,p.id);
+ const sold=submitMarketReplayOrder(state,key,{direction:p.direction==='long'?'short':'long',type:'market',quantity:r.exit});
+ if(sold.error)return sold;
+ // The dragged contracts are the ones that left; not the farthest of that side.
+ const after=marketBook(sold.state,key),spec=specOf(book),sides=positionSides(after.position,spec);
+ const lines=kind=>r.wants[kind]??new Map(sides[kind].lines.map(l=>[l.ticks,l.quantity]));
+ return {...sold,state:replaceBook(sold.state,{...after,position:withLines(after.position,{stop:lines('stop'),target:lines('target')},spec)})};
+}
+// A limit or stop against the position is one of its TP or SL lines, taken
+// from the contracts without one or from the outermost line, as in Live.
+function placeMarketExitLine(state,key,{type,price,quantity}){
+ const p=currentBook(state,key)?.position,kind=type==='limit'?'target':'stop',label=kind==='stop'?'SL':'TP';
+ if(!p)return {error:'The position changed just before this action.'};
+ const view=positionSides(p,specOf(marketBook(state,key)))[kind],free=view.lines.find(l=>l.native)?.quantity??view.none;
+ if(free<1)return {error:'Every contract already has a '+label+' line. Drag one of those instead.'};
+ return setMarketExitLine(state,key,{kind,price,quantity:Math.min(quantity,free)});
 }
 // Trail: moves every SL of the position `ticks` towards the market at the
 // current completed mark. Without a current mark, or when the SL would reach
@@ -287,6 +327,16 @@ function moveMarketBracketOrder(state,key,intent){
 function exitProblem(order,exits,entry){
  for(const kind of ['stop','target'])if(exits?.[kind]?.price!==undefined&&!beyondEntry(order.direction,kind,exits[kind].price,entry))return kind==='stop'?'The SL must stay on the losing side of the order.':'The TP must stay on the winning side of the order.';
  return '';
+}
+// The only waiting order of a flat market can get another size, as in Live.
+// The size belongs to an order's identity, so a new order takes its place.
+function resizeMarketOrder(state,key,orderId,quantity){
+ const book=marketBook(state,key),order=Array.isArray(book?.pendingOrders)?book.pendingOrders.find(o=>o.id===orderId):null;
+ if(!order||book.position||book.pendingOrders.length!==1)return {error:'This order can no longer change size.'};
+ if(!Number.isSafeInteger(quantity)||quantity<1||quantity>100)return {error:'Quantity must be a whole number between 1 and 100.'};
+ if(!Number.isSafeInteger(state.sequence+1))return {error:'Order sequence exhausted.'};
+ const id='replay-'+(state.sequence+1);
+ return {state:replaceBook({...state,sequence:state.sequence+1},{...book,pendingOrders:[{...order,id,quantity,...(order.strategyEvidence?{strategyEvidence:{...order.strategyEvidence,orderId:id}}:{})}]})};
 }
 // Sets, moves or removes (price null) the planned SL or TP of a waiting entry.
 function planMarketOrderExit(state,key,orderId,kind,price){
@@ -327,7 +377,8 @@ function closeMarketReplayPosition(state,key,positionId,reason='Manual close'){
  if(Array.isArray(book.pendingOrders)){
   if(result.error)return result;
   const trade=identifyTrade(book,result.trade,state.clock);
-  return {state:{...replaceBook(state,{...book,position:null,pendingOrders:[]}),trades:[...state.trades,trade]},trade,cancelledOrders:book.pendingOrders.map(o=>o.id)};
+  const left=ordersAfterClose(position.direction,book.pendingOrders);
+  return {state:{...replaceBook(state,{...book,position:null,pendingOrders:left.kept}),trades:[...state.trades,trade]},trade,cancelledOrders:left.cancelled.map(o=>o.id)};
  }
  // Close and cancel the adjustment for this position atomically.
  return applyResult(state,book,{...result,pendingOrder:null},state.clock);
@@ -339,4 +390,4 @@ function multiMarketTotals(state,startingBalance){
  const cents=n=>Math.round(n*100)/100;
  return {realized:cents(realized),unrealized:cents(unrealized),balance:cents(startingBalance+realized),equity:cents(startingBalance+realized+unrealized)};
 }
-module.exports={createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,trailMarketStops,cancelMarketReplayOrder,moveMarketReplayOrder,planMarketOrderExit,moveMarketBracketOrder,closeMarketReplayPosition,multiMarketTotals};
+module.exports={resizeMarketOrder,setMarketExitLine,placeMarketExitLine,createMultiMarketReplay,marketBook,advanceMarketFrame,submitMarketReplayOrder,changeMarketProtection,trailMarketStops,cancelMarketReplayOrder,moveMarketReplayOrder,planMarketOrderExit,moveMarketBracketOrder,closeMarketReplayPosition,multiMarketTotals};

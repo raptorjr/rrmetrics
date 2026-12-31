@@ -74,4 +74,11 @@ function closeLifecyclePosition(state,key,positionId,context){
  if(capitalFailed(state,context.session))return {error:'Account capital exhausted.'};
  return enforceCapital(closeRiskManagedMarketPosition(state,key,positionId,context),context);
 }
-module.exports={capitalFailed,capitalExhausted,enforceCapital,advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition};
+// An SL or TP gesture can close contracts at market, so risk limits and the
+// account capital are looked at again, as after any close.
+function applyLifecycleLine(state,action,context){
+ if(capitalFailed(state,context.session))return {error:'Account capital exhausted.'};
+ const result=action(state);
+ return result.error?result:enforceCapital({...result,...syncMarketRisk(result.state,context)},context);
+}
+module.exports={applyLifecycleLine,capitalFailed,capitalExhausted,enforceCapital,advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition};

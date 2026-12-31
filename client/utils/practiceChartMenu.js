@@ -35,6 +35,7 @@ function protectiveMoveAllowed(state,order,price){
 function practiceChartDraftAllowed(state,draft){
  if(!state?.entryReady||!['long','short'].includes(draft.direction)||!['market','limit','stop_market','join'].includes(draft.type))return false;
  const {position,orders,price,spec,maxQuantity}=state;
+ if(state.draftBlocked?.(draft))return false; // Virtual: risk and strategy rules
  if(state.bracketMode===true)return !!bracketDraftKind(state,draft);
  if(draft.type==='join')return false;
  if(coordinatedNativeDraft(state,draft))return true;
