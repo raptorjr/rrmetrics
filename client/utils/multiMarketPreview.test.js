@@ -31,7 +31,7 @@ test('preview is explicitly isolated and uses market-scoped chart routing',()=>{
  const read=p=>fs.readFileSync(path.join(__dirname,'../components/',p),'utf8');
  const page=read('pages/ReplaySessionsPage.jsx'),workspace=read('pages/MultiMarketPreviewWorkspace.jsx'),grid=read('pages/ReplayTradeCanvasGrid.jsx');
  assert.match(page,/if\(preview\)return <MultiMarketPreviewWorkspace/);
- assert.match(page,/session\.mode==='backtest'&&<button[^>]+onClick=\{\(\)=>action\('multiMarketPreview'\)\}/);
+ assert.match(page,/hidden:session\.mode!=='backtest',onSelect:\(\)=>action\('multiMarketPreview'\)/);
  assert.doesNotMatch(workspace,/\/api\/backtesting\/replay-sessions/);
  assert.match(workspace,/No strategy\/risk enforcement/);
  assert.match(workspace,/marketSeries=\{loaded\.series\} marketBooks=\{books\}/);

@@ -220,3 +220,27 @@ test('Back2Funded costs less with the Daily Loss Limit and needs a free XFA plac
   await call(owner, url + '/deposit', 'POST', { amount: 200 });
   assert.equal((await call(owner, url + '/back2funded', 'POST', { accountId: xfa.accountId })).status, 201);
 });
+
+test('Deleting a journey removes its Combines and XFAs with their months, and the journey with its ledger; nothing else', async () => {
+  const { db, owner, other, call } = setup();
+  const made = async (name: string) => (await call(owner, '/api/prop/journeys', 'POST', { name, ruleSet: { id: 'topstep-standard', version: 1 }, sizeKey: '50k', budget: 1000,
+    fees: { price: 49, reset: 49, activation: 149 }, practice: { requiredMarkets: ['MNQ'] } })).body.journey;
+  const gone = await made('Gone'), kept = await made('Kept');
+  db.prepare("UPDATE prop_accounts SET status='passed' WHERE journey_id=?").run(gone.id);
+  await call(owner, '/api/prop/journeys/' + gone.id + '/xfa', 'POST', { payoutPath: 'standard' });
+  const accounts = (db.prepare('SELECT account_id FROM prop_accounts WHERE journey_id=?').all(gone.id) as { account_id: string }[]).map(r => r.account_id);
+  assert.equal(accounts.length, 2);
+  assert.equal((await call(other, '/api/prop/journeys/' + gone.id, 'DELETE')).status, 404, 'owner only');
+  const deleted = await call(owner, '/api/prop/journeys/' + gone.id, 'DELETE');
+  assert.equal(deleted.status, 200); assert.equal(deleted.body.accounts, 2);
+  const count = (sql: string, ...args: unknown[]) => (db.prepare(sql).get(...args) as { n: number }).n;
+  for (const id of accounts) {
+    assert.equal(count('SELECT COUNT(*) n FROM replay_accounts WHERE id=?', id), 0);
+    assert.equal(count('SELECT COUNT(*) n FROM replay_sessions s JOIN replay_account_sessions m ON m.session_id=s.id WHERE m.account_id=?', id), 0);
+  }
+  assert.equal(count('SELECT COUNT(*) n FROM prop_ledger WHERE journey_id=?', gone.id), 0);
+  assert.equal((await call(owner, '/api/prop/journeys/' + gone.id)).status, 404);
+  assert.deepEqual((await call(owner, '/api/prop/journeys')).body.journeys.map((j: any) => j.name), ['Kept']);
+  assert.equal((await call(owner, '/api/prop/journeys/' + kept.id)).body.journey.accounts.length, 1);
+  assert.equal((await call(owner, '/api/prop/journeys/' + gone.id, 'DELETE')).status, 404);
+});
