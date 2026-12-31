@@ -31,13 +31,12 @@ test('the phone ticket has no title; the desktop ticket keeps the market name',(
  assert.match(read('../components/pages/LiveMirrorWorkspace.jsx'),/<TradingOrderPanel readOnly phone=\{mobile\}/);
  assert.match(read('../components/pages/FrozenDemoWorkspace.jsx'),/<TradingOrderPanel phone=\{mobile\}/);
 });
-test('phone Live passes its compact form to every section below the ticket',()=>{
- const live=read('../components/pages/LiveMirrorWorkspace.jsx');
- for(const name of ['ReplayRiskPanel','ReplayStrategyPanel','ReplayStatisticsPanel'])assert.ok(live.includes('<'+name+' phone={mobile} '),name);
- for(const source of [live,read('../components/pages/PracticeEntryTicket.jsx')])assert.match(source,/<OpenTradingPositions [^\n]*phone=\{mobile\}/);
+test('every trading panel has one design; only the order title depends on the phone',()=>{
+ for(const name of ['OpenTradingPositions','ReplayRiskPanel','ReplayStrategyPanel','ReplayStatisticsPanel'])assert.doesNotMatch(read('../components/shared/'+name+'.jsx'),/\bphone\b[=&?)]/,name);
+ for(const name of ['PersistentMultiMarketWorkspace','BacktestingReplayWorkspace'])assert.match(read('../components/pages/'+name+'.jsx'),/<TradingOrderPanel marketLabel=/,name);
  // Problems with the figures stay visible.
- assert.match(read('../components/shared/ReplayStatisticsPanel.jsx'),/\(!phone\|\|sourceProblem\)&&<p/);
- assert.ok(live.includes('(!mobile||historyError&&historyKnown)&&'));
+ assert.match(read('../components/shared/ReplayStatisticsPanel.jsx'),/\{sourceProblem&&<p/);
+ assert.ok(read('../components/pages/LiveMirrorWorkspace.jsx').includes('{historyError&&historyKnown&&'));
 });
 test('Live and Virtual use the same workspace geometry and shared ticket/account/position components',()=>{
  const virtual=read('../components/pages/PersistentMultiMarketWorkspace.jsx'),live=read('../components/pages/LiveMirrorWorkspace.jsx'),ticket=read('../components/shared/TradingOrderPanel.jsx'),positions=read('../components/shared/OpenTradingPositions.jsx');

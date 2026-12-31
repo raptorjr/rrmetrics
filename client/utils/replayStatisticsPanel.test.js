@@ -21,8 +21,8 @@ test('Live statistics source details stay in the label tooltip and scope switche
  const panel=read('shared/ReplayStatisticsPanel.jsx');
  assert.ok(panel.includes('const liveSourceTooltip=[liveLabel,'));
  assert.ok(panel.includes('Stored executions only; new trades appear after import.'));
- assert.ok(panel.includes("title={monitorOnly?liveSourceTooltip:"));
- assert.ok(panel.includes("(monitorOnly?' truncate':'')"));
+ assert.ok(panel.includes("title={liveSourceTooltip}"));
+ assert.ok(!panel.includes('rollover\'?') && panel.includes('{sourceProblem&&<p'),'only a problem with the figures is spelled out');
  assert.ok(!panel.includes('{monitorOnly&&imported&&<p'));
  assert.ok(panel.includes('const reserveLiveClosedPnl=monitorOnly&&views.some(liveNeedsClosedPnl);'));
  assert.ok(panel.includes('(reserveClosedPnl||reserveLiveClosedPnl)'));

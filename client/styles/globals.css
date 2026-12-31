@@ -1017,9 +1017,9 @@
 .rr-mobile-ticket input:not([type="checkbox"]), .rr-mobile-ticket select { font-size:16px; min-height:44px; }
 /* The ? is a circle no taller than its heading, and a heading's text link is
    no taller than the heading either; the touch area reaches outside both. */
-.rr-mobile-ticket button.dashboard-tile-icon-button { width:1.25rem; height:1.25rem; min-height:0; font-size:.75rem; }
-.rr-mobile-ticket button.rr-heading-link { position:relative; min-height:0; }
-.rr-mobile-ticket :is(button.dashboard-tile-icon-button,button.rr-heading-link)::after { content:""; position:absolute; inset:-.75rem -.75rem -.625rem; }
+:is(.rr-mobile-ticket,.rr-desktop-ticket) button.dashboard-tile-icon-button { width:1.25rem; height:1.25rem; min-height:0; font-size:.75rem; }
+:is(.rr-mobile-ticket,.rr-desktop-ticket) button.rr-heading-link { position:relative; min-height:0; }
+:is(.rr-mobile-ticket,.rr-desktop-ticket) :is(button.dashboard-tile-icon-button,button.rr-heading-link)::after { content:""; position:absolute; inset:-.75rem -.75rem -.625rem; }
 .rr-mobile-stats { min-width:0; }
 details[open] > summary .rr-fold-arrow { transform:rotate(90deg); }
 /* Close all shares the line of the Order type label. Its touch area reaches

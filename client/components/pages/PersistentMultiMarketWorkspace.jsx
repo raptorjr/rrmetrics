@@ -690,7 +690,7 @@ function PersistentMultiMarketWorkspace({session,datasets,onExit,sessions=[],onS
      </div>
      {goingTo&&<div role="status" className="absolute z-40 top-12 right-3 max-w-[90%] flex items-center gap-3 rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs text-text-secondary shadow-lg">Preparing scheduled jump… <button type="button" className="text-accent underline whitespace-nowrap" onClick={()=>{stopGoTo.current=true;}}>Stop Go to</button></div>}
     </>} sidebar={<>
-     <TradingOrderPanel {...ticketProps}/>
+     <TradingOrderPanel marketLabel={market?.label} compactPositions {...ticketProps}/>
      <OpenTradingPositions positions={positions} orders={orders} onClose={close} onCancel={cancel} compactMarkDetails/>
      {/* An intermediate merged frame can belong to another market. This is
           normal during playback; only show the actionable hint when paused. */}

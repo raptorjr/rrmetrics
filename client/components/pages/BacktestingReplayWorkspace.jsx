@@ -9,6 +9,8 @@ const ReplayTradeReview=require('../shared/ReplayTradeReview');
 const ReplayStrategyPanel=require('../shared/ReplayStrategyPanel');
 const {evaluateChecklist,setAnswer,makeEvidence}=require('../../../server/src/shared/strategy-checklist');
 const ReplayRiskPanel=require('../shared/ReplayRiskPanel');
+const OpenTradingPositions=require('../shared/OpenTradingPositions');
+const FoldArrow=require('../shared/FoldArrow');
 const {riskRequest}=require('../shared/RiskProfileManager');
 const {evaluateRisk,overrideRisk,increasesExposure,RULES,riskNotice}=require('../../utils/personalRisk');
 const ConcentrationControls=require('../shared/ConcentrationControls');
@@ -1156,9 +1158,9 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
           </div>
         </div>
 
-        <div className="min-h-0 overflow-y-auto flex flex-col gap-2 bg-bg-surface">
-          <TradingOrderPanel presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} {...{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven}} onTrail={toggleTrail} trailing={trailing} trailAvailable={trailAvailable} blocked={direction=>reviewBusy || atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked))}/>
-
+        <div className="rr-desktop-ticket min-h-0 overflow-y-auto flex flex-col gap-2 p-1 bg-bg-page">
+          <TradingOrderPanel marketLabel={ticker} compactPositions toast={/risk limit|capital exhausted|Select your|Period complete/.test(message)?{key:message,text:message,tone:'warning',onDismiss:()=>setMessage('')}:null} presetMaxQuantity={PRESET_MAX} savingPresets={savingPresets} {...{orderType,orderPrice,spec,pendingOrder,position,quantity,quantityPresets,editingPresets,presetDraft,currentPrice,historicalLoading,unrealizedPnl,realizedOpenPnl,error,message,changeOrderType,setOrderPrice,setError,resetOrderPrice,adjustQuantity,setQuantity,setPresetDraft,setEditingPresets,savePresets,openPosition,cancelPendingOrder,closeFromChart,moveToBreakeven}} onTrail={toggleTrail} trailing={trailing} trailAvailable={trailAvailable} blocked={direction=>reviewBusy || atPeriodEnd || capitalExhausted || !chartReady || !candles.length || historicalLoading || riskBusy || (increasesExposure(position,direction)&&(riskSavePending||riskRows.some(r=>r.locked)||strategyBlocked))}/>
+          <OpenTradingPositions compactMarkDetails positions={position?[{...position,marketKey:ticker,label:ticker,decimals:spec.decimals,unrealizedPnl}]:[]} orders={pendingOrder&&pendingOrder.type!=='market'?[{...pendingOrder,marketKey:ticker,label:ticker,decimals:spec.decimals}]:[]} onClose={(_market,id)=>closeFromChart(id)} onCancel={(_market,id)=>cancelPendingOrder(id)}/>
           <ReplayStrategyPanel versionChange={session.strategyVersionChanged?{from:session.strategyPreviousVersion,to:session.selectedStrategy?.version}:null} position={position} managementObservations={managementObservations} onManagementAnswer={observeManagement} canObserve={strategyReady&&!!position} selection={strategySelection} unavailable={strategyUnavailable} canChange={canChangeStrategy} canEdit={canEditStrategy} pending={pendingOrder} armed={strategyArmed} onArm={()=>{if(!canEditStrategy||pendingOrderRef.current||strategyPromptRef.current)return;strategyOverrideRef.current=!strategyOverrideRef.current;setStrategyArmed(strategyOverrideRef.current);}} onSelect={chooseStrategy} onAnswer={editStrategyAnswer} onClear={()=>{if(canEditStrategy&&!pendingOrderRef.current)clearStrategyAnswers();}} onPause={()=>setIsPlaying(false)}/>
           <ReplayRiskPanel profile={riskProfile} rows={riskRows} pendingSave={riskSavePending} ready={chartReady&&!historicalLoading&&!riskBusy&&!conflictRef.current&&!atPeriodEnd&&!capitalExhausted} canAssign={canAssignRisk} onAssign={assignRisk} onOverride={overridePersonalRisk} onPause={()=>setIsPlaying(false)}/>
           <ReplayStatisticsPanel session={session} closedTrades={closedTrades} openBooks={statisticsBooks} replayTime={currentCandle?.time} legacyInstrument={ticker} unrealizedPnl={unrealizedPnl}/>
@@ -1167,7 +1169,7 @@ const BacktestingReplayWorkspace = ({session, sessions = [], onSwitchSession, on
 
       {reviewNotice&&!position&&!pendingOrder&&<div className="shrink-0 flex items-center justify-between gap-2 flex-wrap bg-bg-surface border-t border-border px-3 py-2 text-xs"><span>Trade ready for review · <strong>{formatMoney(reviewNotice.pnl)}</strong></span><div className="flex items-center gap-2"><button type="button" className="text-text-secondary px-2 py-1" onClick={()=>setReviewNotice(null)}>Review later</button><button type="button" className="rounded border border-border bg-bg-input px-3 py-1 text-accent disabled:opacity-40" disabled={reviewBusy||historicalLoading||savingExit||!!notice?.pause} onClick={()=>void openTradeReview(reviewNotice)}>Review now</button></div></div>}
       <div className="shrink-0 bg-bg-surface border-t border-border px-3 py-1 max-h-[30vh] overflow-auto">
-        <button className="w-full text-left text-xs text-text-secondary py-1" onClick={()=>setShowDetails(v=>!v)}>{showDetails?"▾":"▸"} Trade history · {closedTrades.length} closed</button>
+        <button className="w-full text-left text-xs text-text-secondary py-1" onClick={()=>setShowDetails(v=>!v)}><span className="flex items-center gap-1"><FoldArrow open={showDetails}/>Trade history · {closedTrades.length} closed</span></button>
         {showDetails && <ReplayTradeHistory trades={closedTrades} session={session} instrument={ticker} onReview={openTradeReview} reviewDisabled={reviewBusy||!!position||!!pendingOrder||historicalLoading||savingExit||!!notice?.pause} reviewRefresh={reviewTrade}/>}
       </div>
 
