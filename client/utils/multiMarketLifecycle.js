@@ -1,6 +1,6 @@
 // Lifecycle host for persistent multi-market replay. Only a verified
 // merged cursor may decide the last executable candle of each market.
-const {multiMarketTotals,cancelMarketReplayOrder,closeMarketReplayPosition}=require('./multiMarketReplay');
+const {multiMarketTotals,cancelMarketReplayOrder,closeMarketReplayPosition,resizeMarketOrder}=require('./multiMarketReplay');
 const {advanceRiskManagedMarketFrame,submitRiskManagedMarketOrder,closeRiskManagedMarketPosition,syncMarketRisk}=require('./multiMarketRisk');
 const {workingOrders}=require('./replayOrderQueue');
 const {replayPerformance:perf}=require('./replayPerformance');
@@ -124,4 +124,21 @@ function closeLifecyclePosition(state,key,positionId,context){
  if(capitalFailed(state,context.session))return {error:context.session.prop?'Maximum Loss Limit reached. This Combine has failed.':'Account capital exhausted.'};
  return enforceCapital(closeRiskManagedMarketPosition(state,key,positionId,context),context);
 }
-module.exports={propStatus,enforcePropDay,capitalFailed,capitalExhausted,enforceCapital,advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition};
+// An SL or TP gesture can close contracts at market, so risk limits and the
+// account capital are looked at again, as after any close.
+function applyLifecycleLine(state,action,context){
+ if(capitalFailed(state,context.session))return {error:context.session.prop?'Maximum Loss Limit reached. This Combine has failed.':'Account capital exhausted.'};
+ const result=action(state);
+ return result.error?result:enforceCapital({...result,...syncMarketRisk(result.state,context)},context);
+}
+// A larger waiting order meets the same account limits as a new one.
+function resizeLifecycleOrder(state,key,orderId,quantity,context){
+ const prop=context.session.prop,book=state.books.find(b=>b.key===key),old=workingOrders(book).find(o=>o.id===orderId);
+ if(prop&&old&&quantity>old.quantity){
+  const without=state.books.map(b=>b===book?{...b,pendingOrders:b.pendingOrders.filter(o=>o.id!==orderId)}:b);
+  const blocked=entryBlock(prop,propStatus(state,context.session),without,book.instrument,quantity);
+  if(blocked)return {error:blocked};
+ }
+ return resizeMarketOrder(state,key,orderId,quantity);
+}
+module.exports={resizeLifecycleOrder,propStatus,enforcePropDay,applyLifecycleLine,capitalFailed,capitalExhausted,enforceCapital,advanceLifecycleFrame,submitLifecycleOrder,closeLifecyclePosition};

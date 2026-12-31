@@ -6,6 +6,7 @@
 // place an order. Runs on the user's own device, never on the server.
 const {post}=require('./liveDiagnostics');
 const {practiceEligibility,sendPracticeMutation}=require('./projectxPracticeExecution');
+const {asWorkingOrder}=require('./joinOrders');
 const MAX_ROUNDS=3,SETTLE_MS=1500,CONFIRM_MS=1500;
 // A close is only repeated when the position is still there this long after the
 // previous close, so a slow fill is not closed twice.
@@ -32,7 +33,7 @@ function createPracticeDirectIo({accountId,getToken,authorize,fetcher=fetch}){
   ]);
   const orders=open?.orders,positions=net?.positions;
   if(!Array.isArray(orders)||open.totalCount!==orders.length||!Array.isArray(positions)||orders.some(o=>!id(o?.id)||o.accountId!==accountId||!contract(o.contractId))||positions.some(p=>p?.accountId!==accountId||!contract(p.contractId)||!id(p.size)||![1,2].includes(p.type)))throw Error('Complete account state unavailable.');
-  return {orders:orders.map(o=>({...o})),positions:positions.map(p=>({...p}))};
+  return {orders:orders.map(o=>({...asWorkingOrder(o)})),positions:positions.map(p=>({...p}))};
  }
  // What became of one order that is no longer working.
  async function readOrder(orderId){

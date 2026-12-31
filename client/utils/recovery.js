@@ -10,6 +10,8 @@ function record(component,result='ok',elapsed=0){
  if(trace.findLast(e=>e.component===component&&e.generation===generation)?.result===result)return;
  trace.push(entry);if(trace.length>64)trace.shift();try{require('./tradingDiagnostics').record('recovery',{component,status:result,durationMs:entry.durationMs,generation});}catch{/* Optional diagnostics must not change read-side availability. */}
 }
+// Optional diagnostics must never stop a recovery.
+function watchConnections(){try{return require('./connectionTrace').watchConnections();}catch{return null;}}
 function recoveryTrace(){return trace.map(e=>({...e}));}
 if(typeof window!=='undefined')window.rrRecoveryTrace=recoveryTrace;
 
@@ -54,6 +56,7 @@ function markLiveFrame(){serverReachable();for(const state of running)state.fram
 function observeLiveResume(doc,win,onResume,clock=Date.now){
  let state=observers.get(doc);
  if(!state){
+  watchConnections();
   const clients=new Set();
   let hidden=doc.visibilityState==='hidden',offline=false,last=-Infinity,tick=clock();
   // While hidden: when the page last provably ran, the longest silence, a freeze.
@@ -68,7 +71,7 @@ function observeLiveResume(doc,win,onResume,clock=Date.now){
    clearInterval(aliveTimer);aliveTimer=null;hiddenAt=null;frozen=false;
    last=now;hidden=false;
    if(continuous){record('foreground','connected');for(const client of [...clients])client({continuous:true,hiddenMs});return;}
-   generation++;wokeAt=Date.now();record('foreground','wake');
+   generation++;wokeAt=Date.now();record('foreground','wake');watchConnections()?.wake();
    for(const client of [...clients])client({continuous:false,hiddenMs});
   }
   const hide=()=>{

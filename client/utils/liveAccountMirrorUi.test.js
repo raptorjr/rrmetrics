@@ -24,6 +24,20 @@ test('normal Live has trusted access, independent provider connections and expli
  assert.ok(routes.includes("httpOnly:true"));
  assert.doesNotMatch(mirror,/liveRequest\('session'|startDemoSession|startMarketSession|Order\/place|Order\/cancel/);
 });
+test('the phone ticket has no title; the desktop ticket keeps the market name',()=>{
+ const ticket=read('../components/shared/TradingOrderPanel.jsx');
+ assert.match(ticket,/\{phone\?headerAction&&<div className="rr-ticket-corner">\{headerAction\}<\/div>:<div [^>]*><h3 [^>]*>Order entry\{marketLabel/);
+ assert.match(read('../components/pages/PracticeEntryTicket.jsx'),/<TradingOrderPanel phone=\{mobile\}/);
+ assert.match(read('../components/pages/LiveMirrorWorkspace.jsx'),/<TradingOrderPanel readOnly phone=\{mobile\}/);
+ assert.match(read('../components/pages/FrozenDemoWorkspace.jsx'),/<TradingOrderPanel phone=\{mobile\}/);
+});
+test('every trading panel has one design; only the order title depends on the phone',()=>{
+ for(const name of ['OpenTradingPositions','ReplayRiskPanel','ReplayStrategyPanel','ReplayStatisticsPanel'])assert.doesNotMatch(read('../components/shared/'+name+'.jsx'),/\bphone\b[=&?)]/,name);
+ for(const name of ['PersistentMultiMarketWorkspace','BacktestingReplayWorkspace'])assert.match(read('../components/pages/'+name+'.jsx'),/<TradingOrderPanel marketLabel=/,name);
+ // Problems with the figures stay visible.
+ assert.match(read('../components/shared/ReplayStatisticsPanel.jsx'),/\{sourceProblem&&<p/);
+ assert.ok(read('../components/pages/LiveMirrorWorkspace.jsx').includes('{historyError&&historyKnown&&'));
+});
 test('Live and Virtual use the same workspace geometry and shared ticket/account/position components',()=>{
  const virtual=read('../components/pages/PersistentMultiMarketWorkspace.jsx'),live=read('../components/pages/LiveMirrorWorkspace.jsx'),ticket=read('../components/shared/TradingOrderPanel.jsx'),positions=read('../components/shared/OpenTradingPositions.jsx');
  for(const code of [virtual,live])for(const tag of ['TradingWorkspaceHeader','TradingWorkspaceBody','TradingWorkspaceHistory','ReplayAccountPanel','TradingOrderPanel','OpenTradingPositions'])assert.ok(code.includes('<'+tag),tag);
@@ -177,7 +191,7 @@ test('routine provider verification stays out of the trading panel; diagnostics 
  const p=read('../components/pages/PracticeEntryTicket.jsx');
  assert.match(p,/useState\(true\),fastEnabledRef=useRef\(true\)/);
  assert.match(p,/void settleAcknowledged\(s,c,task,measured,captureStarted\)/);
- assert.match(p,/blocked&&!settling&&/);assert.match(p,/settling&&settlingSlow\?\{text:/);
+ assert.match(p,/blocked&&!settling&&/);assert.match(p,/workLong\?\{text:/);
  assert.match(p,/preflightSource:ack.preflightSource/);assert.match(p,/fastFallbackReason:ack.fastFallbackReason/);
  assert.doesNotMatch(p,/Submitting Practice order…|Provider acknowledged ·.*Verifying outcome/);
  assert.match(p,/if\(verified.problem\)setError\(verified.problem\)/);
@@ -299,7 +313,11 @@ test('Close all: "everything is closed" goes by itself after 6 s, a problem stay
 });
 test('ticket: messages float or cover the Buy/Sell row instead of pushing controls; no trading-closed line; hidden orders stay out of Working orders',()=>{
  const p=require('node:fs').readFileSync(require('node:path').join(__dirname,'../components/pages/PracticeEntryTicket.jsx'),'utf8');
- assert.match(p,/connected&&!marketReady&&!ownedTarget&&readiness\.code!=='market-closed'\?\{text:'Paused · '\+readiness\.reason\}/);
+ assert.match(p,/pausedNow=connected&&!marketReady&&!ownedTarget&&!\['market-closed','market-checking'\]\.includes\(readiness\.code\)/);
+ assert.match(p,/:pausedLong\?\{text:'Paused · '\+readiness\.reason\}/);
+ // Routine work has a text only once it lasts, and never decides about trading.
+ for(const name of ['otherOrder','work','connecting','prefs','release','account','paused'])assert.match(p,new RegExp(name+'Long=useLasting\\('));
+ assert.match(p,/const unavailable=!!\(reservation\?\.busy&&!reservation\.owned\)\|\|/);
  assert.match(p,/ notice=\{ticketNotice\} toast=\{ticketToast\}/);
  assert.match(p,/<OpenTradingPositions [^\n]*orders=\{orders\.filter\(o=>!bracketHidden\(o\)\)\.map\(/);
  // Success receipts, the Close all note and the working-orders help line are gone.

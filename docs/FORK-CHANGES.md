@@ -1,3 +1,98 @@
+## Combine and XFA accounts get the Live-like Virtual trading (2026-12-31)
+
+- `development` with the shared trading panel (#433) and Live's order, SL and TP rules (#434) is merged into the prop journey branch.
+- The Combine and XFA rules cover the new behaviour: orders waiting against the position are cancelled at the last entry time, and making a waiting order larger respects the account's max contracts.
+
+## Virtual orders, SL and TP work like Live (2026-12-31)
+
+- Owner request: as close to Live as possible, so that anything disliked in Virtual would be disliked in Live too. The multi-market sessions now read chart gestures, draw lines and labels and build the chart menu with Live's own code.
+- SL and TP lines can cover some of the contracts, each line can be removed on its own, and a limit or stop against the position becomes a TP or SL line. A line dropped past the price closes its contracts at market. Breakeven gathers every SL at the entry price.
+- Waiting orders in the other direction stay when an order fills. When one fills it closes contracts first and opens the rest the other way. Closing a position cancels only the orders that would have added to it.
+- Join bid / ask is a choice in Virtual. Recorded data has no bid and ask, so the order waits one tick from the last price.
+- The chosen order type and price stay after an order, and order type and contracts are kept per market. A double press counts once, and a press while the replay is busy waits up to 3 seconds.
+- The quantity picker, Edit order and Change contracts are on the chart as in Live. The menu's Set and Remove stop loss / take profit entries are gone, because Live has none.
+- Saved sessions open unchanged. A session saved with an SL or TP on only some contracts, or with a waiting order against its position, cannot be opened by an older version of the app.
+- The older single-market sessions keep their simpler behaviour. Virtual still allows at most 100 contracts per order.
+- Covered by `client/utils/replayLiveLines.test.js` and `scripts/trail-preview.cjs --virtual` with and without `--panel`.
+
+## One design and the same order functions in Live and Virtual (2026-12-31)
+
+- Owner request: the same experience everywhere. The phone's order ticket and sections (one-line empty lists, short Personal risk and Strategy, small ?, no routine info texts) are now the only design, for Live and Virtual on desktop too. The one difference: the desktop keeps "Order entry" with the market, because a split chart can trade several. Virtual now shows the market there as well. Trade history on the desktop stays a table.
+- Virtual Trading gained from Live: SL and TP in the ticket, Close all, SL and TP listed under Working orders with an X, and an opposite market order that closes the position at most.
+- A waiting Virtual order carries its SL and TP, with lines to drag out, move or remove. Dropped across the market it becomes the other type, as in Live.
+- Virtual remembers its own SL and TP per market (`virtualExits` in the order ticket preferences), so practice never changes Live's.
+- Waiting orders can have `exits` in the saved session (`client/utils/replayOrderExits.js`). Older sessions open unchanged; an older version of the app ignores them, so a waiting order would then fill without its SL and TP.
+- Not in Virtual: Join, because recorded data has no bid and ask. The older single-market sessions get the design and Close all, not SL and TP in the ticket.
+- Covered by `scripts/trail-preview.cjs --virtual --panel`.
+
+## Join bid / ask as an order type (2026-12-31)
+
+- Order type has a fourth choice, Join bid / ask. The buttons read BUY @ BID and SELL @ ASK. There is no price to type, so the ticket is as low as with Market.
+- TopstepX sets the price when the order arrives. After that it is a normal waiting limit order with the ticket's SL and TP: drag it, cancel it, or drag out an SL or TP. It does not follow the market.
+- With a position open, the button against it puts its TP at the current ask or bid instead of opening an order that could turn the position around.
+- On Practice accounts, Combines and XFAs (Practice test 16 passed on 2026-12-31). Not in Virtual Trading, whose recorded data has no bid and ask. Join orders placed in TopstepX itself are now also shown and handled as the limit orders they are, also by the order messages.
+- Practice test 16 checks the price TopstepX gives, moving the order, and SL and TP after the fill. How it works: [DYNAMIC-OCO-POSITION-BRACKETS.md](DYNAMIC-OCO-POSITION-BRACKETS.md), "Waiting entries".
+
+## Arrows show what unfolds, and SL / TP is one line (2026-12-30)
+
+- Every trade in the phone's Trade history has an arrow in front that turns when the trade is open.
+- In order entry the arrow is in front of SL / TP, with the distances on the same line ("SL / TP – SL 120 · TP 240 ticks", or "No SL or TP") and the dollar value below. On the phone the row keeps its height with and without values, so Buy and Sell do not move. The desktop ticket shows the same row.
+- Shared arrow: `client/components/shared/FoldArrow.jsx`. Covered by `scripts/waiting-entries-preview.cjs --fit`.
+
+## Shorter sections below the phone's order ticket (2026-12-30)
+
+- Without positions or orders the heading and its text share one line ("Open positions – No open positions"), without a 0. With positions or orders the count is back.
+- Personal risk and Strategy look the same: heading, what is selected, and Choose, or Change once something is selected. "No active rules", "Advisory only" and the notes about the checklist are gone; the ? still explains them.
+- The ? is a small circle no taller than its heading, also at SL / TP. Its touch area, and that of Choose and Change, reaches outside what is drawn.
+- Live statistics and Trade history no longer show where the figures come from. The text still appears when something is wrong: imported history missing, partial or unavailable, costs incomplete, or a failed refresh.
+- Phone only; the desktop panels are unchanged. Covered by `scripts/waiting-entries-preview.cjs --fit`.
+
+## Buy and Sell on screen with the whole chart on the phone (2026-12-30)
+
+- The phone's order ticket no longer has the "Order entry" title with the market name: the toolbar above the chart already names the only market. Order type moved up to the top, with Close all on the same line, and the rows sit a little closer together.
+- Market, Limit and Stop orders all show Buy and Sell under the full chart without scrolling on an iPhone 15/16 sized screen, also with SL or TP set. With the SL / TP fields unfolded, or on a smaller phone, some scrolling can remain.
+- After the first tap Close all reads "Tap again" on the phone. The desktop ticket is unchanged; it needs the name because several markets can be open.
+- Covered by `scripts/waiting-entries-preview.cjs --fit`.
+
+## No "SL or TP hit" message on the device you are watching (2026-12-30)
+
+- With the account open in Live on a visible screen, that device no longer gets a notification for an SL or TP hit on it. Lock the phone or switch app and messages come again; a hit in that same moment is sent too, a few seconds later.
+- It counts per device: RR left open on the PC never silences the phone. Leftover orders, too many exit orders, No SL, a lost view of the account, the coming close and your own amounts are always sent.
+- No new setting and no database change. How it works: [POSITION-ORDER-MONITOR.md](POSITION-ORDER-MONITOR.md).
+
+## A tap that was not sent gives the real reason (2026-12-30)
+
+- Buy or Sell tapped right after waking the phone waits up to 3 seconds for the account. When that took longer the text blamed "the order before", though there was none. It now names what RR waited for, and a dropped tap takes the ones behind it along in one text.
+- "Chart execution history may be incomplete" no longer shows during a lost connection, which has its own text; only when the failure stays for 10 seconds with the server reachable.
+- Problem reports show how the first request after a wake travelled (`connection`: HTTP version, an existing or new connection, duration), and every one slower than 3 seconds. Seen once: after a wake the market WebSocket connected in 2 seconds while all ordinary requests got no answer for 26.
+
+## Buy and Sell stay lit, and a tap waits its turn (2026-12-30)
+
+- RR still works on one order at a time, because each order starts from a fresh read of the position and ends when SL and TP are in place. Buy and Sell no longer grey out for that. A tap in the meantime goes out right after, against the position at that moment.
+- A tap is sent only within 3 seconds; after that the ticket says it was not sent. It is also dropped, with a text, when the order before it had a problem: a Sell meant to close a Buy that was refused must not open a short. A tap meant to close a position that is gone sends nothing.
+- Owner decision: a second tap on the same button within half a second is the same tap. Later it is a new order.
+- The buttons still grey out without a usable price, without a connection, with an uncertain order, or when an order takes more than 5 seconds. A pressed button shrinks slightly, as feedback.
+- Before, a tap while RR moved a trailing SL or tidied orders in the background was lost without a word. It now waits too.
+- Code: `client/utils/orderTaps.js`, `press` in `practiceBracketTrading.js`. Covered by the waiting-entries browser check.
+
+## The order ticket stays silent about routine work (2026-12-30)
+
+- Owner decision: what RR does in the background is shown only when there may be a problem.
+- Fixed a false alarm: "Another device has an unfinished order" could appear for an order placed on this device. The ticket asks the server every 2 seconds who holds the order lock. An answer that crossed the device's own order named that lock as someone else's, or as left behind ("Order reservation awaiting release"). Such answers are now ignored until the next check.
+- A lock this device really left behind (for example after a lost connection) is released without asking. A new order waits for that instead of being refused.
+- "Working…" under SL / TP is gone; it also pushed the Buy/Sell row down. The buttons still wait while an order is handled.
+- Texts that remain appear only when something lasts: an order on another device after 6 s, no answer from TopstepX after 5 s, an unconfirmed release after 10 s, and connecting, loading or paused after 3 s. Errors and unresolved orders still show at once. What is allowed is unchanged.
+- The waiting-entries browser check places, moves and cancels orders with slow lock answers and fails if any of these texts appears.
+
+## A slow market is no longer treated as a fault (2026-12-30)
+
+- Owner decision: no text or warning only because the market is slow, and Buy/Sell stay usable then. Before, 15 seconds without a new price paused the ticket, whatever the reason.
+- While a watched chart's price stream is silent for 10 seconds, the server compares TopstepX's newest minute candle with what the stream delivered (`MarketQuietChecks`), then every 20 seconds. If nothing was missed and the line still answers, the last price is still the current one. The state goes to the browser at least every 5 seconds and counts for 12.
+- Real faults have their own text on the chart and in the ticket: **No contact with the server** (after 15 seconds, was 35), **TopstepX is not responding** (a line that has answered pings before is given up 10 seconds after an unanswered one, was up to 60), **Prices from TopstepX have stopped** (the line is open but trades are missing; the stream is restarted at most once in five minutes).
+- While the check runs the buttons wait without a text; after 30 seconds without an answer the ticket says how old the price is, as before.
+- Limits: only trades can be compared, not changes in bid and ask alone. After a reconnect in a slow market the first price must still arrive before trading is possible.
+- A problem report includes each change (`market-feed`) and whether TopstepX answered the ping. The checks use the shared history budget as background work.
+
 ## Fix: a new Combine or XFA opened without its prop rules (2026-12-31)
 
 - Creating a journey, Reset, Start XFA, New Combine and Back2Funded opened the new session from a copy read before it was linked to the journey, so the workspace showed no Combine/XFA card and enforced no prop rules in the browser until the session was reopened; the journey price mask and the layout carried from the previous account were also missing on that first open

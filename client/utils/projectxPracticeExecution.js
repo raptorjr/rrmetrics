@@ -16,6 +16,7 @@ const {nativeTargetReceiptWake}=require('./practiceQuietVerification');
 const tradingTrace=require('./tradingDiagnostics');
 const {scenarioBookKey}=require('./practiceAutomatedScenario');
 const legDiscovery=require('./practiceLegDiscovery');
+const {asWorkingOrder}=require('./joinOrders');
 const {freshExecutableQuote}=require('./practiceMarketReadiness');
 const {nativeCloseUnitAction,nativeCloseRequest,nativeCloseState,nativeCloseBookKey}=require('./practiceNormalNativeEntry');
 const {readNativeOrderSet,createPracticeRequestTrace}=require('./practiceNativeOrderReads');
@@ -1124,7 +1125,7 @@ function validateOpenRows(rows,accountId,kind,includeSuspended=false){
    positionContracts.add(row.contractId);
   }
  }
- return rows.map(row=>({...row}));
+ return rows.map(row=>({...(kind==='order'?asWorkingOrder(row):row)}));
 }
 // Contract metadata (id, tick size, active flag) is static within a session.
 // Reuse a validated exact response for the same token and contract for at

@@ -3,7 +3,7 @@
 // safety net beside them? Practice MGC only, a fixed finite plan, no arbitrary
 // orders and no retry of a send. RR observes; it does not coordinate the
 // orders. Every test starts verified flat and ends with Close all.
-const {WAITING_TESTS,PLAN:{closeCost:CLOSE_COST},runWaitingTest}=require('./practiceWaitingTests');
+const {WAITING_TESTS,JOIN_TEST,PLAN:{closeCost:CLOSE_COST},runWaitingTest}=require('./practiceWaitingTests');
 const {distanceTicks}=require('./practiceTrailingStop');
 const RESULT_SCHEMA='rr-practice-independent-result-v1';
 const MGC=/^CON\.F\.US\.MGC\.[A-Z]\d{1,4}$/;
@@ -37,7 +37,8 @@ const TESTS=Object.freeze([
  Object.freeze({id:'far',name:'8. How far the native SL and TP can move',question:'What is the largest distance TopstepX accepts, and can both come back?'}),
  // Tests 9 to 14 check RR's own waiting entries; see practiceWaitingTests.js.
  ...WAITING_TESTS,
- Object.freeze({id:'trail',group:'trail',name:'15. Trailing stop with a Position Bracket',question:'Can the native stop become a trailing stop? If not, does a separate trailing stop follow the market and go away with the position?'})
+ Object.freeze({id:'trail',group:'trail',name:'15. Trailing stop with a Position Bracket',question:'Can the native stop become a trailing stop? If not, does a separate trailing stop follow the market and go away with the position?'}),
+ JOIN_TEST
 ]);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const positive=n=>typeof n==='number'&&Number.isFinite(n)&&n>0;
@@ -79,7 +80,7 @@ function createIndependentOrderTests({io,closeAll,contractId,tickSize,side='buy'
    if(!id(r.orderId))stopWith(what+': no order number returned.');
    labels.set(r.orderId,label);return r.orderId;
   };
-  if(WAITING_TESTS.some(t=>t.id===test.id))return runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active:()=>!stopped&&active(),delay,clock,closeAll,note,view,price,setEntry:n=>{entry=n;},stopWith,labels,asked});
+  if(test===JOIN_TEST||WAITING_TESTS.some(t=>t.id===test.id))return runWaitingTest(test,out,{io,contractId,tickSize,mark,dir,active:()=>!stopped&&active(),delay,clock,closeAll,note,view,price,setEntry:n=>{entry=n;},stopWith,labels,asked});
   const sizeIs=n=>v=>(v.position?.size??0)===n;
   // Move a resting TP through the market so it fills now.
   // Returns when each part happened, to tell a slow fill from a slow price.

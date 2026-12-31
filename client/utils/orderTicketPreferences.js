@@ -1,7 +1,7 @@
 const URL='/api/backtesting/order-ticket-preferences';
 const PRESET_MAX=150;
 const validPresets=v=>Array.isArray(v)&&v.length===5&&v.every(n=>Number.isSafeInteger(n)&&n>=1&&n<=PRESET_MAX);
-const orderType=v=>['market','limit','stop_market'].includes(v)?v:'market';
+const orderType=v=>['market','limit','stop_market','join'].includes(v)?v:'market';
 const defaults=()=>[1,2,3,5,10];
 const {validNativeEntryPreference}=require('./practiceNormalNativeEntry');
 function restoredNativeEntry(settings,instrument){const v=settings?.live?.[instrument]?.nativeEntry;return validNativeEntryPreference(v)?{...v}:null;}

@@ -46,6 +46,7 @@ const {applyChartMarketPrecision,marketDecimals,marketTick}=require('../../utils
 const {createSettingsAutoSave}=require('../../utils/settingsAutoSave');
 const { toReplayChartPosition, snapReplayPrice, replayPositionColors } = require('../../utils/backtestingReplay');
 const {chartBracketOrders,moveBracketOrder}=require('../../utils/replayDynamicBrackets');
+const {virtualBook}=require('../../utils/replayLiveBook');
 const { loadReplayChartPreferences, saveReplayChartPreferences, defaultMemory, formatTradingAmounts, formatPendingDistance } = require('../../utils/replayTradingDisplay');
 const ReplayGoTo = require('./ReplayGoTo');
 const ReplayTradingSettings = require('./ReplayTradingSettings');
@@ -74,7 +75,7 @@ const useChartLevelAlerts=require('../shared/useChartLevelAlerts');
 const useSharedLiveDrawings=require('../shared/useSharedLiveDrawings');
 const ReplayTradeCanvasGrid = ({
   ticker, executionMarket, markets = [], historicalStart, historicalEnd, practiceSession, liveMode=false, paperMode=false, mobile=false,
-  marketSeries=null, marketBooks=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, liveTrading=null, accountNotice=null, providerTradingHours=null, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
+  marketSeries=null, marketBooks=null, virtualPresets=null, providerOverlays=null, hostStatus=false, hostStatusAt=0, liveTrading=null, accountNotice=null, providerTradingHours=null, demoProviderMode=false, practiceProviderMode=false, demoExecutionHistory=null, providerExecutionHistory=null, providerExecutionScope=null, providerExecutionDay=null, onMarketFocus, loadLiveSeries, loadLiveHistory, loadRepresentativeArchive, onLiveSymbols, activeViewRef, actionTrace=null,
   fullHeight, captureRef, drawingSnapshotRef, drawingDiagnosticsRef, dailyCandleDiagnosticsRef, holidayDiagnosticsRef, dailySessionDiagnosticsRef, chartLoadDiagnostics, pendingRef, restoreLayout, freshLayout=false, onReady, onRestoreError,
   timeframe,
   availableTimeframes,
@@ -867,6 +868,10 @@ const ReplayTradeCanvasGrid = ({
       // Only the persistent V3 Virtual host opts into synthetic bracket display.
       // Never project these as broker or Paper orders.
       const dynamicOrders=!liveMode&&onOrderQuantityDrag&&Array.isArray(marketBook?.pendingOrders)?chartBracketOrders(chartPosition,chartSpec):[];
+      // The V3 Virtual host shows exactly what Live shows.
+      const asLive=!liveMode&&virtualPresets&&Array.isArray(marketBook?.pendingOrders);
+      if(asLive)applyReadOnlyAccountOverlay(chart,virtualBook(marketBook,chartSpec,{presets:virtualPresets}),{status:'Connected',price:chartPrice,contract:{id:marketBook.key,tickSize:chartSpec.tickSize,tickValue:chartSpec.tickSize*chartSpec.pointValue}},tagSide,labelUnits,formatTradingAmounts,getAppliedTheme().palettes[desiredTheme()]);
+      else{
       const colors=replayPositionColors(chartPosition,chartPrice,chartSpec,getAppliedTheme().palettes[desiredTheme()]);
       if(liveMode){chart.setFeatures({trading:true});chart.setTradingLocked(false);}
       chart.setTradingConfig({ lineButtons:dynamicOrders.length?{...executionButtons,addStops:false,cancel:false,removeStops:false}:executionButtons,pricePrecision: chartSpec.decimals, tagSide,
@@ -889,6 +894,7 @@ const ReplayTradeCanvasGrid = ({
       const nativePosition=chartPosition?toReplayChartPosition(chartPosition,chartSpec):null;
       if(nativePosition&&dynamicOrders.length){delete nativePosition.stopLoss;delete nativePosition.takeProfit;}
       chart.setPositions(nativePosition?[nativePosition]:[]);
+      }
       if(actionTrace){
         const previous=traceOverlayRef.current.get(widget),symbol=widget.getSymbol();
         if(!previous?.enabled||previous.symbol!==symbol||previous.position!==chartPosition||previous.orders!==chartOrders){
@@ -900,7 +906,7 @@ const ReplayTradeCanvasGrid = ({
       }
     });
     perf.end(timing,'chartTradingOverlays');
-  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode,marketBooks,providerOverlays,demoProviderMode,markets,liveMode?marketSeries:null]);
+  }, [position, pendingOrder, gridRevision, currentPrice, spec, labelUnits, tagSide, executionSymbol,paperMode,marketBooks,virtualPresets,providerOverlays,demoProviderMode,markets,liveMode?marketSeries:null]);
   // Reindex only when trade evidence, display settings or the chart identity changes.
   useEffect(()=>{
     const grid=gridRef.current;if(!grid)return;

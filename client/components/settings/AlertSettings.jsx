@@ -120,7 +120,7 @@ function PositionMessages({monitor}){
     {data.sources.length>1&&<p className="text-xs font-semibold text-text-secondary">{s.label||'TopstepX'}</p>}
     {none&&<p className="text-xs text-warning">Choose a device above first.</p>}
     <Choice title="Order problems" text="An order still working after its position is closed, SL or TP covering more contracts than you hold, or the server losing sight of your account." {...props('orders')}/>
-    <Choice title="SL or TP hit" text="What was filled, and how many contracts are left." {...props('exits')}/>
+    <Choice title="SL or TP hit" text="What was filled, and how many contracts are left. Not sent to a device that has the account open in Live." {...props('exits')}/>
     <Choice title="Before the close" text="You still hold a position shortly before Topstep's closing time." {...props('beforeClose')}>
      {s.options.beforeClose&&<label className={'flex items-center gap-2 pl-8 pb-1 '+note}>Minutes before<select className="rounded border border-border bg-bg-input px-2 py-2 text-base text-text-primary" value={s.options.closeMinutes} disabled={busy} onChange={e=>option('closeMinutes',Number(e.target.value))}>{CLOSE_MINUTES.map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
     </Choice>
@@ -129,7 +129,7 @@ function PositionMessages({monitor}){
      {s.available.map(a=>{const next=toggleAccount(s,a.id);return <label key={a.id} className="flex items-center gap-3 min-h-[44px] text-sm"><input type="checkbox" className={box} checked={s.accounts===null||s.accounts.includes(a.id)} disabled={next===undefined} onChange={()=>save(s,{accounts:next})}/><span className="break-all">{a.name}</span></label>;})}</fieldset>}
     {s.enabled&&<p className={note}>{watchLabel(s,data.devices)}</p>}
    </div>;})}
-  {data?.messages.length>0&&<details className="pt-1"><summary className="cursor-pointer text-sm min-h-[32px]">Latest messages</summary><ul className="mt-2 space-y-2">{data.messages.map(m=><li key={m.id} className="rounded-lg border border-border p-2 text-xs"><div className="flex flex-wrap gap-x-2"><strong className="text-text-primary">{m.title}</strong><span className="ml-auto text-text-secondary">{formatDateTimeEST(m.createdAt)}</span></div><p className="text-text-secondary">{m.body}</p>{!/accepted/.test(m.delivery??'')&&<p className="text-warning">{/pending/.test(m.delivery??'')?'Sending…':'Not delivered to a device.'}</p>}</li>)}</ul></details>}
+  {data?.messages.length>0&&<details className="pt-1"><summary className="cursor-pointer text-sm min-h-[32px]">Latest messages</summary><ul className="mt-2 space-y-2">{data.messages.map(m=><li key={m.id} className="rounded-lg border border-border p-2 text-xs"><div className="flex flex-wrap gap-x-2"><strong className="text-text-primary">{m.title}</strong><span className="ml-auto text-text-secondary">{formatDateTimeEST(m.createdAt)}</span></div><p className="text-text-secondary">{m.body}</p>{!/accepted/.test(m.delivery??'')&&(/^watched(,watched)*$/.test(m.delivery??'')?<p className="text-text-secondary">Not sent: the account was open in Live.</p>:<p className="text-warning">{/pending/.test(m.delivery??'')?'Sending…':'Not delivered to a device.'}</p>)}</li>)}</ul></details>}
  </div>;
 }
 // The same settings in the Alerts popup and in Settings → Alerts.

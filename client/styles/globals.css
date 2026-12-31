@@ -1015,7 +1015,18 @@
 .rr-mobile-ticket { display:flex; flex-direction:column; gap:.5rem; padding:.5rem; min-width:0; }
 .rr-mobile-ticket button:not([role="switch"]), .rr-mobile-history button, .rr-mobile-period button { min-height:44px; }
 .rr-mobile-ticket input:not([type="checkbox"]), .rr-mobile-ticket select { font-size:16px; min-height:44px; }
+/* The ? is a circle no taller than its heading, and a heading's text link is
+   no taller than the heading either; the touch area reaches outside both. */
+:is(.rr-mobile-ticket,.rr-desktop-ticket) button.dashboard-tile-icon-button { width:1.25rem; height:1.25rem; min-height:0; font-size:.75rem; }
+:is(.rr-mobile-ticket,.rr-desktop-ticket) button.rr-heading-link { position:relative; min-height:0; }
+:is(.rr-mobile-ticket,.rr-desktop-ticket) :is(button.dashboard-tile-icon-button,button.rr-heading-link)::after { content:""; position:absolute; inset:-.75rem -.75rem -.625rem; }
 .rr-mobile-stats { min-width:0; }
+details[open] > summary .rr-fold-arrow { transform:rotate(90deg); }
+/* Close all shares the line of the Order type label. Its touch area reaches
+   up into the gap above the panel, never down over the fields. */
+.rr-ticket-corner { position:absolute; top:-.5rem; right:.25rem; margin:0 !important; }
+.rr-ticket-corner + * { margin-top:0 !important; }
+.rr-mobile-ticket .rr-ticket-corner button { min-height:2.25rem; min-width:44px; padding:.75rem .5rem 0; }
 .rr-mobile-period { display:flex; gap:.25rem; padding:.25rem; background:rgb(var(--bg-input)); border-radius:.5rem; }
 .rr-mobile-period button { flex:1; font-size:13px; border-radius:.35rem; }
 .rr-mobile-period [aria-pressed="true"] { background:rgb(var(--accent)); color:rgb(var(--accent-text)); }

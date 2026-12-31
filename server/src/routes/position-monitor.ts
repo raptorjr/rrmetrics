@@ -21,6 +21,11 @@ export function createPositionMonitorRoutes(siteFor:()=>DeviceSite|null=configur
    const monitor=monitorFor(db,c.env?.ENCRYPTION_KEY),action=c.req.param('action'),status=()=>c.json(monitor.status(owner,site.origin));
    if(action==='status')return status();
    if(typeof body.sourceId!=='string'||!body.sourceId||body.sourceId.length>128)return c.json({error:'Select a TopstepX connection.'},400);
+   if(action==='watching'){
+    const accounts=body.accounts;
+    if(typeof body.view!=='string'||!/^[a-f0-9-]{36}$/.test(body.view)||!Array.isArray(accounts)||accounts.length>50||!accounts.every((n:unknown)=>Number.isSafeInteger(n)&&(n as number)>0))return c.json({error:'Invalid request.'},400);
+    return c.json({needed:monitor.watching(owner,site.origin,body.sourceId,body.endpoint,body.view,accounts)});
+   }
    if(action==='disable'){monitor.disable(owner,body.sourceId);return status();}
    if(action==='save'){
     const accounts=monitorAccounts(body.accounts),options=monitorOptions(body.options),levels=validLevels(body.levels);

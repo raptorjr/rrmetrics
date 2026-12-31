@@ -16,19 +16,21 @@ const CONTRACTS=[
 ];
 const ORDER_ROUTES=new Set(['Order/place','Order/modify','Order/cancel','Position/closeContract','Position/partialCloseContract']);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function bars(body){
+function bars(body,market=null){
  const start=Date.parse(body.startTime),end=Date.parse(body.endTime),unitMs={1:1000,2:60000,3:3600000,4:86400000}[body.unit]*(body.unitNumber||1);
  if(!Number.isFinite(start)||!Number.isFinite(end)||!unitMs)return [];
  const limit=Math.max(1,Math.min(Number(body.limit)||1000,20000)),out=[];
  // Newest first, like the provider; aligned, valid OHLC.
- for(let t=Math.floor(end/unitMs)*unitMs;t>=start&&out.length<limit;t-=unitMs){
+ // A quiet market makes no new candles; a stopped feed hides growing ones.
+ const newest=market?.state==='quiet'?Math.min(end,market.since):end;
+ for(let t=Math.floor(newest/unitMs)*unitMs;t>=start&&out.length<limit;t-=unitMs){
   if(!body.includePartialBar&&t+unitMs>end)continue;
   const base=2000+((t/unitMs)%50)/10;
-  out.push({t:new Date(t).toISOString(),o:base,h:base+0.5,l:base-0.5,c:base+0.1,v:10});
+  out.push({t:new Date(t).toISOString(),o:base,h:base+0.5,l:base-0.5,c:base+0.1,v:market?.state==='stopped'?10+Math.floor(Math.max(0,end-market.since)/1000):10});
  }
  return out;
 }
-function rest(route,body,accounts=[ACCOUNT]){
+function rest(route,body,accounts=[ACCOUNT],market=null){
  const ok=extra=>({success:true,errorCode:0,errorMessage:null,...extra});
  switch(route){
   case 'Auth/loginKey':case 'Auth/validate':return ok({token:'bench-token',newToken:'bench-token'});
@@ -40,7 +42,7 @@ function rest(route,body,accounts=[ACCOUNT]){
   case 'Trade/search':{const from=Date.parse(body.startTimestamp),to=Date.parse(body.endTimestamp);return ok({trades:(body.__legs??[]).filter(t=>t.accountId===body.accountId&&Date.parse(t.creationTimestamp)>=from&&Date.parse(t.creationTimestamp)<=to)});}
   case 'Contract/available':case 'Contract/search':return ok({contracts:CONTRACTS});
   case 'Contract/searchById':return ok({contract:CONTRACTS.find(c=>c.id===body.contractId)??null});
-  case 'History/retrieveBars':return ok({bars:bars(body)});
+  case 'History/retrieveBars':return ok({bars:bars(body,market)});
   default:return null;
  }
 }
@@ -55,7 +57,7 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
  const started=Date.now(),legs=[];
  for(let i=0;i<tradeLegs;i++){const trip=Math.floor(i/2),exit=i%2===1,at=started-86400000+Math.round((trip+0.5)*(86400000/Math.max(1,Math.ceil(tradeLegs/2))))+(exit?60000:0);legs.push({id:700001+i,accountId:ACCOUNT.id,contractId:CONTRACTS[trip%2].id,creationTimestamp:new Date(Math.min(at,started-1000)).toISOString(),price:2000+trip%17,profitAndLoss:exit?(trip%3?12.5:-20):null,fees:0.37,commissions:0.5,side:(trip%2)^(exit?1:0),size:1,voided:false,orderId:800001+i,fillId:900001+i});}
  const calls=[],marketSockets=new Set(),userSockets=new Set(),emitted=[],orders=[];let nextOrderId=500001;
- let tickSeq=0,orderAttempts=0;
+ let tickSeq=0,orderAttempts=0;const market={state:'live',since:0};
  const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fake');
   let raw='';for await(const chunk of req)raw+=chunk;
@@ -65,7 +67,7 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
   let body={};try{body=raw?JSON.parse(raw):{};}catch{}
   if(process.env.RR_BENCH_TRACE)process.stderr.write(route+' '+raw.slice(0,200)+'\n');
   if(route==='Trade/search')body.__legs=legs;
-  const result=route==='Order/v2/query'||route==='Order/searchOpen'?{success:true,errorCode:0,errorMessage:null,orders:orders.filter(o=>o.accountId===body?.filter?.accountId||o.accountId===body?.accountId),...(route==='Order/v2/query'?{totalCount:orders.filter(o=>o.accountId===body?.filter?.accountId).length}:{})}:rest(route,body,accounts);
+  const result=route==='Order/v2/query'||route==='Order/searchOpen'?{success:true,errorCode:0,errorMessage:null,orders:orders.filter(o=>o.accountId===body?.filter?.accountId||o.accountId===body?.accountId),...(route==='Order/v2/query'?{totalCount:orders.filter(o=>o.accountId===body?.filter?.accountId).length}:{})}:rest(route,body,accounts,market);
   await sleep(route==='History/retrieveBars'?barsLatencyMs:restLatencyMs);
   if(!result){res.writeHead(404).end();return;}
   res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify(result));
@@ -97,6 +99,7 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
  // Trades carry a unique, increasing price so a client can match each
  // arrival to its emission time without trusting clocks across processes.
  const ticker=setInterval(()=>{
+  if(market.state!=='live')return;
   const at=Date.now(),seq=++tickSeq;
   for(const contract of CONTRACTS){
    const price=Math.round((1000+seq*0.1)*10)/10,timestamp=new Date(at).toISOString();
@@ -115,6 +118,8 @@ async function startFakeTopstepX({restLatencyMs=150,barsLatencyMs=250,tickInterv
   origin:'http://127.0.0.1:'+port,
   calls,emitted,
   orderAttempts:()=>orderAttempts,
+  /** live; quiet: no trades anywhere; stopped: trades in REST only, line open; dead: the line no longer answers. */
+  setMarket(state){market.state=state;market.since=Date.now();for(const ws of marketSockets)ws._autoPong=state!=='dead';},
   /**
    * Fixture working order that appears in REST order queries. With announce
    * the User Hub event is sent too; without it the event is "dropped", which

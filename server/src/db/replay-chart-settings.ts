@@ -272,9 +272,12 @@ type WaitingLevel=null|{ticks:number}|{price:number};
 export type WaitingEntry={tag:string;accountId:number;contractId:string;orderId:number|null;side:'long'|'short';type:'limit'|'stop';size:number;stop:WaitingLevel;target:WaitingLevel;seen:null|'same'|'against';applied:boolean;placedAt:number};
 const {validPlan}=createRequire(import.meta.url)('../../../client/utils/practiceWaitingEntries.js') as {validPlan:(v:unknown)=>v is WaitingEntry};
 const WAITING_MAX=40;
-type TicketDrafts=Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number};bracketEntry?:BracketEntryPreference}>;
+type TicketDrafts=Record<string,{quantity?:number;orderType?:'market'|'limit'|'stop_market'|'join';nativeEntry?:{enabled:boolean;stopTicks:number;targetTicks:number};bracketEntry?:BracketEntryPreference}>;
 // live: Practice, per market. liveAccounts: a Combine or XFA has its own values.
-export interface OrderTicketPreferences { waitingEntries?:WaitingEntry[]; practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:TicketDrafts; liveAccounts?:Record<string,TicketDrafts> }
+export interface OrderTicketPreferences { waitingEntries?:WaitingEntry[]; practiceScenario?:PracticeScenarioPreference; presets?:number[]; live?:TicketDrafts; liveAccounts?:Record<string,TicketDrafts>; virtualExits?:Record<string,VirtualExits> }
+// Virtual Trading's own SL and TP per market, so practice never changes Live's.
+type VirtualExits={stopTicks:number|null;targetTicks:number|null};
+const virtualExits=(v:unknown):v is VirtualExits=>object(v)&&Object.keys(v).length===2&&Object.hasOwn(v,'stopTicks')&&Object.hasOwn(v,'targetTicks')&&bracketTicks(v.stopTicks)&&bracketTicks(v.targetTicks);
 const ACCOUNT_TICKETS_MAX=50;
 const nativeTicks=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=6;
 function nativeEntryPreference(v:unknown):{enabled:boolean;stopTicks:number;targetTicks:number}|null{
@@ -282,7 +285,7 @@ function nativeEntryPreference(v:unknown):{enabled:boolean;stopTicks:number;targ
  return {enabled:v.enabled,stopTicks:v.stopTicks,targetTicks:v.targetTicks};
 }
 const ticketQuantity=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=1&&v<=150;
-const ticketType=(v:unknown):v is 'market'|'limit'|'stop_market'=>v==='market'||v==='limit'||v==='stop_market';
+const ticketType=(v:unknown):v is 'market'|'limit'|'stop_market'|'join'=>v==='market'||v==='limit'||v==='stop_market'||v==='join';
 const ticketPresets=(v:unknown):v is number[]=>Array.isArray(v)&&v.length===5&&v.every(ticketQuantity);
 function validateTicketDraft(v:unknown):NonNullable<OrderTicketPreferences['live']>[string]|null{
  if(!object(v)||Object.keys(v).length===0||Object.keys(v).some(k=>k!=='quantity'&&k!=='orderType'&&k!=='nativeEntry'&&k!=='bracketEntry'))return null;
@@ -298,11 +301,12 @@ function ticketDrafts(v:unknown):TicketDrafts|null{
  return result;
 }
 function validateOrderTicketPreferences(v:unknown):OrderTicketPreferences|null{
- if(!object(v)||Object.keys(v).some(k=>k!=='presets'&&k!=='live'&&k!=='practiceScenario'&&k!=='waitingEntries'&&k!=='liveAccounts'))return null;
+ if(!object(v)||Object.keys(v).some(k=>k!=='presets'&&k!=='live'&&k!=='practiceScenario'&&k!=='waitingEntries'&&k!=='liveAccounts'&&k!=='virtualExits'))return null;
  const result:OrderTicketPreferences={};
  if(v.practiceScenario!==undefined){const scenario=validatePracticeScenarioPreference(v.practiceScenario);if(!scenario)return null;result.practiceScenario=scenario;}
  if(v.waitingEntries!==undefined){if(!Array.isArray(v.waitingEntries)||v.waitingEntries.length>WAITING_MAX||!v.waitingEntries.every(validPlan))return null;if(v.waitingEntries.length)result.waitingEntries=structuredClone(v.waitingEntries);}
  if(v.presets!==undefined){if(!ticketPresets(v.presets))return null;result.presets=[...v.presets];}
+ if(v.virtualExits!==undefined){if(!object(v.virtualExits)||Object.keys(v.virtualExits).length>256||!Object.entries(v.virtualExits).every(([k,x])=>marketFavoriteKey(k)&&virtualExits(x)))return null;result.virtualExits=structuredClone(v.virtualExits) as Record<string,VirtualExits>;}
  if(v.live!==undefined){const live=ticketDrafts(v.live);if(!live)return null;result.live=live;}
  if(v.liveAccounts!==undefined){
   if(!object(v.liveAccounts)||Object.keys(v.liveAccounts).length>ACCOUNT_TICKETS_MAX)return null;
@@ -330,6 +334,9 @@ export function patchOrderTicketPreferences(db:Db,owner:string,input:unknown):Or
    // Accounts come and go: a new one takes the place of the lowest number.
    const kept=Object.entries(accounts).filter(([k])=>k!==key).slice(-(ACCOUNT_TICKETS_MAX-1));
    next={...prior,liveAccounts:Object.fromEntries([...kept,[key,{...live,[input.instrument]:{...live[input.instrument],...draft}}]])};
+  }else if(Object.keys(input).length===2&&marketFavoriteKey(input.instrument)&&Object.hasOwn(input,'virtualExits')){
+   if(!virtualExits(input.virtualExits))return null;
+   next={...prior,virtualExits:{...prior.virtualExits,[input.instrument]:{...input.virtualExits}}};
   }else if(Object.keys(input).length===2&&marketFavoriteKey(input.instrument)){
    const draft=validateTicketDraft(input.draft);if(!draft)return null;
    next={...prior,live:{...prior.live,[input.instrument]:{...prior.live?.[input.instrument],...draft}}};

@@ -4,7 +4,7 @@ const rules=require('./propCombineRules');
 const {createMergedReplayCursor}=require('./mergedReplayCursor');
 const {createMultiMarketReplay,marketBook}=require('./multiMarketReplay');
 const {createMarketExecutionCheckpoint,validateMarketExecution}=require('./multiMarketCheckpoint');
-const {advanceLifecycleFrame,submitLifecycleOrder,capitalFailed}=require('./multiMarketLifecycle');
+const {advanceLifecycleFrame,submitLifecycleOrder,resizeLifecycleOrder,capitalFailed}=require('./multiMarketLifecycle');
 
 const RULES={format:1,firm:'Test',product:'Combine',mllType:'trailing_eod',consistencyPercent:55,minTradingDays:2,microsPerMini:10,
  timeZone:'America/Chicago',lastEntryTime:'15:08',closeTime:'15:10',priceModel:'monthly',resetsAllowed:true};
@@ -115,6 +115,23 @@ test('engine: no entries from 15:08, waiting entries are cancelled, and position
  assert.equal(r.state.clock,at('2026-01-05T21:11:00Z'),'the candle that ends after 15:10 closes it');
  assert.equal(r.state.trades[0].reason,rules.CLOSE_EXIT);assert.equal(r.state.trades[0].quantity,2);
  assert.ok(validateMarketExecution(createMarketExecutionCheckpoint(r.state,r.cursor),r.state.trades));
+});
+
+test('engine: a waiting order cannot grow past the max contracts, and an order against the position goes at the daily close',async()=>{
+ const {merged,context,r:first}=await run([mnq([20000,20001,20002,20003,20004,20005,20006,20007])],prop());
+ let r=first;
+ assert.equal(r.state.clock,at('2026-01-05T21:06:00Z'));
+ const add=async(s,draft)=>(await submitLifecycleOrder(merged,s,r.cursor,'MNQ::',draft,context)).state;
+ const flat=await add(r.state,{type:'limit',direction:'long',quantity:5,price:19000}),id=marketBook(flat,'MNQ::').pendingOrders[0].id;
+ assert.match(resizeLifecycleOrder(flat,'MNQ::',id,51,context).error,/Max 5 contracts/);
+ assert.equal(marketBook(resizeLifecycleOrder(flat,'MNQ::',id,50,context).state,'MNQ::').pendingOrders[0].quantity,50);
+ let state=await add(r.state,{type:'limit',direction:'short',quantity:2,price:30000});
+ state=await add(state,{type:'market',direction:'long',quantity:1});
+ assert.deepEqual([marketBook(state,'MNQ::').position.quantity,marketBook(state,'MNQ::').pendingOrders.length],[1,1]);
+ r={...r,state};
+ for(let i=0;i<10&&!r.finished&&(marketBook(r.state,'MNQ::').position||marketBook(r.state,'MNQ::').pendingOrders.length);i++)r=await advanceLifecycleFrame(merged,r.state,r.cursor,context);
+ assert.equal(marketBook(r.state,'MNQ::').position,null);assert.deepEqual(marketBook(r.state,'MNQ::').pendingOrders,[]);
+ assert.equal(r.state.trades.at(-1).reason,rules.CLOSE_EXIT);
 });
 
 test('engine: a wick through the MLL fails the Combine and liquidates with the MLL reason',async()=>{

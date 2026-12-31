@@ -28,6 +28,15 @@ The first four are one choice, **Order problems**. It was always on before 2026-
 - One message per problem. A problem must still be there in an account read made at least 5 seconds after it was first seen.
 - Recognising a leftover needs no order tag: the monitor remembers which orders were exits while the position was open. The documented open-order search does not show the tag.
 - Resting orders without an earlier trade are never reported.
+- **SL / TP hit is not sent to a device that shows the account** (owner request, 2026-12-30). See below. Every other message is always sent.
+
+## Not on the device you are looking at
+
+- While Live is visible with current account data, the browser tells the server every 4 seconds which accounts it shows (`client/utils/liveWatching.js`, action `watching`). The device is recognised by its own push address. When the page is hidden it says so at once. Nothing is stored; the server forgets a device after 10 seconds.
+- The hit is held back only when that device reported again **after** the message was made. If the phone was locked just before, no new report comes and the message is sent, at the latest 10 seconds later.
+- It counts per device. RR left open on the PC never silences the phone.
+- An account that is not the one shown still gives a message, as does an account whose data is not current.
+- Without "SL or TP hit" turned on, or without messages on the device, the browser asks only every 30 seconds.
 
 ## The user's own levels
 

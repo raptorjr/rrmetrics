@@ -2,8 +2,9 @@ const ReplayTradeReview=require('./ReplayTradeReview');
 const {authFetch}=require('../../helper');
 const ReplayStrategyEvidence=require('./ReplayStrategyEvidence');
 const React=require('react');
+const FoldArrow=require('./FoldArrow');
 const {useState,useMemo,useEffect}=React;
-const {formatDateEST,formatTimeEST,formatDateTimeEST,getDisplayTimeZone}=require('../../utils/dateUtils');
+const {formatDateEST,formatTimeEST,formatDateTimeEST}=require('../../utils/dateUtils');
 const {replayHistoryRows,replayFillSide,historyDateMarkers,historyDateLabel}=require('../../utils/replayTradeHistory');
 const {practiceTimeLabel}=require('../../utils/replayPracticeMask');
 const money=n=>(n<0?'-$':'$')+Math.abs(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -36,17 +37,16 @@ function ReplayTradeHistory({trades,session,onReview,reviewDisabled=false,review
   return <div className="space-y-2">
     {reviewEnabled&&<div className="flex items-center justify-between flex-wrap gap-2 text-xs text-text-secondary"><span>{reviewed===null?'Review status unavailable':reviewed+' / '+rows.length+' reviewed'}</span><label className="flex items-center gap-1"><input type="checkbox" disabled={!reviews} checked={onlyPending} onChange={e=>{setOnlyPending(e.target.checked);setPage(0);setExpanded(null);}}/>Pending reviews only</label></div>}
     {reviewError&&<p role="alert" className="text-xs text-negative">{reviewError}</p>}
-    <p className="text-xs text-text-secondary">Completed round trips · newest first · {getDisplayTimeZone()} · {providerMode?'Net P/L after reported fees and commissions.':'P/L before fees and slippage.'} Expand a trade to inspect every execution.</p>
     {compact?<div className="space-y-2">{pageRows.map((trade,index)=><React.Fragment key={trade.id}>
       {dateMarkers[index]&&<p className="text-xs text-text-secondary pt-2">{historyDateLabel(dateMarkers[index])}</p>}
-      <details className="border border-border rounded-lg bg-bg-input p-3"><summary className="cursor-pointer list-none flex justify-between items-start gap-3"><span className="min-w-0"><strong className="block text-sm">{trade.instrument||'—'} · {trade.direction.toUpperCase()} × {trade.quantity}</strong><span className="text-xs text-text-secondary">{time(trade.exitTime)}</span></span><strong className={'shrink-0 '+(trade.pnl>0?'text-positive':trade.pnl<0?'text-negative':'text-text-primary')}>{amount(trade.pnl)}</strong></summary>
+      <details className="border border-border rounded-lg bg-bg-input p-3"><summary className="cursor-pointer list-none flex justify-between items-start gap-3"><span className="min-w-0 flex items-start gap-1.5"><FoldArrow className="mt-[3px]"/><span className="min-w-0"><strong className="block text-sm">{trade.instrument||'—'} · {trade.direction.toUpperCase()} × {trade.quantity}</strong><span className="text-xs text-text-secondary">{time(trade.exitTime)}</span></span></span><strong className={'shrink-0 '+(trade.pnl>0?'text-positive':trade.pnl<0?'text-negative':'text-text-primary')}>{amount(trade.pnl)}</strong></summary>
       <div className="mt-3 space-y-2 text-xs"><p>Entry: {price(trade.entryPrice,trade)} · {time(trade.entryTime)}</p><p>Exit: {price(trade.exitPrice,trade)} · {time(trade.exitTime)}</p>{providerMode&&<p>Gross {amount(trade.grossPL)} · Fees {amount(trade.fees)} · Commission {amount(trade.commissions)}</p>}<p className="font-semibold">Executions · {trade.fills.length}</p>{trade.fills.map((fill,i)=><p key={i}>{time(fill.time)} · {replayFillSide(fill)} {fill.quantity} @ {price(fill.price,trade)}</p>)}</div></details>
     </React.Fragment>)}</div>:<div className="overflow-x-auto"><table className="w-full min-w-[870px] text-xs text-left tabular-nums">
       <thead><tr className="border-b border-border text-text-secondary">{['',...(showMarket?['Market']:[]),'Side','Entry time','Exit time','Avg entry','Avg exit','Total qty',...(providerMode?['Gross P/L','Fees','Commission','Net P/L']:['P/L','R','Exit reason']),...(hasReview?['Review']:[])].map((label,i)=><th key={i} scope="col" className="p-2">{label}</th>)}</tr></thead>
       <tbody>{pageRows.map((trade,index)=><React.Fragment key={trade.id}>
         {dateMarkers[index]&&<tr><td colSpan={columnCount} className="px-2 py-2"><div className="flex items-center gap-2"><span aria-hidden="true" className="flex-1 border-t border-border"/><span className="shrink-0 rounded-sm bg-text-secondary text-bg-page px-2 py-0.5 text-[11px] font-medium whitespace-nowrap" title="Trading date · 18:00 New York rollover">{historyDateLabel(dateMarkers[index])}</span><span aria-hidden="true" className="flex-1 border-t border-border"/></div></td></tr>}
         <tr className="border-b border-border text-text-primary">
-          <td className="p-2"><button type="button" className={control} aria-expanded={expanded===trade.id} aria-label={(expanded===trade.id?'Hide':'Show')+' executions for '+trade.id} onClick={()=>setExpanded(old=>old===trade.id?null:trade.id)}>{expanded===trade.id?'▾':'▸'} {trade.fills.length}</button></td>
+          <td className="p-2"><button type="button" className={control} aria-expanded={expanded===trade.id} aria-label={(expanded===trade.id?'Hide':'Show')+' executions for '+trade.id} onClick={()=>setExpanded(old=>old===trade.id?null:trade.id)}><span className="flex items-center gap-1"><FoldArrow open={expanded===trade.id}/>{trade.fills.length}</span></button></td>
           {showMarket&&<td className="p-2" title={trade.marketKey}>{trade.instrument||'—'}</td>}
           <td className={'p-2 font-semibold '+(trade.direction==='long'?'text-positive':'text-negative')}>{trade.direction.toUpperCase()}</td>
           <td className="p-2 whitespace-nowrap">{time(trade.entryTime)}</td><td className="p-2 whitespace-nowrap">{time(trade.exitTime)}</td>

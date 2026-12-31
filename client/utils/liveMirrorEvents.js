@@ -1,7 +1,7 @@
 // Same-origin market/account relay; the provider bearer never enters the browser.
 function streamReason(value){
  if(typeof value!=='string')return 'Provider stream ended';
- const allowed=['Cancelled','Connection closed','Subscription unavailable','Subscription acknowledgement timed out','Subscription send failed','WebSocket could not be opened','WebSocket handshake timed out','SignalR handshake send failed','WebSocket network or origin failure','SignalR handshake rejected','User stream heartbeat timed out','Market stream heartbeat timed out','WebSocket ping failed','Provider rejected subscription','Provider closed SignalR connection','Invalid SignalR message','Unexpected diagnostic failure (details withheld)','Provider stream ended','Market data replaced','Market Hub connection limit reached','Provider session revoked','Provider session rejected','Stored provider session renewed','Market event buffer overflow or invalid trade payload','Invalid event relay.','Invalid event relay batch.','Event relay frame exceeds limit.'];
+ const allowed=['Cancelled','Connection closed','Subscription unavailable','Subscription acknowledgement timed out','Subscription send failed','WebSocket could not be opened','WebSocket handshake timed out','SignalR handshake send failed','WebSocket network or origin failure','SignalR handshake rejected','User stream heartbeat timed out','Market stream heartbeat timed out','Prices from TopstepX have stopped','WebSocket ping failed','Provider rejected subscription','Provider closed SignalR connection','Invalid SignalR message','Unexpected diagnostic failure (details withheld)','Provider stream ended','Market data replaced','Market Hub connection limit reached','Provider session revoked','Provider session rejected','Stored provider session renewed','Market event buffer overflow or invalid trade payload','Invalid event relay.','Invalid event relay batch.','Event relay frame exceeds limit.'];
  return allowed.includes(value)||/^WebSocket closed \(code \d{1,5}\)$/.test(value)||/^WebSocket stream unavailable \(HTTP \d{3}\)$/.test(value)?value:'Provider stream unavailable (details withheld)';
 }
 const {boundedRead,record}=require('./recovery');
@@ -81,6 +81,9 @@ function validMinuteSnapshot(s,limit=120){
  let previous=-1;
  return s.bars.every(b=>{const ms=b?.time*1000;if(!minuteMs(ms)||ms<=previous||ms<s.retainedFromMs||ms>s.capturedAtMs||![b.open,b.high,b.low,b.close,b.volume].every(Number.isFinite)||b.volume<0||b.high<Math.max(b.open,b.close,b.low)||b.low>Math.min(b.open,b.close,b.high))return false;previous=ms;return true;});
 }
+const ms=v=>Number.isSafeInteger(v)&&v>=0;
+const FEED_STATES=['live','checking','quiet','stopped'];
+const validFeed=(f,allowed)=>f===undefined||!!f&&(f.line===null||!!f.line&&typeof f.line.answers==='boolean'&&Number.isFinite(f.line.silentMs)&&(f.line.pingMs===null||Number.isFinite(f.line.pingMs)))&&Array.isArray(f.contracts)&&f.contracts.length<=12&&f.contracts.every(c=>allowed.has(c?.contractId)&&FEED_STATES.includes(c.state)&&(c.quote==null||ms(c.quote.ms)&&quote(c.quote))&&(c.trade==null||ms(c.trade.ms)&&Number.isFinite(c.trade.price)));
 function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fetch,{continuity=false,view,snapshotMinutes,preferSocket=false,Socket=globalThis.WebSocket,origin=globalThis.location?.origin,connectMs=5000,onTransport=()=>{},now=Date.now}={}){
  const limit=snapshotMinutes===1440?1440:120;
  const allowed=new Set(contractIds);let baselineSeen=false;
@@ -103,7 +106,7 @@ function readMarketEvents(key,connectionId,contractIds,signal,onBatch,fetcher=fe
   return true;
  };
  const body={connectionId,contractIds,...(continuity?{continuity:1,...(view?{view}:{}),...(snapshotMinutes===1440?{snapshotMinutes}:{})}:{})};
- const validate=b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)&&(e.referenceQuote===undefined||e.referenceQuote!==null&&quote(e.referenceQuote)&&Number.isFinite(e.referenceQuote.previousClose)&&e.referenceQuote.previousClose>0))&&validContinuity(b);
+ const validate=b=>typeof b.revoked==='boolean'&&typeof b.overflow==='boolean'&&validFeed(b.feed,allowed)&&(b.replaced===undefined||typeof b.replaced==='boolean')&&(b.status!=='rate-limited'||Number.isFinite(b.retryAfterMs)&&b.retryAfterMs>0&&b.retryAfterMs<=86400000)&&Array.isArray(b.events)&&b.events.length<=12&&b.events.every(e=>allowed.has(e?.contractId)&&Array.isArray(e.trades)&&e.trades.length<=10000&&e.trades.every(tick)&&quote(e.quote)&&(e.referenceQuote===undefined||e.referenceQuote!==null&&quote(e.referenceQuote)&&Number.isFinite(e.referenceQuote.previousClose)&&e.referenceQuote.previousClose>0))&&validContinuity(b);
  // WebSocket first (no SSE burst stalls); SSE when the socket is unavailable.
  // Never splice two streams after a frame was published: the caller restarts.
  if(preferSocket&&key==null&&Socket&&origin&&now()>=marketSocketUnavailableUntil){
