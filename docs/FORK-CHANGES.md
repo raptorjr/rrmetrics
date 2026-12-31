@@ -1,7 +1,7 @@
 ## Virtual has Live's drawing tools and chart bars (2026-12-31)
 
 - Owner request: Live is the template, and Virtual copies everything that is possible.
-- The drawing toolbar docks in the top toolbar at the same window width as in Live. Virtual's "Go to" text button took the room it needs, so on a 1920 screen at 125% scaling only Live could dock it. **Go to** now sits in the bottom bar, where Live has Go to date, and its menu opens upward.
+- The drawing toolbar docks in the top toolbar when its free space is wide enough. **Go to** stays in the toolbar between the timeframes and the chart type (owner decision, after a short try in the bottom bar); it makes Virtual's smallest docking window about 90 px wider than Live's.
 - Sessions with hidden dates have the full drawing settings, the bell, the Data window and symbol details. Only the date field on a drawing's Coordinates tab is hidden (`HIDDEN_DATE_CSS`). Share, CSV export and event marks stay off there, because they carry real dates. The trade review chart follows the same rule.
 - The bottom bar has Live's range presets (1D to All), and the exchange and Topstep session countdowns, which follow the replay clock. With hidden dates they show only the time left.
 - The header uses Live's layout from 1024 px.
