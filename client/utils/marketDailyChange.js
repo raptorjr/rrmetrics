@@ -1,4 +1,4 @@
-const {regularDailySession}=require('./liveTradingCalendar');
+const {regularDailySession,regularSessionTiming}=require('./liveTradingCalendar');
 const {timeframeSeconds}=require('./historicalReplay');
 const DAY=86400;
 const valid=v=>Number.isFinite(v)&&v>0;
@@ -40,10 +40,34 @@ function providerBaseline(root,quote,nowMs){
  if(session)return quote.ms>=session.start*1000&&quote.ms<session.end*1000?quote.previousClose:null;
  return nowMs-quote.ms<=15000?quote.previousClose:null;
 }
+// While the exchange is closed, a reading counts only when it was taken in the
+// session that just ended: that one stays up until the next opening. Own
+// trading hours and holidays follow the same calendar as the status bar.
+function inEndedSession(root,ms,nowMs){
+ if(!Number.isFinite(ms)||ms>nowMs)return false;
+ const then=regularSessionTiming(root,ms);
+ if(!then?.marketOpen||then.exchangeNextAt>nowMs)return false;
+ return regularSessionTiming(root,then.exchangeNextAt).exchangeNextAt>nowMs;
+}
+// The provider's reference from this page or from the server, with the newest
+// price of that session: seen here, saved by the server, or the last candle.
+function closedDailyChange(market,series,nowMs){
+ const root=market.instrument,saved=series.savedDayChange,seen=series.dailyChangeObservation,bar=series.candles?.at(-1);
+ const newest=list=>list.filter(r=>valid(r.value)&&inEndedSession(root,r.ms,nowMs)).sort((a,b)=>b.ms-a.ms)[0]?.value;
+ const baseline=newest([{ms:series.sessionQuote?.ms,value:series.sessionQuote?.previousClose},{ms:saved?.referenceMs,value:saved?.previousClose}]);
+ const current=newest([{ms:seen?.ms,value:seen?.price},{ms:saved?.priceMs,value:saved?.price},{ms:bar?bar.time*1000+59999:NaN,value:bar?.close}]);
+ if(!valid(baseline)||!valid(current))return null;
+ const points=current-baseline;
+ return {current,baseline,points,percent:points/baseline*100,source:'Change at the last close, against the provider previous close'};
+}
 function marketDailyChange({market,series,live,at,nowMs=at*1000}){
  if(!market||!series||!Number.isSafeInteger(at)||at<=0)return null;
  const bars=series.candles??[],step=timeframeSeconds(series.baseTimeframe);
  let current,baseline,source,stale=false;
+ // Without a saved change, prices that do arrive still count below: the
+ // calendar can miss a special session.
+ const ended=live&&regularSessionTiming(market.instrument,nowMs)?.marketOpen===false?closedDailyChange(market,series,nowMs):null;
+ if(ended)return ended;
  if(live){
   const quote=series.sessionQuote;
   const fresh=series.status==='Connected'||/^REST candles$|initial volume provisional|first candle partial|initial candle unverified/i.test(series.status??'');

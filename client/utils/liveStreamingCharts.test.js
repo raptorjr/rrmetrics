@@ -262,3 +262,20 @@ test('a reader joining a running stream trades on the server newest quote only w
  assert.equal(initialLatestPriceEvent({contractId:id,epoch,quote},{epoch:null},at),null);
  assert.equal(initialLatestPriceEvent({contractId:id,epoch,quote:{...quote,price:Number.NaN}},{epoch},at),null);
 });
+
+test('a chart opened while the market is closed shows the saved daily change without opening a stream',{timeout:6000},async()=>{
+ const {createStreamingChartSource}=require('./liveStreamingCharts'),{marketDailyChange}=require('./marketDailyChange');
+ const controller=new AbortController(),at=Date.parse('2026-12-31T23:13:00Z'),end=Date.parse('2026-12-31T22:00:00Z'),id='CON.F.US.MGC.G27',contract={id,name:'MGCG7',tickSize:.1,tickValue:1,activeContract:true};
+ let latest,streams=0,asked=0;
+ const source=createStreamingChartSource({signal:controller.signal,now:()=>at,onChange:d=>{latest=Object.values(d.series)[0];},onStatus:()=>{},readEvents:async()=>{streams++;},request:async action=>{
+  if(action==='market-catalogue')return {contracts:[contract]};
+  if(action==='market-day-changes'){asked++;return {changes:[{contractId:id,previousClose:3533.5,referenceMs:end-1000,price:3589,priceMs:end-1000}]};}
+  return {contractId:id,receivedAt:at,requestedEndAt:at,bars:[{time:end/1000-60,open:3589.5,high:3590.1,low:3589,close:3589,volume:3}]};
+ }});
+ try{
+  await source.start();
+  for(let i=0;i<100&&!latest?.savedDayChange;i++)await new Promise(r=>setTimeout(r,20));
+  const change=marketDailyChange({market:latest.market,series:latest,live:true,at:at/1000});
+  assert.equal(change.percent.toFixed(2),'1.57');assert.equal(streams,0);assert.equal(asked,1);assert.equal(latest.livePriceObservation,null);
+ }finally{controller.abort();}
+});
