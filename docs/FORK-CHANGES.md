@@ -1,3 +1,9 @@
+## The container is called RRMetrics (2027-01-02)
+
+- Owner request: no lowercase name in Unraid's Docker list. Only the container is renamed. The Compose project, service, image and database file keep the name `rrmetrics`, so data and networks are unchanged.
+- The WebUI entry opens `RR_DEVICE_ORIGIN` when it is set, because passkeys work only on that address.
+- After this update, commands such as `docker exec` and scripts outside the repository need the new name.
+
 ## Icon and WebUI entry in Unraid (2027-01-02)
 
 - Owner request: the container shows the RR icon and a WebUI entry in Unraid's Docker list. They are labels in the `Dockerfile`, so every way of building the image has them and `docker-compose.yml` is unchanged.

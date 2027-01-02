@@ -1,7 +1,7 @@
 services:
   rrmetrics:
     build: .
-    container_name: rrmetrics
+    container_name: RRMetrics
     restart: unless-stopped
     ports:
       - "192.168.1.2:8459:8459"
@@ -10,5 +10,8 @@ services:
       DATA_DIR: /app/data
       APP_URL: http://192.168.1.2:8459
       RR_DEVICE_ORIGIN: ${RR_DEVICE_ORIGIN:-}
+    # Unraid's WebUI entry opens the HTTPS address when there is one.
+    labels:
+      net.unraid.docker.webui: "${RR_DEVICE_ORIGIN:-http://[IP]:[PORT:8459]/}"
     volumes:
       - /mnt/user/appdata/RRMetrics/data:/app/data
