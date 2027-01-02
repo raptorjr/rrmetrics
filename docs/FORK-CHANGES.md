@@ -1,3 +1,8 @@
+## Icon and WebUI entry in Unraid (2027-01-02)
+
+- Owner request: the container shows the RR icon and a WebUI entry in Unraid's Docker list. They are labels in the `Dockerfile`, so every way of building the image has them and `docker-compose.yml` is unchanged.
+- The WebUI entry opens the published port on the server's address. A label in Compose can replace it with an HTTPS address.
+
 ## The daily change stays after the close (2027-01-01)
 
 - Owner request: the percentage beside the market in Live turned into a dash when the exchange closed, while TopstepX kept showing it. The last one now stays until the next opening, over the daily break, weekends and holidays.
